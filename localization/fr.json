@@ -1,4 +1,8 @@
 {
+  "even.route_source_companion": "Réponse de l’app",
+  "even.route_source_stale": "Réponse expirée ou remplacée",
+  "even.route_source_unanswered": "Aucune réponse à la vérification",
+  "even.route_source_none": "Aucune vérification lancée",
   "even.route_outside": "Hors du boîtier",
   "even.route_deadline": "Délai écoulé, état des G2 inconnu",
   "even.route_no_peer": "Aucun jumelage actif unique",

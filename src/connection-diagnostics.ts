@@ -7,6 +7,10 @@ const reasonKeys: Record<RoutingDecision['reason'], TranslationKey> = {
   no_unique_peer: 'even.route_no_peer', relay_closed: 'even.route_stopped', reading_changed: 'even.route_changed',
   reported_available: 'even.route_available', reported_unavailable: 'even.route_unavailable',
 };
+const sourceKeys: Record<RoutingDecision['source'], TranslationKey> = {
+  companion: 'even.route_source_companion', stale_answer: 'even.route_source_stale',
+  unanswered: 'even.route_source_unanswered', no_challenge: 'even.route_source_none',
+};
 function stamp(at?: number): string {
   return typeof at === 'number' && Number.isSafeInteger(at) && at >= 0 && at <= 8.64e15
     ? new Date(at).toISOString().replace('T', ' ') : '—';
@@ -47,9 +51,9 @@ export class ConnectionDiagnostics {
     lines.push(t(fresh ? 'even.route_received' : 'even.route_cached', {at: stamp(this.receivedAt)}));
     if (!this.rows.length) lines.push(t('even.route_empty'));
     for (const row of this.rows) {
-      if (!row || !Object.hasOwn(reasonKeys, row.reason)) continue;
+      if (!row || !Object.hasOwn(reasonKeys, row.reason) || !Object.hasOwn(sourceKeys, row.source)) continue;
       lines.push('', `${stamp(row.at)} · ${row.destination === 'g2' ? 'G2' : 'ChatGPT'} · ${t(reasonKeys[row.reason])}`,
-        t('even.route_check', {ms: row.waitMs, count: row.rechecks, source: row.source, age: row.answerAgeMs ?? '—'}),
+        t('even.route_check', {ms: row.waitMs, count: row.rechecks, source: t(sourceKeys[row.source]), age: row.answerAgeMs ?? '—'}),
         t('even.route_polls', {last: stamp(row.lastPollAt), next: stamp(row.nextPollAt)}));
       if (row.interruptedAt !== undefined) lines.push(t('even.route_relay', {interrupted: stamp(row.interruptedAt), resumed: stamp(row.resumedAt)}));
       lines.push(`Mac ${row.macVersion ?? '—'} / Even ${row.evenVersion ?? '—'}`);

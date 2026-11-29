@@ -1,4 +1,8 @@
 {
+  "even.route_source_companion": "アプリからの応答",
+  "even.route_source_stale": "期限切れまたは更新前の応答",
+  "even.route_source_unanswered": "確認要求への応答なし",
+  "even.route_source_none": "確認要求なし",
   "even.route_outside": "ケースの外",
   "even.route_deadline": "G2の状態を確認できず待機終了",
   "even.route_no_peer": "接続中のペアを1つに特定できず",

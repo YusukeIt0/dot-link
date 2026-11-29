@@ -1,4 +1,8 @@
 {
+  "even.route_source_companion": "手机应用回复",
+  "even.route_source_stale": "已过期或被替代的回复",
+  "even.route_source_unanswered": "检查请求未收到回复",
+  "even.route_source_none": "未发出检查请求",
   "even.route_outside": "充电盒外",
   "even.route_deadline": "等待超时，G2 状态未知",
   "even.route_no_peer": "无法确定唯一的有效配对",

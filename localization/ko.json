@@ -1,4 +1,8 @@
 {
+  "even.route_source_companion": "앱 응답",
+  "even.route_source_stale": "만료되었거나 대체된 응답",
+  "even.route_source_unanswered": "확인 요청에 응답 없음",
+  "even.route_source_none": "확인 요청 없음",
   "even.route_outside": "케이스 밖",
   "even.route_deadline": "G2 상태를 확인하지 못해 대기 종료",
   "even.route_no_peer": "활성 페어링 하나를 특정할 수 없음",

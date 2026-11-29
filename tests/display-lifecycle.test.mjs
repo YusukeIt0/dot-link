@@ -221,6 +221,7 @@ test('the existing Connection details panel shows the paired decision and its la
     app.element('show-diagnostics').click();
     assert.equal(panel.hidden, false);
     assert.ok(report.textContent.includes(catalog['even.route_deadline']), language);
+    assert.ok(report.textContent.includes(catalog['even.route_source_unanswered']), language);
     assert.match(report.textContent, /ChatGPT/);
     assert.match(report.textContent, /10001/);
     assert.match(report.textContent, /Mac 0\.5\.11 \(133\) \/ Even 0\.4\.7 Beta/);

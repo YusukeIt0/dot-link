@@ -1,4 +1,8 @@
 {
+  "even.route_source_companion": "手機 App 回覆",
+  "even.route_source_stale": "已過期或被取代的回覆",
+  "even.route_source_unanswered": "檢查請求未獲回覆",
+  "even.route_source_none": "未發出檢查請求",
   "even.route_outside": "充電盒外",
   "even.route_deadline": "等候逾時，G2 狀態不明",
   "even.route_no_peer": "無法確定唯一有效的配對",

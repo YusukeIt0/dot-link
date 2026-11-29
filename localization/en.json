@@ -1,4 +1,8 @@
 {
+  "even.route_source_companion": "Companion response",
+  "even.route_source_stale": "Expired or superseded response",
+  "even.route_source_unanswered": "No response to the check",
+  "even.route_source_none": "No check issued",
   "even.route_outside": "Outside case",
   "even.route_deadline": "Wait expired with G2 state unknown",
   "even.route_no_peer": "No single active pairing",

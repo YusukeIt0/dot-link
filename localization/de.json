@@ -1,4 +1,8 @@
 {
+  "even.route_source_companion": "Antwort der App",
+  "even.route_source_stale": "Abgelaufene oder ersetzte Antwort",
+  "even.route_source_unanswered": "Keine Antwort auf die Abfrage",
+  "even.route_source_none": "Keine Abfrage gesendet",
   "even.route_outside": "Außerhalb des Etuis",
   "even.route_deadline": "Wartezeit abgelaufen, G2-Status unbekannt",
   "even.route_no_peer": "Keine eindeutige aktive Kopplung",
