@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes"?><!-- sparkle-sign-warning:
 IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
---><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Dot Link for Mac</title><item><title>Dot Link 0.5.11</title><sparkle:version>133</sparkle:version><sparkle:shortVersionString>0.5.11</sparkle:shortVersionString><sparkle:minimumSystemVersion>13.5</sparkle:minimumSystemVersion><description sparkle:format="plain-text">- With the updated Even app, replies go to your G2 when it is outside the case, including after you reopen Dot Link. Put the glasses away and replies go to your usual Dot chat. If your phone briefly loses its connection, your Mac waits up to ten seconds for it to reconnect before using chat.
-- See which Mac client version is connected in the updated iPhone companion. While Even 0.4.2 is installed, look for replies in your usual Dot chat.
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Dot Link for Mac</title><item><title>Dot Link 0.5.13</title><sparkle:version>135</sparkle:version><sparkle:shortVersionString>0.5.13</sparkle:shortVersionString><sparkle:minimumSystemVersion>13.5</sparkle:minimumSystemVersion><description sparkle:format="plain-text">- Open Connection details in Even 0.4.9 to see when a reply went to G2 or your usual Dot chat and why. If your phone loses contact with your Mac, the panel shows the last records it received. The records stay on your devices and exclude message text.
+- If you use Even 0.4.2, look for replies in your usual Dot chat.
 
 If you are updating from 0.5.4 or earlier, open Plugins on the ChatGPT website, choose your existing Dot Link connection, then open Settings and select Update tools. Finish any work in progress and restart your usual Dot from its chat menu.
 
 If you share Mac notifications and are updating from 0.5.3 or earlier, grant Dot Link Accessibility access once after installation. Open System Settings, choose Privacy &amp; Security, then Accessibility. Remove Dot Link, add the installed Dot Link.app again, and turn it on.
-</description><enclosure url="https://github.com/YusukeIt0/dot-link-app/releases/download/mac-v0.5.11-133/Dot-Link-0.5.11-133-arm64.zip" sparkle:installationType="application" sparkle:edSignature="EqexMgAHsFgUWo2EI4leVtFTwrC7k6dS7xpFB4y7EkrtTEaw7jEbW1EfFbYBmmlzbjc8bmylqB78Dtiq8080CQ==" length="69927236" type="application/octet-stream"></enclosure></item></channel></rss><!-- sparkle-signatures:
-edSignature: +pwh9L188H1KCn25cG2D170zpJzJTmNjb5n4rjBo5+DAF2X/LZaYwM1WNmwaMxxueKIKdm/rzT0WFDJuQ7BADQ==
-length: 1994
+</description><enclosure url="https://github.com/YusukeIt0/dot-link-app/releases/download/mac-v0.5.13-135/Dot-Link-0.5.13-135-arm64.zip" sparkle:installationType="application" sparkle:edSignature="cCyp10Ho8IAZaWsgtnLbGpivS31DTr0UaJ1uH8yk48P5HxpG8ggnHHsiifmDqimaP8uk1O1EprtZn+UM1IIDAg==" length="69940217" type="application/octet-stream"></enclosure></item></channel></rss><!-- sparkle-signatures:
+edSignature: 9CQF+2MMz+D82ZlrKwcD76xkY/uRDVg9l0tZ4mKvVTai+qqQdf3oTvs9lSdcKqoYaQTPMe0UriIzyvNE45UEAA==
+length: 1869
 -->
