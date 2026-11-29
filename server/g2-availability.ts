@@ -66,6 +66,9 @@ export class G2DeliveryAvailability {
     // answer a request. A current presence alone cannot return "available".
     return this.now() - peer.lastUpdate < 25_000 && this.authorized(owner, peer.runtime);
   }
+  private hasOtherPeer(owner: string) {
+    return [...this.peers].some(([other, peer]) => other !== owner && this.active(other, peer));
+  }
   private prune(): void {
     for (const [owner, peer] of this.peers) {
       if (this.active(owner, peer)) continue;
@@ -116,7 +119,7 @@ export class G2DeliveryAvailability {
   private observation(owner: string, peer: Peer, reading: Reading, state: DeliveryAvailability, bound: boolean) {
     return {owner, state: () => {
       if (this.now() >= reading.deadline || peer.latestId !== reading.id || this.peers.get(owner) !== peer || !this.active(owner, peer)) return 'unknown';
-      if (!bound && [...this.peers].some(([other, p]) => other !== owner && this.active(other, p))) return 'unknown';
+      if (!bound && this.hasOtherPeer(owner)) return 'unknown';
       return state;
     }};
   }
@@ -143,11 +146,13 @@ export class G2DeliveryAvailability {
         : trace.last ? 'unanswered' : 'no_challenge',
       ...(answer ? {answerAgeMs: Math.max(0, Math.round(this.now() - answer.at))} : {})};
   }
-  private unresolved(trace: CheckTrace, end: CheckEnd): DeliveryObservation {
-    return {state: () => 'unknown', details: () => this.details(trace, end)};
+  private unresolved(trace: CheckTrace, end: CheckEnd, owner?: string): DeliveryObservation {
+    return {owner, state: () => 'unknown', details: () => this.details(trace, end)};
   }
   private async checkUntil(owner: string, bound: boolean, deadline: number, trace: CheckTrace): Promise<DeliveryObservation> {
-    if (this.closed || performance.now() >= deadline) return this.unresolved(trace, this.closed ? 'relay_closed' : 'deadline');
+    const finished = () => this.unresolved(trace, this.closed ? 'relay_closed' : 'deadline',
+      bound || (!this.closed && !this.hasOtherPeer(owner)) ? owner : undefined);
+    if (this.closed || performance.now() >= deadline) return finished();
     let timer: ReturnType<typeof setTimeout>;
     const expired = new Promise<DeliveryAvailability>(resolve => { timer = setTimeout(() => resolve('unknown'), deadline - performance.now()); });
     try {
@@ -170,7 +175,7 @@ export class G2DeliveryAvailability {
         if (remaining > 0 && !this.closed)
           await this.waitForPresence(peer ? Math.min(this.retryMs, remaining) : remaining);
       }
-      return this.unresolved(trace, this.closed ? 'relay_closed' : 'deadline');
+      return finished();
     } finally { clearTimeout(timer!); }
   }
   close(): void {

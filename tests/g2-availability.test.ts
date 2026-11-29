@@ -149,7 +149,9 @@ test('routing observes only an unexpired challenge of one current owner and runt
   const permitted = new Map([['first','session-a'], ['second','session-b']]);
   let now = 100;
   const mac = new G2DeliveryAvailability((owner, session) => permitted.get(owner) === session, () => now, 2500);
-  assert.equal((await mac.check()).state(), 'unknown');
+  const noPeer = await mac.check();
+  assert.equal(noPeer.state(), 'unknown');
+  assert.equal(noPeer.owner, undefined);
   mac.observe('first', 'session-a');
   const first = mac.check(), shared = mac.check('first');
   const challenge = mac.challenge('first', 'session-a')!;
@@ -163,7 +165,9 @@ test('routing observes only an unexpired challenge of one current owner and runt
   mac.observe('second','session-b');
   assert.equal(anonymous.state(), 'unknown');
   assert.equal(paired.state(), 'available');
-  assert.equal((await mac.check()).state(), 'unknown');
+  const ambiguous = await mac.check();
+  assert.equal(ambiguous.state(), 'unknown');
+  assert.equal(ambiguous.owner, undefined);
   const replacement = mac.check('first'), old = mac.challenge('first','session-a')!;
   assert.equal(paired.state(), 'unknown');
   permitted.set('first','session-new');
@@ -182,6 +186,20 @@ test('routing observes only an unexpired challenge of one current owner and runt
   assert.deepEqual((await mac.check()).state(), 'unknown');
   mac.observe('first','session-new'); now += 25_000;
   assert.equal((await mac.check()).state(),'unknown');
+});
+
+test('an announcement stays unassigned if another pairing appears during its unanswered check', async t => {
+  const mac = new G2DeliveryAvailability(() => true, () => performance.now(), 500, 1000, 1);
+  t.after(() => mac.close());
+  mac.observe('first', 'phone');
+  const waiting = mac.check();
+  const challenge = mac.challenge('first', 'phone')!;
+  mac.observe('second', 'other-phone');
+  assert.ok(mac.respond('first', 'phone', {...challenge, state: 'unknown'}));
+  const decision = await waiting;
+  assert.equal(decision.state(), 'unknown');
+  assert.equal(decision.owner, undefined);
+  assert.equal(decision.details().end, 'no_unique_peer');
 });
 
 test('a sleeping or older companion cannot prolong the send by holding the long poll', async () => {

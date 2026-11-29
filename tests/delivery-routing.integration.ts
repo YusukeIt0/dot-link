@@ -331,6 +331,24 @@ test('the same phone can recover on another network without a runtime restart or
   assert.deepEqual((await f.history()).map((row: any) => row.reply), ['Recovered reply.']);
 });
 
+test('only an addressed notification timeout appears on its selected phone and acquires a next-poll time', async t => {
+  const f = await fixture(t, owner, 100);
+  const announce = async () => f.result('announce_notification_to_g2', {...await f.notification(), text: 'Fixture update.'});
+  assert.equal((await announce()).destination, 'owner_chat');
+  assert.deepEqual((await f.fetchUpdates()).data.routingDecisions, []);
+  const result = await announce();
+  assert.equal(result.destination, 'owner_chat');
+  assert.equal(result.stored_for_g2, false);
+  const [atDispatch] = f.diagnostics.recent(owner)!;
+  assert.equal(atDispatch.reason, 'deadline');
+  assert.equal(atDispatch.nextPollAt, undefined);
+  assert.deepEqual(f.diagnostics.recent(otherOwner), []);
+  const rows = (await f.fetchUpdates()).data.routingDecisions;
+  assert.equal(rows.length, 1);
+  assert.ok(rows[0].nextPollAt >= atDispatch.at);
+  assert.deepEqual(await f.history(), []);
+});
+
 test('a signed notification selects one recipient, respects silence/defer and records no receipt on an ordinary history fetch', async t => {
   const f = await fixture(t);
   const source = await f.notification(), quiet = await f.notification(), delayed = await f.notification();
