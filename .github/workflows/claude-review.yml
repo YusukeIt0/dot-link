@@ -150,6 +150,9 @@ jobs:
           # dispatch for its own tracking issue (#368); never admit every bot.
           # The action's agent mode rejects any bot actor not listed here.
           allowed_bots: "dependabot[bot],github-actions[bot]"
+          # Fork PRs are reviewed (docs/ai-review.md). The action skips them
+          # unless this is set; it never checks out or runs fork code here.
+          allow_fork_prs: "true"
           show_full_output: false
           include_fix_links: false
           classify_inline_comments: false
