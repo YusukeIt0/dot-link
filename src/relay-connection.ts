@@ -1,5 +1,11 @@
 import { appOrigin, relayOrigin } from './relay-origin.ts';
 export const CHAT_HANDOFF_MEDIA_TYPE = 'application/vnd.dotlink.chat-handoff+json';
+export const ROUTING_DETAILS_MEDIA_TYPE = 'application/vnd.dotlink.routing-details+json';
+export function requestedRoutingVersion(accept?: string): string | undefined {
+  const prefix = ROUTING_DETAILS_MEDIA_TYPE + ';version=';
+  const token = accept?.split(',').map(part => part.trim()).find(part => part.startsWith(prefix))?.slice(prefix.length);
+  if (token && /^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-beta)?$/.test(token)) return token.replace(/-beta$/, ' Beta');
+}
 type StorageLike = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 export interface RelayCredentials { origin: string; token: string; expiresAt: number; resumeToken?: string; appOrigin?: string; }
 const KEY = 'dot-relay-v1';

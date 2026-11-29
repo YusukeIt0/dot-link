@@ -365,10 +365,13 @@ export class Bridge {
         const prior = routing?.outbound(p.message_id) ?? (repeatsChatAnswer ? priorQuestion : undefined);
         if (prior && !routed) throw new BridgeResponseError('message_id_conflict');
         const initialReply = !!question && question.reply === undefined && !priorQuestion;
-        if (routed && (prior || observation?.state() !== 'available')) {
+        const state = !prior ? observation?.state() : undefined;
+        const details = state && routing?.diagnostics ? observation?.details() : undefined;
+        if (routed && (prior || state !== 'available')) {
           const kind = prior?.kind ?? (initialReply ? 'question' : 'message');
           const id = prior?.id ?? (initialReply ? question!.id : p.message_id);
           const result = routing.reserve(kind, id, delivery);
+          if (state && details) routing.diagnostics?.record(owner ?? observation?.owner, state, 'owner_chat', details);
           if (initialReply) this.changes.emit();
           return {message_id: p.message_id, ...result};
         }
@@ -385,6 +388,7 @@ export class Bridge {
         const record = { ...p, createdAt: at, ...(routed && observation?.owner ? {device_owner: observation.owner, audience} : {}), ...(initialReply ? {initial_reply: true} : {}), ...(location ? {location_sharing_id: location.sharing_id, location_expires_at: location.expires_at} : {}) };
         const outbound = [...this.state.outbound, record].slice(-OUTBOUND_LIMIT);
         this.save({ ...this.state, messages, outbound });
+        if (state && details) routing?.diagnostics?.record(owner ?? observation?.owner, state, 'g2', details);
         const forConversation = conversation !== undefined && conversation === this.conversationGeneration && !!this.active();
         if (!p.utterance_id && (forConversation || location?.verifiedLocationAudience)) {
           this.recent.push({record: new WeakRef(record), conversation: forConversation ? conversation : undefined,

@@ -1,0 +1,89 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { RoutingDiagnostics } from '../server/routing-diagnostics.ts';
+import { ConnectionDiagnostics } from '../src/connection-diagnostics.ts';
+import { setLanguage } from '../src/i18n.ts';
+import { requestedRoutingVersion, ROUTING_DETAILS_MEDIA_TYPE } from '../src/relay-connection.ts';
+
+test('bounded decisions survive a relay restart, expose only their pairing, and expire', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'routing-diagnostics-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const file = join(dir, 'decisions.json');
+  let now = Date.now();
+  const log = new RoutingDiagnostics(file, '0.5.11 (133)', () => now);
+  t.after(() => log.close());
+  const poll = log.poll('first-pair', '0.4.7 Beta');
+  now += 500; poll();
+  const resumed = ++now;
+  log.poll('first-pair', '0.4.7 Beta');
+  for (let i = 0; i < 36; i++) {
+    log.record('first-pair', 'available', 'g2', {at: ++now, end: 'answered', source: 'companion', waitMs: 12, rechecks: 0, answerAgeMs: 2});
+  }
+  const unanswered = {at: ++now, end: 'deadline', source: 'no_challenge', waitMs: 10_000, rechecks: 0} as const;
+  log.record('other-pair', 'unknown', 'owner_chat', unanswered);
+  log.record(undefined, 'unknown', 'owner_chat', {...unanswered, end: 'no_unique_peer'});
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).length, 32);
+  assert.equal(statSync(file).mode & 0o777, 0o600);
+  assert.doesNotMatch(readFileSync(file, 'utf8'), /first-pair|other-pair/);
+  const five = log.recent('first-pair')!;
+  assert.equal(five.length, 5);
+  assert.ok(five[0].at > five[1].at);
+  assert.equal(five[0].resumedAt, resumed);
+  assert.equal(five[0].interruptedAt, resumed - 1);
+  assert.ok(!Object.hasOwn(five[0], 'scope'));
+  log.close();
+  const restarted = new RoutingDiagnostics(file, undefined, () => now);
+  t.after(() => restarted.close());
+  assert.deepEqual(restarted.recent('first-pair'), five);
+  assert.deepEqual(restarted.recent('new-pair'), []);
+  restarted.poll('first-pair');
+  assert.equal(restarted.recent('other-pair')![0].nextPollAt, undefined);
+  const next = ++now; restarted.poll('other-pair');
+  assert.equal(restarted.recent('other-pair')![0].nextPollAt, next);
+  now++; restarted.poll('other-pair');
+  assert.equal(restarted.recent('other-pair')![0].nextPollAt, next);
+  now += 48 * 60 * 60 * 1000;
+  assert.deepEqual(restarted.recent('first-pair'), []);
+  const expired = new RoutingDiagnostics(file, undefined, () => now);
+  expired.close();
+  assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), []);
+  writeFileSync(file, 'incomplete');
+  const corrupt = new RoutingDiagnostics(file);
+  assert.equal(corrupt.recent('first-pair'), undefined);
+  corrupt.close();
+});
+
+test('the companion labels previous or missing results, preserves the first failure and clears them on pairing change', () => {
+  setLanguage('en');
+  const view = new ConnectionDiagnostics(), at = Date.UTC(2026, 0, 1);
+  assert.match(view.text(false, at), /unavailable from Mac/);
+  view.receive([], at);
+  assert.match(view.text(true, at), /No recent delivery decisions/);
+  const row = {at, destination: 'owner_chat', state: 'unknown', reason: 'deadline', source: 'unanswered', waitMs: 10_002, rechecks: 3} as const;
+  view.receive([row], at);
+  assert.match(view.text(true, at), /ChatGPT · Wait expired/);
+  assert.match(view.text(true, at + 31_000), /Previously received from Mac/);
+  view.interrupted(at + 500);
+  view.interrupted(at + 5000);
+  assert.match(view.text(false, at + 5000), /00:00:00\.500Z · Next update received —/);
+  assert.match(view.text(true, at + 5000), /Previously received from Mac/);
+  view.receive([row], at + 6000);
+  assert.match(view.text(true, at + 6000), /00:00:06\.000Z/);
+  assert.match(view.text(true, at + 6000), /Delivery decisions received from Mac/);
+  view.receive(undefined, at + 7000);
+  assert.doesNotMatch(view.text(true, at + 7000), /ChatGPT/);
+  view.receive([row], at + 8000);
+  assert.doesNotMatch(view.text(false, at + 8000 + 48 * 60 * 60 * 1000), /ChatGPT/);
+  view.reset();
+  assert.equal(view.text(false), 'Delivery details unavailable from Mac');
+});
+
+test('only fixed-format companion versions negotiate delivery diagnostics', () => {
+  const prefix = ROUTING_DETAILS_MEDIA_TYPE + ';version=';
+  assert.equal(requestedRoutingVersion('application/json, ' + prefix + '0.4.7-beta'), '0.4.7 Beta');
+  for (const value of [undefined, 'application/json', prefix + 'free-text', prefix + '0.4.7/extra'])
+    assert.equal(requestedRoutingVersion(value), undefined);
+});

@@ -209,6 +209,31 @@ test('the Wearing label appears in the visible and accessible header in every su
   }
 });
 
+test('the existing Connection details panel shows the paired decision and its last-known status in every language', async t => {
+  for (const [language, catalog] of Object.entries(catalogs)) {
+    const app = await launch({savedLanguage: language});
+    t.after(app.close);
+    const panel = app.element('connection-diagnostics'), report = app.element('routing-diagnostic');
+    panel.hidden = true;
+    const decision = {at: app.now(), destination: 'owner_chat', reason: 'deadline', state: 'unknown',
+      waitMs: 10001, rechecks: 2, source: 'unanswered', macVersion: '0.5.11 (133)', evenVersion: '0.4.7 Beta'};
+    await app.deliver({...app.snapshot(), routingDecisions: [decision]});
+    app.element('show-diagnostics').click();
+    assert.equal(panel.hidden, false);
+    assert.ok(report.textContent.includes(catalog['even.route_deadline']), language);
+    assert.ok(report.textContent.includes(catalog['even.route_source_unanswered']), language);
+    assert.match(report.textContent, /ChatGPT/);
+    assert.match(report.textContent, /10001/);
+    assert.match(report.textContent, /Mac 0\.5\.11 \(133\) \/ Even 0\.4\.7 Beta/);
+    await app.browserEvent('offline');
+    assert.ok(report.textContent.includes(catalog['even.route_cached'].split('{at}')[0]), language);
+    assert.ok(report.textContent.includes(catalog['even.route_deadline']), language);
+    await app.deliver(app.snapshot());
+    assert.ok(report.textContent.includes(catalog['even.route_missing']), language);
+    assert.ok(!report.textContent.includes('ChatGPT'), language);
+  }
+});
+
 test('a running Even WebView answers while the phone is hidden and invalidates readings on unload', async t => {
   const responses = [];
   let inCase = true;

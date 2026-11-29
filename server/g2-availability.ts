@@ -11,14 +11,25 @@ interface Reading {
   deadline: number;
   result: Promise<DeliveryAvailability>;
   finish: (state: DeliveryAvailability) => void;
+  answered?: { at: number; state: DeliveryAvailability };
 }
 interface Peer { runtime: string; lastUpdate: number; latestId?: string; reading?: Reading }
+interface CheckTrace { started: number; attempts: number; last?: Reading }
+type CheckEnd = 'answered' | 'deadline' | 'no_unique_peer' | 'relay_closed';
+export interface CheckDetails {
+  at: number;
+  end: CheckEnd;
+  waitMs: number;
+  rechecks: number;
+  source: 'companion' | 'stale_answer' | 'unanswered' | 'no_challenge';
+  answerAgeMs?: number;
+}
 export interface DeliveryObservation {
   owner?: string;
   state: () => DeliveryAvailability;
   recheck?: () => Promise<DeliveryObservation>;
+  details: () => CheckDetails;
 }
-const unknown: DeliveryObservation = {state: () => 'unknown'};
 
 /** A busy bridge can outlive a fresh reading. Recheck outside the write queue
  * using the same recipient and deadline before committing either destination. */
@@ -55,6 +66,9 @@ export class G2DeliveryAvailability {
     // answer a request. A current presence alone cannot return "available".
     return this.now() - peer.lastUpdate < 25_000 && this.authorized(owner, peer.runtime);
   }
+  private hasOtherPeer(owner: string) {
+    return [...this.peers].some(([other, peer]) => other !== owner && this.active(other, peer));
+  }
   private prune(): void {
     for (const [owner, peer] of this.peers) {
       if (this.active(owner, peer)) continue;
@@ -83,6 +97,7 @@ export class G2DeliveryAvailability {
     if (!parsed.success) return false;
     const peer = this.peers.get(owner);
     if (!peer || this.challenge(owner, runtime)?.id !== parsed.data.id) return false;
+    peer.reading!.answered = {at: this.now(), state: parsed.data.state};
     peer.reading!.finish(parsed.data.state);
     return true;
   }
@@ -101,10 +116,10 @@ export class G2DeliveryAvailability {
     this.changes.emit();
     return reading;
   }
-  private observation(owner: string, peer: Peer, reading: Reading, state: DeliveryAvailability, bound: boolean): DeliveryObservation {
+  private observation(owner: string, peer: Peer, reading: Reading, state: DeliveryAvailability, bound: boolean) {
     return {owner, state: () => {
       if (this.now() >= reading.deadline || peer.latestId !== reading.id || this.peers.get(owner) !== peer || !this.active(owner, peer)) return 'unknown';
-      if (!bound && [...this.peers].some(([other, p]) => other !== owner && this.active(other, p))) return 'unknown';
+      if (!bound && this.hasOtherPeer(owner)) return 'unknown';
       return state;
     }};
   }
@@ -120,24 +135,39 @@ export class G2DeliveryAvailability {
     // A question already identifies its pairing, even while its phone is offline.
     // An unaddressed announcement may use only the unique peer present at dispatch.
     const owner = requiredOwner ?? (this.peers.size === 1 ? this.peers.keys().next().value : undefined);
-    return owner ? this.checkUntil(owner, !!requiredOwner, performance.now() + this.holdMs) : Promise.resolve(unknown);
+    const trace: CheckTrace = {started: performance.now(), attempts: 0};
+    return owner ? this.checkUntil(owner, !!requiredOwner, trace.started + this.holdMs, trace)
+      : Promise.resolve(this.unresolved(trace, 'no_unique_peer'));
   }
-  private async checkUntil(owner: string, bound: boolean, deadline: number): Promise<DeliveryObservation> {
-    if (this.closed || performance.now() >= deadline) return unknown;
+  private details(trace: CheckTrace, end: CheckEnd): CheckDetails {
+    const answer = trace.last?.answered;
+    return {at: Date.now(), end, waitMs: Math.max(0, Math.round(performance.now() - trace.started)), rechecks: Math.max(0, trace.attempts - 1),
+      source: answer ? (end !== 'answered' && answer.state !== 'unknown' ? 'stale_answer' : 'companion')
+        : trace.last ? 'unanswered' : 'no_challenge',
+      ...(answer ? {answerAgeMs: Math.max(0, Math.round(this.now() - answer.at))} : {})};
+  }
+  private unresolved(trace: CheckTrace, end: CheckEnd, owner?: string): DeliveryObservation {
+    return {owner, state: () => 'unknown', details: () => this.details(trace, end)};
+  }
+  private async checkUntil(owner: string, bound: boolean, deadline: number, trace: CheckTrace): Promise<DeliveryObservation> {
+    const finished = () => this.unresolved(trace, this.closed ? 'relay_closed' : 'deadline',
+      bound || (!this.closed && !this.hasOtherPeer(owner)) ? owner : undefined);
+    if (this.closed || performance.now() >= deadline) return finished();
     let timer: ReturnType<typeof setTimeout>;
     const expired = new Promise<DeliveryAvailability>(resolve => { timer = setTimeout(() => resolve('unknown'), deadline - performance.now()); });
     try {
       while (!this.closed && performance.now() < deadline) {
         this.prune();
-        if (!bound && [...this.peers.keys()].some(other => other !== owner)) return unknown;
+        if (!bound && [...this.peers.keys()].some(other => other !== owner)) return this.unresolved(trace, 'no_unique_peer');
         const peer = this.peers.get(owner);
         if (peer) {
           const reading = peer.reading ?? this.start(peer, deadline - performance.now());
+          if (reading !== trace.last) { trace.last = reading; trace.attempts++; }
           const state = await Promise.race([reading.result, expired]);
           const observation = this.observation(owner, peer, reading, state, bound);
           if (performance.now() < deadline && observation.state() !== 'unknown') {
-            observation.recheck = () => this.checkUntil(owner, bound, deadline);
-            return observation;
+            return {...observation, details: () => this.details(trace, 'answered'),
+              recheck: () => this.checkUntil(owner, bound, deadline, trace)};
           }
           if (this.peers.get(owner) !== peer) continue;
         }
@@ -145,7 +175,7 @@ export class G2DeliveryAvailability {
         if (remaining > 0 && !this.closed)
           await this.waitForPresence(peer ? Math.min(this.retryMs, remaining) : remaining);
       }
-      return unknown;
+      return finished();
     } finally { clearTimeout(timer!); }
   }
   close(): void {

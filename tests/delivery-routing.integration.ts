@@ -8,6 +8,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {Bridge} from '../server/bridge.ts';
 import {DeliveryRouting} from '../server/delivery-routing.ts';
+import {RoutingDiagnostics} from '../server/routing-diagnostics.ts';
 import {G2DeliveryAvailability} from '../server/g2-availability.ts';
 import {bridgeServer} from '../server/http.ts';
 import {deviceServer} from '../server/device.ts';
@@ -18,10 +19,10 @@ import {CHAT_HANDOFF_MEDIA_TYPE} from '../src/relay-connection.ts';
 import {message} from '../src/i18n.ts';
 
 const owner = 'a'.repeat(64), otherOwner = 'b'.repeat(64), runtime = 'c'.repeat(64);
-const deviceHeaders = {'X-G2-Location-Owner': owner, 'X-G2-Paired-Runtime': runtime};
+const deviceHeaders = {'X-G2-Location-Owner': owner, 'X-G2-Paired-Runtime': runtime, 'X-G2-Companion-Version': '0.4.7 Beta'};
 const scope = {session_id: 'personal-g2'};
 
-async function fixture(t: TestContext, allowedOwner = owner, holdMs = 1500) {
+async function fixture(t: TestContext, allowedOwner = owner, holdMs = 1500, brokenDiagnosticStorage = false) {
   const directory = mkdtempSync(join(tmpdir(), 'dot-delivery-'));
   const path = join(directory, 'chat-handoffs.json');
   let now = Date.now(), currentRuntime = runtime;
@@ -35,7 +36,8 @@ async function fixture(t: TestContext, allowedOwner = owner, holdMs = 1500) {
     return {status: 202, body: '{}'};
   });
   const mac = new G2DeliveryAvailability((subject, id) => subject === allowedOwner && id === currentRuntime, () => performance.now(), 1200, holdMs, 50);
-  const routing = new DeliveryRouting(path, mac, subject => subject === allowedOwner);
+  const diagnostics = new RoutingDiagnostics(join(directory, brokenDiagnosticStorage ? 'missing/decisions' : 'decisions'), '0.5.11 Beta (133)');
+  const routing = new DeliveryRouting(path, mac, subject => subject === allowedOwner, diagnostics);
   const bridge = new Bridge(join(directory, 'bridge.json'), sender, hosts, undefined, {now: () => now, routing});
   const notifications = new NotificationInbox(join(directory, 'notifications.json'), sender, hosts, () => now, routing);
   const server = bridgeServer(bridge, tokens, notifications, undefined, undefined, undefined, undefined, undefined, undefined, mac);
@@ -112,7 +114,7 @@ async function fixture(t: TestContext, allowedOwner = owner, holdMs = 1500) {
     assert.ok(signedEvent?.data.recipient_receipt);
     return {notification_id: id, recipient_receipt: signedEvent.data.recipient_receipt};
   }
-  return {path, directory, base, deviceToken:tokens.device, mac, routing, bridge, events, http, rpc, tool, result, subscribe, fetchUpdates,
+  return {path, directory, base, deviceToken:tokens.device, mac, routing, diagnostics, bridge, events, http, rpc, tool, result, subscribe, fetchUpdates,
     history, decide, question, notification, nextChallenge, advance(ms: number) {now += ms;}, replaceRuntime() {currentRuntime = 'e'.repeat(64);}};
 }
 
@@ -251,6 +253,15 @@ test('a typed question survives loss of the phone and a reopened companion selec
       });
     const [answer, repeated] = await Promise.all([pending, retry]);
     assert.deepEqual(repeated, answer);
+    const decisions = (await f.fetchUpdates(headers)).data.routingDecisions;
+    assert.equal(decisions.length, 1);
+    assert.equal(decisions[0].reason, inCase ? 'in_case' : 'outside_case');
+    assert.equal(decisions[0].source, 'companion');
+    assert.equal(decisions[0].state, inCase ? 'unavailable' : 'available');
+    assert.equal(decisions[0].destination, inCase ? 'owner_chat' : 'g2');
+    assert.ok(decisions[0].rechecks >= 1);
+    assert.ok(decisions[0].answerAgeMs >= 0);
+    assert.equal(decisions[0].evenVersion, '0.4.7 Beta');
     if (inCase) {
       assert.equal(answer.destination, 'owner_chat');
       assert.equal(answer.stored_for_g2, false);
@@ -277,6 +288,34 @@ test('expiry hands the answer to the original chat once, even if G2 reconnects a
   assert.equal((await f.result('reply_to_g2', args)).action, 'do_not_resend');
   assert.equal((await f.result('claim_owner_chat_delivery', {receipt: answer.receipt})).action, 'do_not_resend');
   assert.deepEqual((await f.history()).map((row: any) => [row.id,row.status,row.reply]), [[q.id,'chat_handoff',undefined]]);
+  const [before] = f.diagnostics.recent(owner)!;
+  assert.equal(before.reason, 'deadline');
+  assert.equal(before.state, 'unknown');
+  assert.equal(before.source, 'unanswered');
+  assert.equal(before.answerAgeMs, undefined);
+  assert.ok(before.waitMs >= 1499);
+  assert.equal(before.nextPollAt, undefined);
+  assert.equal((await f.fetchUpdates({...deviceHeaders, 'X-G2-Location-Owner': otherOwner})).data.routingDecisions, undefined);
+  assert.equal((await f.http('/api/status', 'device', undefined, deviceHeaders)).data.routingDecisions, undefined);
+  const after = (await f.fetchUpdates()).data.routingDecisions;
+  assert.equal(after.length, 1);
+  assert.ok(after[0].nextPollAt >= before.at);
+  assert.deepEqual((await f.fetchUpdates()).data.routingDecisions, after);
+  const saved = readFileSync(join(f.directory, 'decisions'), 'utf8');
+  for (const value of [q.id, q.text, args.text, owner, runtime, answer.receipt]) assert.ok(!saved.includes(value));
+});
+
+test('unwritable routing diagnostics do not interrupt a fresh reply or a single chat handoff', async t => {
+  const f = await fixture(t, owner, 1500, true);
+  for (const state of ['available', 'unavailable'] as const) {
+    const q = await f.question();
+    const args = {utterance_id: q.id, text: 'Synthetic reply'};
+    const result = await f.decide(() => f.result('reply_to_g2', args), state);
+    assert.deepEqual(await f.result('reply_to_g2', args), result);
+    if (state === 'available') assert.equal(result.delivered_to_bridge, true);
+    else assert.equal((await f.result('claim_owner_chat_delivery', {receipt: result.receipt})).action, 'send_once_in_existing_owner_chat');
+  }
+  assert.equal(f.diagnostics.recent(owner)?.length, 2);
 });
 
 test('the same phone can recover on another network without a runtime restart or a gesture', {timeout: 8000}, async t => {
@@ -290,6 +329,24 @@ test('the same phone can recover on another network without a runtime restart or
   assert.equal((await f.http('/api/g2-availability','device',{...next,state:'available'},deviceHeaders)).status, 200);
   assert.equal((await send).delivered_to_bridge, true);
   assert.deepEqual((await f.history()).map((row: any) => row.reply), ['Recovered reply.']);
+});
+
+test('only an addressed notification timeout appears on its selected phone and acquires a next-poll time', async t => {
+  const f = await fixture(t, owner, 100);
+  const announce = async () => f.result('announce_notification_to_g2', {...await f.notification(), text: 'Fixture update.'});
+  assert.equal((await announce()).destination, 'owner_chat');
+  assert.deepEqual((await f.fetchUpdates()).data.routingDecisions, []);
+  const result = await announce();
+  assert.equal(result.destination, 'owner_chat');
+  assert.equal(result.stored_for_g2, false);
+  const [atDispatch] = f.diagnostics.recent(owner)!;
+  assert.equal(atDispatch.reason, 'deadline');
+  assert.equal(atDispatch.nextPollAt, undefined);
+  assert.deepEqual(f.diagnostics.recent(otherOwner), []);
+  const rows = (await f.fetchUpdates()).data.routingDecisions;
+  assert.equal(rows.length, 1);
+  assert.ok(rows[0].nextPollAt >= atDispatch.at);
+  assert.deepEqual(await f.history(), []);
 });
 
 test('a signed notification selects one recipient, respects silence/defer and records no receipt on an ordinary history fetch', async t => {
