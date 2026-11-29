@@ -4,6 +4,13 @@ Version history describes app changes. Check Even Hub for the version currently 
 
 Even Hub accepts at most 500 characters of change notes, including the review note.
 
+## 0.4.9
+
+- With the updated Mac app, open Connection details to see when replies went to G2 or your Dot chat and why. If your Mac goes offline, the last results stay visible.
+- See both app versions and G2 case status. Replies and shared notification announcements go to G2 while it shows Wearing, or to your chat if G2 is in its case or stays offline.
+
+Review note: The `location` permission is used for optional phone location sharing via the Even SDK (`startAppLocationUpdates()` and `getAppLocation()`).
+
 ## 0.4.8
 
 - With the updated Mac app, open Connection details to see when recent replies went to G2 or your Dot chat and why.
