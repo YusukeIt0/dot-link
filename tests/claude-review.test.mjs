@@ -760,6 +760,7 @@ test('workflow intake admits the Actions bot only for main dispatches; review to
   assert.equal(groupFor(actions, 'refs/heads/feature'), 'ignored-999');
   assert.equal(groupFor({...actions, id: 1}), 'ignored-999');
   assert.match(workflow, /allowed_bots: "dependabot\[bot\],github-actions\[bot\]"/);
+  assert.match(workflow, /\n\s+allow_fork_prs: "true"\n/, 'fork PR reviews need the explicit opt-in');
   const settings = JSON.parse(workflow.match(/settings: \|\n\s+(\{.*\})\n/)[1]);
   assert.deepEqual(settings.permissions.allow, ['WebSearch', 'WebFetch']);
   for (const denied of ['Edit', 'Write', 'Bash', 'Read(//proc/**)', 'Read(//dev/**)', 'Read(~/.claude/**)', 'Read(~/.config/**)', 'Read(./.git/**)', 'Read(//home/runner/work/_temp/**)', 'Read(//tmp/**)']) {

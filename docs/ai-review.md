@@ -199,7 +199,9 @@ A successful browser consent screen alone does not verify the stored secret;
 confirm that the linked Actions run completes and publishes a review.
 
 The workflow runs on GitHub-hosted runners with trusted default-branch scripts.
-It never checks out or executes fork/PR-head code. The model job receives only
+It never checks out or executes fork/PR-head code. The review step sets
+`allow_fork_prs: "true"` because `anthropics/claude-code-action` skips fork PRs
+by default since v1.0.288. The model job receives only
 read permissions to GitHub, Read/Glob/Grep for the repository, and read-only
 WebSearch/WebFetch. It uses the web only when external verification materially
 affects the item: upstream releases, changelogs, advisories, compatibility or
