@@ -16,6 +16,7 @@ import {MobilityAcquisition} from '../server/mobility/context.ts';
 import {WebhookSender} from '../server/webhook.ts';
 import {rpc} from '../server/http.ts';
 import {DeliveryRouting} from '../server/delivery-routing.ts';
+import {RoutingDiagnostics} from '../server/routing-diagnostics.ts';
 import {G2DeliveryAvailability} from '../server/g2-availability.ts';
 import {ContextResponder} from '../server/context-response.ts';
 
@@ -30,7 +31,8 @@ async function fixture(t: TestContext, conversationTtlMs?: number, route = false
     await block; return {status: 202, body: '{}'};
   });
   const routing = route ? new DeliveryRouting(join(dir, 'handoffs.json'), new G2DeliveryAvailability(() => false, undefined, 10, 25),
-    subject => authorized && subject === owner) : undefined;
+    subject => authorized && subject === owner, new RoutingDiagnostics(join(dir, 'diagnostics.json'))) : undefined;
+  t.after(() => routing?.diagnostics?.close());
   const bridge = new Bridge(join(dir, 'bridge.json'), sender, ['callback.example.test'], undefined, {now: () => now, routing});
   const acquisition = new MobilityAcquisition(() => ({walking: {plan: async () => {throw Error('not requested');}},
     terrain: {clear() {}, elevations: async points => points.map(() => 12), profile: async () => {throw Error('not requested');}}}), () => now);
@@ -80,6 +82,22 @@ async function fixture(t: TestContext, conversationTtlMs?: number, route = false
     renewLocationSession() {sharing = randomUUID(); start();},
   };
 }
+
+test('paired location-context and ordinary answers record the same unresolved routing condition', async t => {
+  const f = await fixture(t, undefined, true);
+  for (const context of [true, false]) {
+    const id = randomUUID();
+    await f.bridge.submit({id, text: 'Synthetic comparison question'}, owner);
+    const args = {utterance_id: id, text: 'Synthetic comparison answer'};
+    const result = context ? await f.call('respond_to_context', {...args, context_id: f.location.read().context!.context_id, disposition: 'announce'})
+      : await f.call('reply_to_g2', args);
+    assert.equal(result.result.structuredContent.destination, 'owner_chat');
+  }
+  const rows = f.bridge.routing!.diagnostics!.recent(owner)!;
+  assert.deepEqual(rows.map(row => [row.reason, row.source, row.state, row.rechecks]), [
+    ['deadline', 'no_challenge', 'unknown', 0], ['deadline', 'no_challenge', 'unknown', 0],
+  ]);
+});
 
 test('recent health suggestions keep their phone-clock evidence after a read expires until place sharing stops', async t => {
   const f = await fixture(t);

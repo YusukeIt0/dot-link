@@ -306,6 +306,12 @@ export function bridgeServer(bridge: Bridge, tokens: { mcp: string; device: stri
         const after = request.headers['x-g2-revision'];
         if (after !== undefined && (typeof after !== 'string' || !/^[0-9a-f-]{36}:\d{1,12}$/.test(after))) { send(400, { error: 'Invalid revision' }); return; }
         const authorizedRuntime = historyOwner && runtime && availability?.currentRuntime(historyOwner, runtime);
+        const version = request.headers['x-g2-companion-version'];
+        const diagnostics = bridge.routing?.diagnostics;
+        if (authorizedRuntime && diagnostics) {
+          const interrupted = diagnostics.poll(historyOwner!, typeof version === 'string' ? version : undefined);
+          response.once('close', () => { if (!response.writableFinished) interrupted(); });
+        }
         if (historyOwner && runtime) availability?.observe(historyOwner, runtime);
         const received = request.headers['x-g2-notification-receipt'];
         if (typeof received === 'string' && historyOwner && runtime && availability?.currentRuntime(historyOwner,runtime))
@@ -329,7 +335,9 @@ export function bridgeServer(bridge: Bridge, tokens: { mcp: string; device: stri
           const challenge = historyOwner && runtime ? availability?.challenge(historyOwner, runtime) : undefined;
           const receipt = historyOwner && runtime && availability?.currentRuntime(historyOwner,runtime)
             ? notifications?.offerDeviceReceipt(value.messages.map(m=>m.id),historyOwner,runtime) : undefined;
-          send(200,{...value,...(challenge ? {availabilityChallenge:challenge} : {}),...(receipt ? {notificationReceipt:receipt} : {})});
+          const decisions = authorizedRuntime && typeof version === 'string' ? diagnostics?.recent(historyOwner!) : undefined;
+          send(200,{...value,...(challenge ? {availabilityChallenge:challenge} : {}),...(receipt ? {notificationReceipt:receipt} : {}),
+            ...(decisions ? {routingDecisions: decisions} : {})});
         }
         return;
       }
@@ -351,6 +359,6 @@ export function bridgeServer(bridge: Bridge, tokens: { mcp: string; device: stri
     }
   });
   server.once('close', () => { for (const item of activation ? (Array.isArray(activation) ? activation : [activation]) : []) item.close(); notifications?.close(); bridge.close(); unsubscribeBridge(); unsubscribeNotifications?.(); unsubscribeLocations?.(); unsubscribeHistory?.(); unsubscribeWeather?.(); unsubscribeHealth?.(); health?.close(); weather?.close(); locations?.close(); histories?.close(); for (const wake of [...waiting]) wake(); });
-  server.once('close', () => { unsubscribeAvailability?.(); availability?.close(); });
+  server.once('close', () => { unsubscribeAvailability?.(); availability?.close(); bridge.routing?.diagnostics?.close(); });
   return server;
 }

@@ -26,6 +26,8 @@ import { createHash } from 'node:crypto';
 import { SharingActivation } from './sharing-activation.ts';
 import { G2DeliveryAvailability } from './g2-availability.ts';
 import { DeliveryRouting } from './delivery-routing.ts';
+import { RoutingDiagnostics } from './routing-diagnostics.ts';
+import { macClientVersion } from './mac-client-version.ts';
 
 try {writeFileSync(resolve('.runtime/health-admin-key'),randomBytes(32).toString('base64url'),{flag:'wx',mode:0o600});} catch (error) {if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;}
 const tokens = {
@@ -41,7 +43,9 @@ if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('Inv
 const pairing = new PairingAuthority(resolve('.runtime/pairing'));
 const availability = new G2DeliveryAvailability((owner, runtime) => pairing.currentRuntime(owner, runtime));
 const legacyLocationOwner = createHash('sha256').update(tokens.device).digest('hex');
-const routing = new DeliveryRouting(resolve('.runtime/chat-handoffs.json'),availability,owner => owner === legacyLocationOwner || pairing.authorizedSubject(owner));
+const macVersion = process.env.DOT_LINK_APP_RUNTIME === '1' ? await macClientVersion(new URL('../../../Info.plist', import.meta.url), true) : undefined;
+const routing = new DeliveryRouting(resolve('.runtime/chat-handoffs.json'), availability,
+  owner => owner === legacyLocationOwner || pairing.authorizedSubject(owner), new RoutingDiagnostics(resolve('.runtime/routing-diagnostics.json'), macVersion));
 const bridge = new Bridge(resolve('.runtime/bridge-state.json'), new WebhookSender(safePost(hosts)), hosts, new LatencyLog(resolve('.runtime/latency-bridge.jsonl')), {routing});
 const notifications = tokens.notification ? new NotificationInbox(resolve('.runtime/notification-state.json'), new WebhookSender(safePost(hosts)), hosts, Date.now, routing) : undefined;
 const appExecutable = process.env.DOT_LINK_APP_RUNTIME === '1' ? fileURLToPath(new URL('../../../MacOS/DotLink', import.meta.url)) : undefined;

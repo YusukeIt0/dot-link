@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { z } from 'zod';
 import type { G2DeliveryAvailability } from './g2-availability.ts';
+import type { RoutingDiagnostics } from './routing-diagnostics.ts';
 import { ToolRejection } from './tool-response.ts';
 
 const retentionPerKind = 1000;
@@ -57,11 +58,13 @@ export class DeliveryRouting {
   private readable = true;
   private grants = new Map<string, Grant>();
   readonly availability: G2DeliveryAvailability;
+  readonly diagnostics?: RoutingDiagnostics;
   readonly ownerAuthorized: (owner: string) => boolean;
 
-  constructor(path: string, availability: G2DeliveryAvailability, ownerAuthorized: (owner: string) => boolean) {
+  constructor(path: string, availability: G2DeliveryAvailability, ownerAuthorized: (owner: string) => boolean, diagnostics?: RoutingDiagnostics) {
     this.path = path;
     this.availability = availability;
+    this.diagnostics = diagnostics;
     this.ownerAuthorized = ownerAuthorized;
     try {
       this.records = schema.parse(JSON.parse(readFileSync(path, 'utf8'))).records;

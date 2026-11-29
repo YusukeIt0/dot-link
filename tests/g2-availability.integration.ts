@@ -11,6 +11,9 @@ import { deviceServer } from '../server/device.ts';
 import { WebhookSender } from '../server/webhook.ts';
 import { PairingAuthority } from '../server/pairing-authority.ts';
 import { G2DeliveryAvailability } from '../server/g2-availability.ts';
+import { DeliveryRouting } from '../server/delivery-routing.ts';
+import { RoutingDiagnostics } from '../server/routing-diagnostics.ts';
+import { ROUTING_DETAILS_MEDIA_TYPE } from '../src/relay-connection.ts';
 import { GlassesAvailability } from '../src/g2-availability.ts';
 
 async function listen(server: Server) {
@@ -23,7 +26,9 @@ test('paired companion answers the Mac long-poll challenge, with fresh hardware,
   const root = await mkdtemp(join(tmpdir(), 'dot-availability-'));
   const pairing = new PairingAuthority(join(root, 'pairing'));
   const mac = new G2DeliveryAvailability((owner, runtime) => pairing.currentRuntime(owner, runtime));
-  const bridge = new Bridge(join(root, 'bridge.json'), new WebhookSender(async () => {throw Error('unexpected webhook');}), []);
+  const diagnostics = new RoutingDiagnostics(join(root, 'decisions'), '0.5.11 (133)');
+  const routing = new DeliveryRouting(join(root, 'routing'), mac, owner => pairing.authorizedSubject(owner), diagnostics);
+  const bridge = new Bridge(join(root, 'bridge.json'), new WebhookSender(async () => {throw Error('unexpected webhook');}), [], undefined, {routing});
   const tokens = {mcp: 'm'.repeat(43), device: 'd'.repeat(43)};
   const relay = bridgeServer(bridge, tokens, undefined, undefined, undefined, undefined, undefined, undefined, undefined, mac);
   const relayPort = await listen(relay);
@@ -58,7 +63,7 @@ test('paired companion answers the Mac long-poll challenge, with fresh hardware,
     runtime: {action: 'claim', expectedGeneration, id: `runtime-fixture-${expectedGeneration}`}});
   const current = await claim(0);
   assert.equal(current.status, 200);
-  const headers = {Authorization: `Bearer ${current.value.token}`};
+  const headers = {Authorization: `Bearer ${current.value.token}`, Accept: ROUTING_DETAILS_MEDIA_TYPE + ';version=0.4.7-beta'};
   const first = await call('/api/updates', headers);
   assert.equal(first.status, 200); assert.equal(first.value.availabilityChallenge, undefined);
   const phone = new GlassesAvailability();
@@ -73,11 +78,25 @@ test('paired companion answers the Mac long-poll challenge, with fresh hardware,
     assert.deepEqual(response, {status:200, value:{accepted:true}});
   });
   const live = await decision; assert.equal(live.state(), 'available');
+  diagnostics.record(live.owner, live.state(), 'g2', live.details());
+  const decisions = (await call('/api/updates', headers)).value.routingDecisions;
+  assert.equal(decisions.length, 1);
+  assert.equal(decisions[0].evenVersion, '0.4.7 Beta');
+  assert.equal(decisions[0].macVersion, '0.5.11 (133)');
+  assert.equal((await call('/api/updates', {Authorization: headers.Authorization, 'X-G2-Companion-Version': '0.4.7'})).value.routingDecisions, undefined);
+  const secondPair = await call('/api/pair', {}, {code: pairing.issue(`https://${host}`).code});
+  const secondClaim = await call('/api/pair/resume', {}, {resumeToken: secondPair.value.resumeToken,
+    runtime: {action: 'claim', expectedGeneration: 0, id: 'runtime-another-pair'}});
+  const secondHeaders = {...headers, Authorization: `Bearer ${secondClaim.value.token}`};
+  assert.deepEqual((await call('/api/updates', secondHeaders)).value.routingDecisions, []);
+  // Remove the comparison pairing before continuing the unique-peer checks.
+  assert.equal((await call('/api/pair/revoke', secondHeaders, {resumeToken: secondPair.value.resumeToken})).status, 204);
   assert.equal((await call('/api/g2-availability', headers, {...challenge, state:'available'})).status, 409);
 
   const next = await claim(1);
   assert.equal(next.status, 200);
   assert.equal(live.state(), 'unknown');
+  assert.equal((await call('/api/updates', headers)).status, 401);
   assert.equal((await call('/api/g2-availability', headers, {...challenge, state:'available'})).status, 401);
   const nextHeaders = {Authorization: `Bearer ${next.value.token}`};
   await call('/api/updates', nextHeaders);

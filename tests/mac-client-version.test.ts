@@ -19,4 +19,7 @@ test('only the enclosing Dot Link Mac app supplies the optional running version 
     await writeFile(info, JSON.stringify({...identity, ...fields}));
     assert.equal(await macClientVersion(info), expected);
   }
+  await writeFile(info, JSON.stringify({...identity, CFBundleVersion: '133', DotLinkBeta: true}));
+  assert.equal(await macClientVersion(info, true), '0.5.8 Beta (133)');
+  assert.equal(await macClientVersion(info), '0.5.8 Beta');
 });

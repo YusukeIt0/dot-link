@@ -330,11 +330,18 @@ export class NotificationInbox {
       if (n.announcement !== undefined && n.announcement !== p.text) throw new NotificationResponseError('announcement_conflict');
       if (n.announcement === undefined) {
         if (routed && !sameDecision(n)) throw new NotificationResponseError('notification_changed');
-        if (routed && (this.routing!.find('notification',n.id) || observation?.state() !== 'available'))
-          return {notification_id:n.id,...this.routing!.reserve('notification',n.id,{audience:n.audience!,text:p.text,allowed})};
+        const prior = routed && this.routing!.find('notification', n.id);
+        const state = !prior ? observation?.state() : undefined;
+        const details = state && this.routing?.diagnostics ? observation?.details() : undefined;
+        if (routed && (prior || state !== 'available')) {
+          const result = this.routing!.reserve('notification', n.id, {audience: n.audience!, text: p.text, allowed});
+          if (state && details) this.routing!.diagnostics?.record(observation?.owner, state, 'owner_chat', details);
+          return {notification_id: n.id, ...result};
+        }
         const { disposition: _disposition, decided_at: _decidedAt, ...retained } = n;
         const announced = { ...retained, ...(routed && observation?.owner ? {device_owner:observation.owner} : {}), announcement: p.text, announced_at: new Date(this.now()).toISOString(), status: 'announced' as const };
         this.save(true, { ...this.state, notifications: this.state.notifications.map(item => item === n ? announced : item) });
+        if (state && details) this.routing?.diagnostics?.record(observation?.owner, state, 'g2', details);
       }
       return { notification_id: p.notification_id, stored_for_g2: true };
     });

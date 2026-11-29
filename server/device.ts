@@ -10,7 +10,7 @@ import { LatencyLog, traceId } from './latency.ts';
 import { PairingAuthority } from './pairing-authority.ts';
 import type { UpdateActivity } from './update-activity.ts';
 import { appOrigin } from '../src/relay-origin.ts';
-import { CHAT_HANDOFF_MEDIA_TYPE } from '../src/relay-connection.ts';
+import { CHAT_HANDOFF_MEDIA_TYPE, requestedRoutingVersion } from '../src/relay-connection.ts';
 import { chooseLanguage, message, type Language } from '../src/i18n.ts';
 import { RUNTIME_RECOVERY_PROTOCOL, RUNTIME_SUPERSEDED, runtimeRecoveryRequest } from '../src/runtime-recovery.ts';
 
@@ -232,12 +232,14 @@ export function deviceServer(options: { token: string; origin: string; directory
           const runtimeRoute = ['/api/updates', '/api/g2-availability'].includes(path);
           const locationOwner = (ownerRequired || runtimeRoute || ['/api/status','/api/utterances','/api/messages'].includes(path)) ? (legacy ? createHash('sha256').update(options.token).digest('hex') : options.pairing?.subject(credential, requestOrigin!)) : undefined;
           const runtime = !legacy && runtimeRoute && locationOwner ? createHash('sha256').update(credential).digest('hex') : undefined;
+          const companionVersion = runtime && path === '/api/updates' ? requestedRoutingVersion(request.headers.accept) : undefined;
           if (path === '/api/g2-availability' && !runtime) { json(403, {error: 'Current pairing required'}); return; }
           if (ownerRequired && !locationOwner) { json(401, {error: 'Pairing required'}); return; }
           const result = await fetch(`${bridgeURL}${path}`, { method: request.method,
             headers: { Authorization: `Bearer ${options.token}`, 'Content-Type': 'application/json',
               ...(locationOwner ? {'X-G2-Location-Owner': locationOwner} : {}),
               ...(runtime ? {'X-G2-Paired-Runtime': runtime} : {}),
+              ...(companionVersion ? {'X-G2-Companion-Version': companionVersion} : {}),
               ...(runtime && path === '/api/updates' && typeof request.headers['x-g2-notification-receipt'] === 'string'
                 ? {'X-G2-Notification-Receipt':request.headers['x-g2-notification-receipt']} : {}),
               ...(typeof request.headers['x-g2-revision'] === 'string' ? { 'X-G2-Revision': request.headers['x-g2-revision'] } : {}) },

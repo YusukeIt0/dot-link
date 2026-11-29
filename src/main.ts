@@ -41,6 +41,7 @@ import { RelaySession } from './relay-session.ts';
 import { RuntimeEffects } from './runtime-effects.ts';
 import { ConnectionTransitions } from './connection-transitions.ts';
 import { ExitDiagnostics } from './exit-diagnostics.ts';
+import { ConnectionDiagnostics, type RoutingDecision } from './connection-diagnostics.ts';
 import './style.css';
 
 installKeyboardViewport(document.querySelector<HTMLElement>('main')!);
@@ -94,6 +95,7 @@ const relaySettings = new RelaySettings(() => localStorage);
 const pairing = new Pairing(() => localStorage, () => sessionStorage);
 const runtimeNative = new RuntimeNative();
 const session = new RelaySession({
+  appVersion: import.meta.env.VITE_APP_VERSION,
   settings: relaySettings, legacyToken: pairing.read(), appOrigin: location.origin,
   fetch: (input, init) => fetch(input, init),
   rejected: reason => forgetPairing(reason === 'expired'
@@ -162,9 +164,11 @@ if (!session.credentials && pairingToken && /^[A-Za-z0-9_-]{43}$/.test(pairingTo
   history.replaceState(null, '', location.pathname + location.search);
 }
 el('app-origin').textContent = location.origin;
+const connectionDiagnostics = new ConnectionDiagnostics();
 el('show-diagnostics').onclick = () => {
   const details = el('connection-diagnostics'); details.hidden = !details.hidden;
   el('show-diagnostics').setAttribute('aria-expanded', String(!details.hidden));
+  renderConnectionHeader();
 };
 const exitDiagnostics = new ExitDiagnostics({
   enabled: import.meta.env.VITE_EXIT_DIAGNOSTICS === '1', storage: () => localStorage,
@@ -387,6 +391,7 @@ const connectionTransitions = new ConnectionTransitions({
     if (clearRetry) { pendingId = undefined; pendingText = undefined; clearPhotos(); }
   },
   resetConnectionInfo: () => {
+    connectionDiagnostics.reset();
     subscribed = undefined; clientVersion = undefined; hasCurrentMacStatus = false;
     photosSupported = false; progress.dotConnected = false;
     hostName = t('even.relay'); namedHost = false; selectedSTT = readSTTProvider(undefined); selectedSTTModel = undefined;
@@ -506,9 +511,10 @@ function showMessage(): void {
 function currentReceipt(): string { return receiptCaption(conversation.visible); }
 function currentNewReplies(): string { return newReplyCaption(conversation.unreadCount); }
 
-interface Snapshot { revision: string; availabilityChallenge?: AvailabilityChallenge; status: { subscribed: boolean; clientVersion?: string; photoAttachments?: number; factorHistoryProtocol?: number; deviceName?: string; sttProvider?: unknown; sttModel?: unknown } & LocationRelayStatus & HistoryStatus & WeatherStatus & HealthStatus; messages: Message[]; }
+interface Snapshot { revision: string; availabilityChallenge?: AvailabilityChallenge; routingDecisions?: RoutingDecision[]; status: { subscribed: boolean; clientVersion?: string; photoAttachments?: number; factorHistoryProtocol?: number; deviceName?: string; sttProvider?: unknown; sttModel?: unknown } & LocationRelayStatus & HistoryStatus & WeatherStatus & HealthStatus; messages: Message[]; }
 function receiveUpdate(snapshot: Snapshot, initial = false, resumed = false): void {
   if (exited) return;
+  connectionDiagnostics.receive(snapshot.routingDecisions);
   if (snapshot.availabilityChallenge) {
     const version = session.version, native = bridge;
     const usable = () => native && glassesReady && pageActive && !availabilityMenuOpen && navigator.onLine !== false;
@@ -566,7 +572,16 @@ function flushPendingDisplay(): void {
   updateRuntime();
 }
 
-const updates = new LiveUpdates<Snapshot>((revision, signal) => session.updates<Snapshot>(revision, signal), receiveUpdate, error => {
+const updates = new LiveUpdates<Snapshot>(async (revision, signal) => {
+  try { return await session.updates<Snapshot>(revision, signal); }
+  catch (error) {
+    if (!signal.aborted && !exited && session.token) {
+      connectionDiagnostics.interrupted();
+      renderConnectionHeader();
+    }
+    throw error;
+  }
+}, receiveUpdate, error => {
   progress.connectionFailure = connectionFailure(error, navigator.onLine);
   progress.connection = 'offline'; updateRuntime();
 });
@@ -763,6 +778,7 @@ function renderConnectionHeader(): void {
   const restoringPair = progress.connection === 'unpaired' && !disconnectRestoreReady;
   const connection = exited || !pageActive || awaitingStatus || restoringPair ? 'connecting' : progress.connection;
   const mac = connection === 'connecting' ? undefined : connection === 'online';
+  if (!el('connection-diagnostics').hidden) headerText('routing-diagnostic', connectionDiagnostics.text(mac === true));
   const version = mac ? clientVersion : undefined;
   headerText('mac-version', version ? `v${version}` : '—');
   el('missing-version').hidden = !!version;
@@ -1171,6 +1187,7 @@ function stopSession(): void {
 
 function retireSupersededRuntime(): void {
   if (exited) return;
+  connectionDiagnostics.reset();
   stopAvailabilityEvents?.(); glassesAvailability.invalidate();
   runtimeNative.retire();
   disconnectRetry.stop(); clearTimeout(disconnectRestoreTimer);
@@ -1430,6 +1447,7 @@ window.addEventListener('online', () => { if (!exited) { if (!disconnectRestoreR
 } });
 window.addEventListener('offline', () => {
   if (exited || !session.token) return;
+  connectionDiagnostics.interrupted();
   if (bridge && pageActive) {
     glassesAvailability.cancelReading();
     glassesAvailability.refreshCase(bridge);
