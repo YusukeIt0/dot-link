@@ -18,6 +18,8 @@
   "even.route_check": "待機 {ms} ms · 再確認 {count} 回 · 判定元 {source} · 応答受信から {age} ms",
   "even.route_polls": "直前の更新要求 {last} · 期限後最初の更新要求 {next}",
   "even.route_relay": "Macで更新要求の中断を観測 {interrupted} · 次の要求 {resumed}",
+  "even.route_glasses": "G2の取得結果 {read} · isInCase {inCase} · isCharging {charging} · isWearing {wearing} · 電池 {battery} · 接続 {link}",
+  "even.route_glasses_events": "開いてからの状態イベント {count} 回 · 最後のイベントから {last} ms · 開いてから {open} ms 後に取得",
   "even.case_inside": "ケース内",
   "even.case_outside": "着用中",
   "even.case_unknown": "不明",

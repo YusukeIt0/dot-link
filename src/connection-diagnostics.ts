@@ -11,6 +11,17 @@ const sourceKeys: Record<RoutingDecision['source'], TranslationKey> = {
   companion: 'even.route_source_companion', stale_answer: 'even.route_source_stale',
   unanswered: 'even.route_source_unanswered', no_challenge: 'even.route_source_none',
 };
+const batteryText: Record<string, string> = {under_20: '<20%', '20_89': '20–89%', '90_99': '90–99%', '100': '100%'};
+function code(value: unknown): string { return typeof value === 'string' && /^[A-Za-z0-9_]{1,24}$/.test(value) ? value : '—'; }
+function count(value: unknown): string { return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? String(value) : '—'; }
+/** Native values exactly as the companion saw them; "absent" differs from false. */
+function signalLines(signals: RoutingDecision['signals']): string[] {
+  if (!signals || typeof signals !== 'object') return [];
+  const battery = typeof signals.battery === 'string' ? batteryText[signals.battery] ?? code(signals.battery) : '—';
+  return [t('even.route_glasses', {read: code(signals.read), inCase: code(signals.inCase), charging: code(signals.charging),
+    wearing: code(signals.wearing), battery, link: code(signals.link)}),
+  t('even.route_glasses_events', {count: count(signals.events), last: count(signals.lastEventMs), open: count(signals.openMs)})];
+}
 function stamp(at?: number): string {
   return typeof at === 'number' && Number.isSafeInteger(at) && at >= 0 && at <= 8.64e15
     ? new Date(at).toISOString().replace('T', ' ') : '—';
@@ -55,6 +66,7 @@ export class ConnectionDiagnostics {
       lines.push('', `${stamp(row.at)} · ${row.destination === 'g2' ? 'G2' : 'ChatGPT'} · ${t(reasonKeys[row.reason])}`,
         t('even.route_check', {ms: row.waitMs, count: row.rechecks, source: t(sourceKeys[row.source]), age: row.answerAgeMs ?? '—'}),
         t('even.route_polls', {last: stamp(row.lastPollAt), next: stamp(row.nextPollAt)}));
+      lines.push(...signalLines(row.signals));
       if (row.interruptedAt !== undefined) lines.push(t('even.route_relay', {interrupted: stamp(row.interruptedAt), resumed: stamp(row.resumedAt)}));
       lines.push(`Mac ${row.macVersion ?? '—'} / Even ${row.evenVersion ?? '—'}`);
     }

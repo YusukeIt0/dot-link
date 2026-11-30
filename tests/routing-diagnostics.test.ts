@@ -81,6 +81,45 @@ test('the companion labels previous or missing results, preserves the first fail
   assert.equal(view.text(false), 'Delivery details unavailable from Mac');
 });
 
+test('stored decisions keep the case inputs, and Connection details shows absent separately from false', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'routing-signals-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const file = join(dir, 'decisions.json');
+  let now = Date.UTC(2026, 10, 29, 20, 28, 30);
+  const log = new RoutingDiagnostics(file, '0.5.14 (136)', () => now);
+  t.after(() => log.close());
+  log.poll('pair', '0.4.10 Beta');
+  const signals = {read: 'ok', device: 'g2', link: 'connected', inCase: 'false', charging: 'false', wearing: 'false', battery: '100', events: 0, openMs: 2400} as const;
+  log.record('pair', 'available', 'g2', {at: ++now, end: 'answered', source: 'companion', waitMs: 162, rechecks: 0, answerAgeMs: 2, signals});
+  log.record('pair', 'unavailable', 'owner_chat', {at: ++now, end: 'answered', source: 'companion', waitMs: 90, rechecks: 0, answerAgeMs: 1,
+    signals: {read: 'ok', device: 'g2', link: 'connected', inCase: 'true', charging: 'absent', wearing: 'false', battery: '90_99', events: 2, lastEventMs: 800, openMs: 9000}});
+  log.close();
+  const restarted = new RoutingDiagnostics(file, undefined, () => now);
+  t.after(() => restarted.close());
+  const [inside, outside] = restarted.recent('pair')!;
+  assert.deepEqual(outside.signals, signals);
+  setLanguage('en');
+  const view = new ConnectionDiagnostics();
+  view.receive([inside, outside], now);
+  const text = view.text(true, now);
+  assert.match(text, /G2 reading ok · isInCase false · isCharging false · isWearing false · Battery 100% · Link connected/);
+  assert.match(text, /Status events since opening 0 · Last event — ms before · Read 2400 ms after opening/);
+  assert.match(text, /isInCase true · isCharging absent · isWearing false · Battery 90–99%/);
+  assert.match(text, /Status events since opening 2 · Last event 800 ms before/);
+  view.receive([{...outside, signals: {...signals, inCase: '<b>' as never}}], now);
+  assert.match(view.text(true, now), /isInCase — /);
+  view.receive([{...outside, signals: undefined}], now);
+  assert.doesNotMatch(view.text(true, now), /G2 reading/);
+  for (const language of ['ja', 'ko', 'zh-Hant', 'zh-Hans', 'fr', 'de'] as const) {
+    setLanguage(language);
+    view.receive([outside], now);
+    const translated = view.text(true, now);
+    assert.match(translated, /isInCase false · isCharging false · isWearing false/);
+    assert.doesNotMatch(translated, /even\.route_glasses|G2 reading|Status events since/);
+  }
+  setLanguage('en');
+});
+
 test('only fixed-format companion versions negotiate delivery diagnostics', () => {
   const prefix = ROUTING_DETAILS_MEDIA_TYPE + ';version=';
   assert.equal(requestedRoutingVersion('application/json, ' + prefix + '0.4.7-beta'), '0.4.7 Beta');

@@ -18,6 +18,8 @@
   "even.route_check": "Attente {ms} ms · Revérifications {count} · Source {source} · Âge de la réponse {age} ms",
   "even.route_polls": "Dernière demande de mise à jour {last} · Première après l’échéance {next}",
   "even.route_relay": "Demande interrompue côté Mac {interrupted} · Demande suivante {resumed}",
+  "even.route_glasses": "Lecture des G2 {read} · isInCase {inCase} · isCharging {charging} · isWearing {wearing} · Batterie {battery} · Liaison {link}",
+  "even.route_glasses_events": "Événements d’état depuis l’ouverture {count} · Dernier événement il y a {last} ms · Lu {open} ms après l’ouverture",
   "even.case_inside": "Dans l’étui",
   "even.case_outside": "Portées",
   "even.case_unknown": "Inconnu",

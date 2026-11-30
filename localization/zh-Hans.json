@@ -18,6 +18,8 @@
   "even.route_check": "等待 {ms} ms · 重新检查 {count} 次 · 来源 {source} · 距收到回复 {age} ms",
   "even.route_polls": "上一次更新请求 {last} · 超时后首次请求 {next}",
   "even.route_relay": "Mac 观测到请求提前中止 {interrupted} · 下次请求 {resumed}",
+  "even.route_glasses": "G2 读取结果 {read} · isInCase {inCase} · isCharging {charging} · isWearing {wearing} · 电量 {battery} · 连接 {link}",
+  "even.route_glasses_events": "打开后的状态事件 {count} 次 · 距最后一次事件 {last} ms · 打开后 {open} ms 读取",
   "even.case_inside": "盒内",
   "even.case_outside": "佩戴中",
   "even.case_unknown": "未知",
