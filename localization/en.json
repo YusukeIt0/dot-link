@@ -18,6 +18,8 @@
   "even.route_check": "Wait {ms} ms · Rechecks {count} · Source {source} · Answer age {age} ms",
   "even.route_polls": "Last update request {last} · First after deadline {next}",
   "even.route_relay": "Mac saw a request end early {interrupted} · Next request {resumed}",
+  "even.route_glasses": "G2 reading {read} · isInCase {inCase} · isCharging {charging} · isWearing {wearing} · Battery {battery} · Link {link}",
+  "even.route_glasses_events": "Status events since opening {count} · Last event {last} ms before · Read {open} ms after opening",
   "even.case_inside": "In case",
   "even.case_outside": "Wearing",
   "even.case_unknown": "Unknown",

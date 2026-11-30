@@ -156,12 +156,12 @@ test('routing observes only an unexpired challenge of one current owner and runt
   const first = mac.check(), shared = mac.check('first');
   const challenge = mac.challenge('first', 'session-a')!;
   assert.ok(challenge);
-  assert.equal(mac.respond('second','session-b',{...challenge,state:'available'}), false);
-  assert.equal(mac.respond('first','session-a',{...challenge,state:'available', sn:'fixture'}), false);
-  assert.equal(mac.respond('first','session-a',{...challenge,state:'available'}), true);
+  assert.equal(mac.respond('second','session-b',{id: challenge.id, state:'available'}), false);
+  assert.equal(mac.respond('first','session-a',{id: challenge.id, state:'available', sn:'fixture'}), false);
+  assert.equal(mac.respond('first','session-a',{id: challenge.id, state:'available'}), true);
   const anonymous = await first, paired = await shared;
   assert.equal(anonymous.state(), 'available'); assert.equal(paired.state(), 'available');
-  assert.equal(mac.respond('first','session-a',{...challenge,state:'available'}), false);
+  assert.equal(mac.respond('first','session-a',{id: challenge.id, state:'available'}), false);
   mac.observe('second','session-b');
   assert.equal(anonymous.state(), 'unknown');
   assert.equal(paired.state(), 'available');
@@ -172,16 +172,16 @@ test('routing observes only an unexpired challenge of one current owner and runt
   assert.equal(paired.state(), 'unknown');
   permitted.set('first','session-new');
   mac.observe('first','session-new');
-  assert.equal(mac.respond('first','session-a',{...old,state:'available'}), false);
+  assert.equal(mac.respond('first','session-a',{id: old.id, state:'available'}), false);
   await new Promise<void>(resolve => setImmediate(resolve));
   const recovered = mac.challenge('first', 'session-new');
   assert.ok(recovered && recovered.id !== old.id);
-  assert.equal(mac.respond('first','session-new',{...recovered,state:'unavailable'}), true);
+  assert.equal(mac.respond('first','session-new',{id: recovered.id, state:'unavailable'}), true);
   assert.equal((await replacement).state(), 'unavailable');
   const absent = mac.check('first');
   const late = mac.challenge('first','session-new')!;
   now += 2500;
-  assert.equal(mac.respond('first','session-new',{...late,state:'available'}), false);
+  assert.equal(mac.respond('first','session-new',{id: late.id, state:'available'}), false);
   mac.close(); assert.equal((await absent).state(),'unknown');
   assert.deepEqual((await mac.check()).state(), 'unknown');
   mac.observe('first','session-new'); now += 25_000;
@@ -195,7 +195,7 @@ test('an announcement stays unassigned if another pairing appears during its una
   const waiting = mac.check();
   const challenge = mac.challenge('first', 'phone')!;
   mac.observe('second', 'other-phone');
-  assert.ok(mac.respond('first', 'phone', {...challenge, state: 'unknown'}));
+  assert.ok(mac.respond('first', 'phone', {id: challenge.id, state: 'unknown'}));
   const decision = await waiting;
   assert.equal(decision.state(), 'unknown');
   assert.equal(decision.owner, undefined);
@@ -217,7 +217,7 @@ test('a reply held in the write queue rechecks the same glasses before choosing 
   mac.observe('owner', 'phone');
   const first = mac.check('owner');
   const outside = mac.challenge('owner', 'phone')!;
-  assert.ok(mac.respond('owner', 'phone', {...outside, state:'available'}));
+  assert.ok(mac.respond('owner', 'phone', {id: outside.id, state:'available'}));
   const confirmed = await first;
   assert.equal(confirmed.state(), 'available');
   now += 2600; // The first reading expired while an earlier write was in the queue.
@@ -229,6 +229,62 @@ test('a reply held in the write queue rechecks the same glasses before choosing 
   await ready;
   const again = mac.challenge('owner','phone')!;
   assert.notEqual(again.id, outside.id);
-  assert.ok(mac.respond('owner','phone',{...again,state:'unavailable'}));
+  assert.ok(mac.respond('owner','phone',{id: again.id, state:'unavailable'}));
   assert.equal(await pending, 'unavailable');
+});
+
+test('a reading keeps the native case inputs without changing the selected destination', async () => {
+  const device = new GlassesAvailability();
+  const native = (status: Record<string, unknown>, model: unknown = 'g2') => ({callEvenApp: async () => ({model, sn: 'fixture', status})});
+  // The reported closed-lid case: an explicit outside flag from a fully charged, idle G2.
+  const closed = await device.sample(native({connectType: 'connected', isInCase: false, isCharging: false, isWearing: false, batteryLevel: 100}));
+  assert.equal(closed.state, 'available');
+  assert.deepEqual({...closed.signals, openMs: 0}, {read: 'ok', device: 'g2', link: 'connected', inCase: 'false', charging: 'false',
+    wearing: 'false', battery: '100', events: 0, openMs: 0});
+  assert.ok(!Object.hasOwn(closed.signals, 'lastEventMs'));
+  assert.doesNotMatch(JSON.stringify(closed.signals), /fixture/);
+  const sparse = await device.sample(native({connectType: 'paired', isInCase: 'false', batteryLevel: 55}, 'ring1'));
+  assert.equal(sparse.state, 'unknown');
+  assert.deepEqual({...sparse.signals, openMs: 0}, {read: 'ok', device: 'other', link: 'other', inCase: 'other', charging: 'absent',
+    wearing: 'absent', battery: '20_89', events: 0, openMs: 0});
+  device.statusChanged(native({connectType: 'connected', isInCase: true, isCharging: true}), {sn: 'fixture', connectType: 'connected', isInCase: true, isCharging: true});
+  const failed = await device.sample({callEvenApp: async () => { throw new Error('Host unavailable'); }});
+  assert.equal(failed.state, 'unknown');
+  assert.deepEqual(Object.keys(failed.signals).sort(), ['events', 'lastEventMs', 'openMs', 'read']);
+  assert.equal(failed.signals.read, 'failed');
+  assert.equal(failed.signals.events, 1);
+  assert.equal(device.signals('inactive').read, 'inactive');
+});
+
+test('the companion sends case inputs only to a Mac that offers to store them', async () => {
+  const device = new GlassesAvailability();
+  const sent: unknown[] = [];
+  const read = () => device.sample({callEvenApp: async () => ({model: 'g2', status: {connectType: 'connected', isInCase: true}})});
+  await device.answer({id: 'older-mac'}, read, () => true, async (id, state, signals) => { sent.push({id, state, signals}); });
+  await device.answer({id: 'current-mac', signals: 1}, read, () => true, async (id, state, signals) => { sent.push({id, state, signals}); });
+  await device.answer({id: 'legacy-read'}, async () => 'unknown', () => true, async (id, state, signals) => { sent.push({id, state, signals}); });
+  assert.deepEqual(sent.map(item => (item as {signals?: {inCase?: string}}).signals?.inCase), [undefined, 'true', undefined]);
+  assert.deepEqual(sent.map(item => (item as {state: string}).state), ['unavailable', 'unavailable', 'unknown']);
+
+  const mac = new G2DeliveryAvailability(() => true, () => performance.now(), 1000, 1000);
+  mac.observe('owner', 'phone');
+  const pending = mac.check('owner');
+  const challenge = mac.challenge('owner', 'phone')!;
+  assert.deepEqual(challenge, {id: challenge.id, signals: 1});
+  const signals = {read: 'ok', device: 'g2', link: 'connected', inCase: 'false', charging: 'false', wearing: 'false', battery: '100', events: 0, openMs: 1200};
+  assert.equal(mac.respond('owner', 'phone', {id: challenge.id, state: 'available', signals: {...signals, sn: 'fixture'}}), false);
+  assert.equal(mac.respond('owner', 'phone', {id: challenge.id, state: 'available', signals: {...signals, inCase: 'maybe'}}), false);
+  assert.equal(mac.respond('owner', 'phone', {id: challenge.id, state: 'available', signals: {...signals, openMs: 8 * 24 * 60 * 60 * 1000}}), false);
+  assert.equal(mac.respond('owner', 'phone', {id: challenge.id, state: 'available', signals}), true);
+  const observation = await pending;
+  assert.equal(observation.state(), 'available');
+  assert.deepEqual(observation.details().signals, signals);
+
+  const older = mac.check('owner');
+  const next = mac.challenge('owner', 'phone')!;
+  assert.equal(mac.respond('owner', 'phone', {id: next.id, state: 'unavailable'}), true);
+  const legacy = await older;
+  assert.equal(legacy.state(), 'unavailable');
+  assert.ok(!Object.hasOwn(legacy.details(), 'signals'));
+  mac.close();
 });

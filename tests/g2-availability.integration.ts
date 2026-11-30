@@ -71,10 +71,11 @@ test('paired companion answers the Mac long-poll challenge, with fresh hardware,
   const poll = await call('/api/updates', {...headers, 'X-G2-Revision': first.value.revision});
   assert.equal(poll.status, 200);
   const challenge = poll.value.availabilityChallenge;
-  assert.deepEqual(Object.keys(challenge), ['id']);
-  await phone.answer(challenge, () => phone.read({callEvenApp: async () => ({model:'g2',
-    status:{connectType:'connected', isWearing:true, isInCase:false}})}), () => true, async (id, state) => {
-    const response = await call('/api/g2-availability', headers, {id, state});
+  assert.deepEqual(challenge, {id: challenge.id, signals: 1});
+  await phone.answer(challenge, () => phone.sample({callEvenApp: async () => ({model:'g2',
+    status:{connectType:'connected', isWearing:true, isInCase:false, batteryLevel: 100}})}), () => true, async (id, state, signals) => {
+    assert.ok(signals);
+    const response = await call('/api/g2-availability', headers, {id, state, signals});
     assert.deepEqual(response, {status:200, value:{accepted:true}});
   });
   const live = await decision; assert.equal(live.state(), 'available');
@@ -83,6 +84,8 @@ test('paired companion answers the Mac long-poll challenge, with fresh hardware,
   assert.equal(decisions.length, 1);
   assert.equal(decisions[0].evenVersion, '0.4.7 Beta');
   assert.equal(decisions[0].macVersion, '0.5.11 (133)');
+  assert.deepEqual({...decisions[0].signals, openMs: 0}, {read: 'ok', device: 'g2', link: 'connected', inCase: 'false',
+    charging: 'absent', wearing: 'true', battery: '100', events: 0, openMs: 0});
   assert.equal((await call('/api/updates', {Authorization: headers.Authorization, 'X-G2-Companion-Version': '0.4.7'})).value.routingDecisions, undefined);
   const secondPair = await call('/api/pair', {}, {code: pairing.issue(`https://${host}`).code});
   const secondClaim = await call('/api/pair/resume', {}, {resumeToken: secondPair.value.resumeToken,
@@ -91,16 +94,16 @@ test('paired companion answers the Mac long-poll challenge, with fresh hardware,
   assert.deepEqual((await call('/api/updates', secondHeaders)).value.routingDecisions, []);
   // Remove the comparison pairing before continuing the unique-peer checks.
   assert.equal((await call('/api/pair/revoke', secondHeaders, {resumeToken: secondPair.value.resumeToken})).status, 204);
-  assert.equal((await call('/api/g2-availability', headers, {...challenge, state:'available'})).status, 409);
+  assert.equal((await call('/api/g2-availability', headers, {id: challenge.id, state:'available'})).status, 409);
 
   const next = await claim(1);
   assert.equal(next.status, 200);
   assert.equal(live.state(), 'unknown');
   assert.equal((await call('/api/updates', headers)).status, 401);
-  assert.equal((await call('/api/g2-availability', headers, {...challenge, state:'available'})).status, 401);
+  assert.equal((await call('/api/g2-availability', headers, {id: challenge.id, state:'available'})).status, 401);
   const nextHeaders = {Authorization: `Bearer ${next.value.token}`};
   await call('/api/updates', nextHeaders);
-  assert.equal((await call('/api/g2-availability', nextHeaders, {...challenge, state:'available'})).status, 409);
+  assert.equal((await call('/api/g2-availability', nextHeaders, {id: challenge.id, state:'available'})).status, 409);
   const reopened = new GlassesAvailability();
   for (const [inCase, expected] of [[true, 'unavailable'], [false, 'available']] as const) {
     const pending = mac.check();

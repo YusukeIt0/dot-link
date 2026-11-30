@@ -96,7 +96,7 @@ async function fixture(t: TestContext, allowedOwner = owner, holdMs = 1500, brok
       const challenge = (await fetchUpdates()).data.availabilityChallenge;
       assert.ok(challenge);
       if (beforeReply) await beforeReply();
-      assert.equal((await http('/api/g2-availability', 'device', {...challenge, state}, deviceHeaders)).status, 200);
+      assert.equal((await http('/api/g2-availability', 'device', {id: challenge.id, state}, deviceHeaders)).status, 200);
       return await decision;
     } finally { unsubscribe(); }
   }
@@ -237,13 +237,13 @@ test('a typed question survives loss of the phone and a reopened companion selec
     // Initially no companion is connected. Its first poll recovers the check,
     // but the glasses still have no reading during the network transition.
     const interrupted = await f.nextChallenge();
-    assert.equal((await f.http('/api/g2-availability','device',{...interrupted,state:'unknown'},deviceHeaders)).status, 200);
+    assert.equal((await f.http('/api/g2-availability','device',{id: interrupted.id, state:'unknown'},deviceHeaders)).status, 200);
     assert.equal((await f.history())[0].reply, undefined);
     f.replaceRuntime();
     const headers = {...deviceHeaders, 'X-G2-Paired-Runtime':'e'.repeat(64)};
     const offer = await f.nextChallenge(headers);
     assert.notEqual(offer.id, interrupted.id);
-    assert.equal((await f.http('/api/g2-availability','device',{...interrupted,state:'available'},deviceHeaders)).status, 409);
+    assert.equal((await f.http('/api/g2-availability','device',{id: interrupted.id, state:'available'},deviceHeaders)).status, 409);
     const reopened = new GlassesAvailability();
     await reopened.answer(offer, () => reopened.read({callEvenApp:async () => ({model:'g2',
       status:{connectType:'connected', isInCase:inCase, isWearing:false, isCharging:inCase}})}),
@@ -282,7 +282,7 @@ test('expiry hands the answer to the original chat once, even if G2 reconnects a
   const answer = await pending;
   assert.equal(answer.destination, 'owner_chat');
   assert.equal(answer.stored_for_g2, false);
-  assert.equal((await f.http('/api/g2-availability','device',{...offer,state:'available'},deviceHeaders)).status, 409);
+  assert.equal((await f.http('/api/g2-availability','device',{id: offer.id, state:'available'},deviceHeaders)).status, 409);
   const firstClaim = await f.result('claim_owner_chat_delivery', {receipt: answer.receipt});
   assert.equal(firstClaim.action, 'send_once_in_existing_owner_chat');
   assert.equal((await f.result('reply_to_g2', args)).action, 'do_not_resend');
@@ -323,10 +323,10 @@ test('the same phone can recover on another network without a runtime restart or
   const q = await f.question();
   const send = f.result('reply_to_g2', {utterance_id:q.id, text:'Recovered reply.'});
   const first = await f.nextChallenge();
-  assert.equal((await f.http('/api/g2-availability','device',{...first,state:'unknown'},deviceHeaders)).status, 200);
+  assert.equal((await f.http('/api/g2-availability','device',{id: first.id, state:'unknown'},deviceHeaders)).status, 200);
   const next = await f.nextChallenge();
   assert.notEqual(first.id, next.id);
-  assert.equal((await f.http('/api/g2-availability','device',{...next,state:'available'},deviceHeaders)).status, 200);
+  assert.equal((await f.http('/api/g2-availability','device',{id: next.id, state:'available'},deviceHeaders)).status, 200);
   assert.equal((await send).delivered_to_bridge, true);
   assert.deepEqual((await f.history()).map((row: any) => row.reply), ['Recovered reply.']);
 });

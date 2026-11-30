@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { z } from 'zod';
-import type { CheckDetails } from './g2-availability.ts';
+import { caseSignals, type CheckDetails } from './g2-availability.ts';
 import type { DeliveryAvailability } from '../src/g2-availability.ts';
 
 const limit = 32;
@@ -14,6 +14,7 @@ const decision = z.object({
   source: z.enum(['companion', 'stale_answer', 'unanswered', 'no_challenge']),
   waitMs: time, rechecks: time, answerAgeMs: time.optional(),
   lastPollAt: time.optional(), interruptedAt: time.optional(), resumedAt: time.optional(), nextPollAt: time.optional(),
+  signals: caseSignals.optional(),
   evenVersion: version.optional(), macVersion: z.string().regex(/^\d{1,6}\.\d{1,6}\.\d{1,6}(?: Beta)?(?: \(\d{1,10}\))?$/).optional(),
 }).strict();
 export type RoutingDecision = z.infer<typeof decision>;

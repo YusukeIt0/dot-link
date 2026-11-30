@@ -519,9 +519,14 @@ function receiveUpdate(snapshot: Snapshot, initial = false, resumed = false): vo
     const version = session.version, native = bridge;
     const usable = () => native && glassesReady && pageActive && !availabilityMenuOpen && navigator.onLine !== false;
     void glassesAvailability.answer(snapshot.availabilityChallenge,
-      () => native && usable() ? glassesAvailability.read(native) : Promise.resolve('unknown'),
+      () => native && usable() ? glassesAvailability.sample(native)
+        : Promise.resolve({state: 'unknown' as const, signals: glassesAvailability.signals('inactive')}),
       () => !exited && session.isCurrent(version),
-      (id, state) => session.request('/api/g2-availability', 'POST', JSON.stringify({id, state: usable() ? state : 'unknown'}))
+      (id, state, signals) => {
+        const active = usable();
+        const observed = signals && !active ? glassesAvailability.signals('inactive') : signals;
+        return session.request('/api/g2-availability', 'POST', JSON.stringify({id, state: active ? state : 'unknown', ...(observed ? {signals: observed} : {})}));
+      }
     ).catch(() => { /* The Mac expires unanswered checks. Ordinary updates continue. */ });
   }
   historySharing.receive(snapshot.status); weatherSharing.receive(snapshot.status); healthSharing.receive(snapshot.status);

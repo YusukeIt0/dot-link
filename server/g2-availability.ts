@@ -1,17 +1,29 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { ChangeSignal } from './changes.ts';
-import type { DeliveryAvailability } from '../src/g2-availability.ts';
+import { SIGNAL_EVENT_LIMIT, SIGNAL_LIMIT_MS, type CaseSignals, type DeliveryAvailability } from '../src/g2-availability.ts';
 
+const flag = z.enum(['true', 'false', 'absent', 'other']);
+const elapsed = z.number().int().nonnegative().max(SIGNAL_LIMIT_MS);
+/** Fixed codes only; a companion cannot add free text to the local record. */
+export const caseSignals: z.ZodType<CaseSignals> = z.object({
+  read: z.enum(['ok', 'failed', 'superseded', 'inactive']),
+  device: z.enum(['g2', 'other', 'absent']).optional(),
+  link: z.enum(['none', 'connecting', 'connected', 'disconnected', 'connectionFailed', 'other', 'absent']).optional(),
+  inCase: flag.optional(), charging: flag.optional(), wearing: flag.optional(),
+  battery: z.enum(['under_20', '20_89', '90_99', '100', 'absent', 'other']).optional(),
+  events: z.number().int().nonnegative().max(SIGNAL_EVENT_LIMIT),
+  lastEventMs: elapsed.optional(), openMs: elapsed,
+}).strict();
 const reply = z.object({
-  id: z.string().uuid(), state: z.enum(['available', 'unavailable', 'unknown']),
+  id: z.string().uuid(), state: z.enum(['available', 'unavailable', 'unknown']), signals: caseSignals.optional(),
 }).strict();
 interface Reading {
   id: string;
   deadline: number;
   result: Promise<DeliveryAvailability>;
   finish: (state: DeliveryAvailability) => void;
-  answered?: { at: number; state: DeliveryAvailability };
+  answered?: { at: number; state: DeliveryAvailability; signals?: CaseSignals };
 }
 interface Peer { runtime: string; lastUpdate: number; latestId?: string; reading?: Reading }
 interface CheckTrace { started: number; attempts: number; last?: Reading }
@@ -23,6 +35,7 @@ export interface CheckDetails {
   rechecks: number;
   source: 'companion' | 'stale_answer' | 'unanswered' | 'no_challenge';
   answerAgeMs?: number;
+  signals?: CaseSignals;
 }
 export interface DeliveryObservation {
   owner?: string;
@@ -90,14 +103,14 @@ export class G2DeliveryAvailability {
   challenge(owner: string, runtime: string) {
     const peer = this.peers.get(owner), reading = peer?.reading;
     if (peer?.runtime === runtime && reading && this.now() < reading.deadline && this.active(owner, peer))
-      return {id: reading.id};
+      return {id: reading.id, signals: 1 as const};
   }
   respond(owner: string, runtime: string, input: unknown): boolean {
     const parsed = reply.safeParse(input);
     if (!parsed.success) return false;
     const peer = this.peers.get(owner);
     if (!peer || this.challenge(owner, runtime)?.id !== parsed.data.id) return false;
-    peer.reading!.answered = {at: this.now(), state: parsed.data.state};
+    peer.reading!.answered = {at: this.now(), state: parsed.data.state, ...(parsed.data.signals ? {signals: parsed.data.signals} : {})};
     peer.reading!.finish(parsed.data.state);
     return true;
   }
@@ -144,7 +157,8 @@ export class G2DeliveryAvailability {
     return {at: Date.now(), end, waitMs: Math.max(0, Math.round(performance.now() - trace.started)), rechecks: Math.max(0, trace.attempts - 1),
       source: answer ? (end !== 'answered' && answer.state !== 'unknown' ? 'stale_answer' : 'companion')
         : trace.last ? 'unanswered' : 'no_challenge',
-      ...(answer ? {answerAgeMs: Math.max(0, Math.round(this.now() - answer.at))} : {})};
+      ...(answer ? {answerAgeMs: Math.max(0, Math.round(this.now() - answer.at))} : {}),
+      ...(answer?.signals ? {signals: answer.signals} : {})};
   }
   private unresolved(trace: CheckTrace, end: CheckEnd, owner?: string): DeliveryObservation {
     return {owner, state: () => 'unknown', details: () => this.details(trace, end)};
