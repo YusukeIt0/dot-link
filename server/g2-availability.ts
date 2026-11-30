@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { ChangeSignal } from './changes.ts';
-import { SIGNAL_EVENT_LIMIT, SIGNAL_LIMIT_MS, type CaseSignals, type DeliveryAvailability } from '../src/g2-availability.ts';
+import { SIGNAL_EVENT_LIMIT, SIGNAL_LIMIT_MS, type CaseSignals } from '../src/case-signals.ts';
+import type { DeliveryAvailability } from '../src/g2-availability.ts';
 
 const flag = z.enum(['true', 'false', 'absent', 'other']);
 const elapsed = z.number().int().nonnegative().max(SIGNAL_LIMIT_MS);

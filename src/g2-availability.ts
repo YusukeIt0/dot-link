@@ -1,26 +1,11 @@
 import { EvenAppMethod, type EvenAppBridge } from '@evenrealities/even_hub_sdk';
+import { SIGNAL_EVENT_LIMIT, SIGNAL_LIMIT_MS, type CaseSignals, type Flag } from './case-signals.ts';
+export type { CaseSignals } from './case-signals.ts';
 
 export type DeliveryAvailability = 'available' | 'unavailable' | 'unknown';
 type CasePosition = 'inside' | 'outside' | 'unknown';
 /** A Mac that can store the reading's inputs offers `signals: 1`. */
 export interface AvailabilityChallenge { id: string; signals?: unknown }
-type Flag = 'true' | 'false' | 'absent' | 'other';
-/** Fixed codes for the native values behind one delivery-time reading. They
- * hold no serial number, conversation, location or continuous history. */
-export interface CaseSignals {
-  read: 'ok' | 'failed' | 'superseded' | 'inactive';
-  device?: 'g2' | 'other' | 'absent';
-  link?: 'none' | 'connecting' | 'connected' | 'disconnected' | 'connectionFailed' | 'other' | 'absent';
-  inCase?: Flag;
-  charging?: Flag;
-  wearing?: Flag;
-  battery?: 'under_20' | '20_89' | '90_99' | '100' | 'absent' | 'other';
-  events: number;
-  lastEventMs?: number;
-  openMs: number;
-}
-export const SIGNAL_LIMIT_MS = 7 * 24 * 60 * 60 * 1000;
-export const SIGNAL_EVENT_LIMIT = 999;
 type NativeBridge = Pick<EvenAppBridge, 'callEvenApp'>;
 interface StatusEvent { connectType: string; isInCase?: boolean; isCharging?: boolean; sn?: string }
 const availabilityByCase = {inside: 'unavailable', outside: 'available', unknown: 'unknown'} as const;
