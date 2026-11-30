@@ -4,9 +4,10 @@ Version history describes app changes. Check Even Hub for the version currently 
 
 Even Hub accepts at most 500 characters of change notes, including the review note.
 
-## 0.4.10
+## 0.4.11
 
-- With the updated Mac app, Connection details also shows what the glasses reported for each recent reply, to help explain a reply that went to an unexpected place.
+- See app and Mac versions with Mac, Dot and G2 status. Replies and shared notification alerts go to G2 while it shows Wearing, or to your Dot chat if G2 is in its case or offline.
+- With the updated Mac app, Connection details shows where recent replies went, why, and what the glasses reported. Results stay visible if your Mac goes offline.
 
 Review note: The `location` permission is used for optional phone location sharing via the Even SDK (`startAppLocationUpdates()` and `getAppLocation()`).
 
