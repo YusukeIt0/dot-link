@@ -4,7 +4,7 @@ Version history describes app changes. Check Even Hub for the version currently 
 
 Even Hub accepts at most 500 characters of change notes, including the review note.
 
-## 0.4.10
+## 0.4.11
 
 - With the updated Mac app, Connection details also shows what the glasses reported for each recent reply, to help explain a reply that went to an unexpected place.
 
