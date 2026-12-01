@@ -823,3 +823,17 @@ test('workflow admits acceptance-marker comments only from the trusted maintaine
   assert.match(intake, /startsWith\(github\.event\.comment\.body, '<!-- dot-link-acceptance:v1 -->'\) && github\.event\.sender\.id == 213780070/);
   assert.equal(policy.trustedMaintainers.some(x => x.id === 213780070), true);
 });
+
+test('PR findings without a new-side line are published as file-level findings (#505)', t => {
+  const options = {issue: {...issue, pull_request: {}}, eventName: 'pull_request_target', event: {action: 'opened', pull_request: pr, sender: user}};
+  const fileLevel = {...result.findings[0], line: 0, title: 'Deleted coverage'};
+  const f = use(t, options); success(f.run('intake')); success(f.run('prepare'));
+  success(f.run('report', {REVIEW_JSON: JSON.stringify({...result, findings: [fileLevel]})}));
+  const body = f.read().comments.at(-1).body;
+  assert.match(body, /Complete/); assert.match(body, /### medium: Deleted coverage\n\nsrc\/main\.ts\n\n/);
+  for (const finding of [{...fileLevel, line: -1}, {...fileLevel, line: 1.5}, {...fileLevel, file: 'src/unchanged.ts'}]) {
+    const g = use(t, options); success(g.run('intake')); success(g.run('prepare'));
+    assert.notEqual(g.run('report', {REVIEW_JSON: JSON.stringify({...result, findings: [finding]})}).status, 0);
+    assert.match(g.read().comments.at(-1).body, /could not be validated/);
+  }
+});
