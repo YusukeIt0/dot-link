@@ -236,10 +236,13 @@ Call `get_status` with `{"lookup":"recent_question"}` to add a `recent_question`
 | `event_delivery` | `accepted` means the callback endpoint acknowledged the event. `confirmed_not_sent` means the Mac established that it did not send the event. `unconfirmed` means delivery may have occurred. `unknown` means the retained record does not establish the event outcome. |
 | `dot_retrieved_at` | First recorded retrieval by Dot's pending-input tool, or `null`. Both automatic and manual retrieval can leave this observation. |
 | `reply_destination`, `reply_stored_at` | A known destination is `g2` or `owner_chat`; otherwise `unknown`. The timestamp records storage for G2 when known and is `null` otherwise. |
+| `reply_routing_reason`, `reply_routed_at` | The linked decision gives the reason and ISO 8601 UTC time when the Mac selected the first reply's destination. Compare this time with `mac_received_at` to distinguish dispatch from question receipt. If the decision is unavailable, the reason is `unknown` and the time is `null`. |
 | `owner_chat_handoff` | `reserved` or `claimed` describes the handoff to the existing owner chat. A claim authorizes a send. `unknown` means there is no handoff observation. |
 | `physical_display` | Always `unknown`. Storage on the Mac does not establish what appeared on the glasses. |
 
 Looking up a question leaves its read state and delivery unchanged. Use the reported evidence when deciding whether any further check is needed. The callback acknowledgement alone cannot tell Dot whether the question automatically started an activity.
+
+The reasons `outside_case`, `in_case`, `reported_available` and `reported_unavailable` describe the companion's availability assessment at dispatch time. A `deadline` means the Mac reached the end of its wait for a usable answer. The glasses' condition at that point remains unknown. Other recorded reasons are `no_unique_peer`, `relay_closed` and `reading_changed`. The lookup uses the decision linked to the first reply and never infers a reason from a nearby timestamp. Older replies can lack a link, and even a linked decision can fall outside the Mac's 32-entry or 48-hour limit.
 
 ### Event subscriptions
 

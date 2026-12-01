@@ -20,10 +20,18 @@ const decision = z.object({
 export type RoutingDecision = z.infer<typeof decision>;
 const entry = z.object({scope: z.string().regex(/^[a-f0-9]{64}$/).nullable(), decision}).strict();
 type Entry = z.infer<typeof entry>;
+// Damage to an optional diagnostic reference must not invalidate a saved reply.
+export const routingFingerprintSchema = z.string().regex(/^[a-f0-9]{64}$/).optional().catch(undefined);
 type Contact = {at: number; evenVersion?: string; interruptedAt?: number; resumedAt?: number};
 
 // This digest only separates paired readers. It never appears in the companion view.
 function scopeOf(owner: string) { return createHash('sha256').update('routing-diagnostics\0').update(owner).digest('hex'); }
+function fingerprint(row: Entry) {
+  // Later polls and newly added diagnostic fields cannot change this reference.
+  const {at, destination, reason, source} = row.decision;
+  const fields = [row.scope, at, destination, reason, source];
+  return createHash('sha256').update('question-routing-v1\0').update(JSON.stringify(fields)).digest('hex');
+}
 
 /** A delivery commits independently of this file. Only a subsequent authenticated
  * poll can complete the timeline of an unresolved, addressed delivery. */
@@ -87,6 +95,9 @@ export class RoutingDiagnostics {
     };
   }
   record(owner: string | undefined, state: DeliveryAvailability, destination: RoutingDecision['destination'], details: CheckDetails) {
+    this.prepare(owner, state, destination, details)?.commit();
+  }
+  prepare(owner: string | undefined, state: DeliveryAvailability, destination: RoutingDecision['destination'], details: CheckDetails) {
     const scope = owner ? scopeOf(owner) : null;
     const latest = scope ? this.contacts.get(scope) : undefined;
     const contact = latest && latest.at > details.at - lifetime ? latest : undefined;
@@ -103,9 +114,22 @@ export class RoutingDiagnostics {
       resumedAt: relevantInterruption ? contact.resumedAt : undefined,
       macVersion: this.macVersion, evenVersion: contact?.evenVersion});
     if (!parsed.success) return;
-    this.rows = [...this.rows, {scope, decision: parsed.data}].slice(-limit);
-    this.expire();
-    this.save();
+    const row = {scope, decision: parsed.data};
+    return {
+      fingerprint: scope ? fingerprint(row) : undefined,
+      commit: () => {
+        this.rows = [...this.rows, row].slice(-limit);
+        this.expire();
+        this.save();
+      },
+    };
+  }
+  questionDecision(owner: string | undefined, destination: RoutingDecision['destination'], reference?: string) {
+    if (!owner || !reference) return;
+    const scope = scopeOf(owner), now = this.now();
+    const row = this.rows.find(item => item.scope === scope && item.decision.destination === destination &&
+      item.decision.at > now - lifetime && item.decision.at <= now && fingerprint(item) === reference);
+    if (row) return {reason: row.decision.reason, at: new Date(row.decision.at).toISOString()};
   }
   recent(owner: string): RoutingDecision[] | undefined {
     const scope = scopeOf(owner), now = this.now();

@@ -56,6 +56,29 @@ test('bounded decisions survive a relay restart, expose only their pairing, and 
   corrupt.close();
 });
 
+test('a question reference projects only a committed reason from the same pairing and destination', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'routing-reference-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  const at = Date.now();
+  const log = new RoutingDiagnostics(join(dir, 'decisions.json'), undefined, () => at);
+  t.after(() => log.close());
+  // A companion without a version reports availability, without confirming a case position.
+  const evidence = {at, end: 'answered', source: 'companion', waitMs: 12, rechecks: 0} as const;
+  for (const [state, destination, reason] of [
+    ['available', 'g2', 'reported_available'], ['unavailable', 'owner_chat', 'reported_unavailable'],
+  ] as const) {
+    const prepared = log.prepare('pair', state, destination, evidence);
+    assert.ok(prepared?.fingerprint);
+    assert.equal(log.questionDecision('pair', destination, prepared.fingerprint), undefined);
+    prepared.commit();
+    assert.deepEqual(log.questionDecision('pair', destination, prepared.fingerprint), {
+      reason, at: new Date(at).toISOString(),
+    });
+    assert.equal(log.questionDecision('other-pair', destination, prepared.fingerprint), undefined);
+    assert.equal(log.questionDecision('pair', destination === 'g2' ? 'owner_chat' : 'g2', prepared.fingerprint), undefined);
+  }
+});
+
 test('the companion labels previous or missing results, preserves the first failure and clears them on pairing change', () => {
   setLanguage('en');
   const view = new ConnectionDiagnostics(), at = Date.UTC(2026, 0, 1);
