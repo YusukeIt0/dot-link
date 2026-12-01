@@ -78,7 +78,8 @@ export const sendMessageTool = {
   annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
 };
 export const statusTool = {
-  name: 'get_status', description: 'Read connection status of this personal Even G2 bridge before subscribing. Returns subscription status, message count, and session ID only; no conversation text.',
+  name: 'get_status',
+  description: 'Check whether this Dot can reach the Mac bridge now, including before subscribing. Returns the utterance subscription state, retained message count and session ID without reading conversation text. When supported, it also reports notification reception and counts, location sharing, freshness and recent activity times, and mobility support and enablement. To verify automatic handling of a particular question or display of its reply on G2, use evidence for that question.',
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
 };
