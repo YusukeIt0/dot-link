@@ -205,6 +205,7 @@ test('an answer follows its original G2 question at send time, including removal
   assert.equal(paired.delivered_to_bridge, true);
   const sameFirst = {utterance_id: first.id, message_id: randomUUID(), text};
   assert.equal((await f.result('send_message_to_g2', sameFirst)).stored_for_g2, true);
+  f.advance(1);
   const second = await f.question();
   assert.equal((await f.result('get_pending_utterances')).utterances[0].utterance_id, second.id);
   const send = {utterance_id: second.id, message_id: randomUUID(), text};
@@ -224,6 +225,28 @@ test('an answer follows its original G2 question at send time, including removal
   assert.equal(transferred.status, 'chat_handoff');
   assert.equal(transferred.reply, undefined);
   assert.equal(rows.length, 2);
+  // The two original answers have identical text. The later follow-up waited for a
+  // reading and timed out, so using the latest route would misdiagnose either one.
+  const statusResponses = [];
+  for (const [id, reason] of [[first.id, 'outside_case'], [second.id, 'in_case']]) {
+    const received_at = rows.find((row: any) => row.id === id).createdAt;
+    const response = await f.tool('get_status', {...recentQuestion, received_at});
+    statusResponses.push(response);
+    const checked = response.result.structuredContent.recent_question;
+    assert.equal(checked.reply_routing_reason, reason);
+    const decision = f.diagnostics.recent(owner)!.find(row => row.reason === reason)!;
+    assert.equal(checked.reply_routed_at, new Date(decision.at).toISOString());
+    assert.equal(checked.physical_display, 'unknown');
+  }
+  const savedG2 = JSON.parse(readFileSync(join(f.directory, 'bridge.json'), 'utf8')).messages.find((m: any) => m.id === first.id);
+  const savedChat = JSON.parse(readFileSync(f.path, 'utf8')).records.find((r: any) => r.kind === 'question' && r.id === second.id);
+  const updates = (await f.fetchUpdates()).data;
+  const publicResults = JSON.stringify([statusResponses, paired, chat, retry, claim, followup, rows, updates]);
+  for (const key of [savedG2.routingFingerprint, savedChat.routingFingerprint, savedChat.questionBinding]) {
+    assert.match(key, /^[a-f0-9]{64}$/);
+    assert.ok(!publicResults.includes(key));
+  }
+  assert.ok(!publicResults.includes('routingFingerprint'));
   assert.equal((await f.http('/api/utterances', 'device', first, {'X-G2-Location-Owner': otherOwner})).status, 400);
 });
 
@@ -290,6 +313,11 @@ test('expiry hands the answer to the original chat once, even if G2 reconnects a
   assert.deepEqual((await f.history()).map((row: any) => [row.id,row.status,row.reply]), [[q.id,'chat_handoff',undefined]]);
   const [before] = f.diagnostics.recent(owner)!;
   assert.equal(before.reason, 'deadline');
+  const status = (await f.result('get_status', recentQuestion)).recent_question;
+  assert.equal(status.reply_routing_reason, 'deadline');
+  assert.equal(status.reply_routed_at, new Date(before.at).toISOString());
+  assert.equal(status.owner_chat_handoff, 'claimed');
+  assert.equal(status.physical_display, 'unknown');
   assert.equal(before.state, 'unknown');
   assert.equal(before.source, 'unanswered');
   assert.equal(before.answerAgeMs, undefined);
@@ -301,6 +329,8 @@ test('expiry hands the answer to the original chat once, even if G2 reconnects a
   assert.equal(after.length, 1);
   assert.ok(after[0].nextPollAt >= before.at);
   assert.deepEqual((await f.fetchUpdates()).data.routingDecisions, after);
+  // A later poll adds nextPollAt to the phone's details, preserving the original decision.
+  assert.deepEqual((await f.result('get_status', recentQuestion)).recent_question, status);
   const saved = readFileSync(join(f.directory, 'decisions'), 'utf8');
   for (const value of [q.id, q.text, args.text, owner, runtime, answer.receipt]) assert.ok(!saved.includes(value));
 });
@@ -538,6 +568,8 @@ test('status lookup preserves ordinary status and never reads, answers, or claim
   assert.equal(item.mac_received_at, (await f.history())[0].createdAt);
   assert.equal(item.dot_retrieved_at, null);
   assert.equal(item.reply_destination, 'unknown');
+  assert.equal(item.reply_routing_reason, 'unknown');
+  assert.equal(item.reply_routed_at, null);
   assert.equal(item.physical_display, 'unknown');
   assert.deepEqual(await lookup(), item);
   assert.equal(readFileSync(file, 'utf8'), saved);
@@ -552,12 +584,14 @@ test('status lookup preserves ordinary status and never reads, answers, or claim
   const handoff = await f.decide(() => f.result('reply_to_g2', {utterance_id: input.id, text: reply}), 'unavailable');
   const reserved = await lookup();
   assert.equal(reserved.reply_destination, 'owner_chat');
+  assert.equal(reserved.reply_routing_reason, 'in_case');
   assert.equal(reserved.owner_chat_handoff, 'reserved');
   assert.ok(!JSON.stringify(reserved).includes(reply));
   assert.ok(!JSON.stringify(reserved).includes(handoff.receipt));
   assert.equal((await f.result('claim_owner_chat_delivery', {receipt: handoff.receipt})).action, 'send_once_in_existing_owner_chat');
   const claimed = await lookup();
   assert.equal(claimed.owner_chat_handoff, 'claimed');
+  assert.equal(claimed.reply_routing_reason, 'in_case');
   assert.equal(claimed.physical_display, 'unknown');
 });
 
@@ -587,6 +621,7 @@ test('status lookup separates confirmed pre-send failure, uncertain delivery and
   // Once an answer replaces the old status, its earlier event acknowledgement cannot be inferred.
   assert.equal(item.event_delivery, 'unknown');
   assert.equal(item.reply_destination, 'g2');
+  assert.equal(item.reply_routing_reason, 'outside_case');
   assert.equal(item.reply_stored_at, (await f.history()).find((row: any) => row.id === accepted.id).repliedAt);
   assert.equal(item.physical_display, 'unknown');
 });
@@ -644,4 +679,110 @@ test('lookup protects pre-update records whose recipient or owner cannot be prov
       assert.equal(response.result.structuredContent.recent_question.match, 'none', missing);
     } finally {reopened.close();}
   }
+});
+
+test('a stored answer keeps its destination when its original routing evidence is no longer available', async t => {
+  const f = await fixture(t);
+  const input = await f.question();
+  await f.decide(() => f.result('reply_to_g2', {utterance_id: input.id, text: 'Fixture answer'}), 'available');
+  const lookup = async () => (await f.result('get_status', recentQuestion)).recent_question;
+  const extraDecision = () => f.diagnostics.record(owner, 'unknown', 'owner_chat', {
+    at: Date.now(), end: 'deadline', source: 'no_challenge', waitMs: 10000, rechecks: 0,
+  });
+  for (let i = 0; i < 31; i++) extraDecision();
+  assert.equal((await lookup()).reply_routing_reason, 'outside_case');
+  extraDecision();
+  const evicted = await lookup();
+  assert.equal(evicted.reply_destination, 'g2');
+  assert.equal(evicted.reply_routing_reason, 'unknown');
+  assert.equal(evicted.reply_routed_at, null);
+  f.advance(30 * 60_000 + 1);
+  assert.equal((await lookup()).match, 'none');
+});
+
+async function reopenedQuestion(f: Awaited<ReturnType<typeof fixture>>) {
+  const diagnostics = new RoutingDiagnostics(join(f.directory, 'decisions'));
+  const routing = new DeliveryRouting(f.path, f.mac, subject => subject === owner, diagnostics);
+  const bridge = new Bridge(join(f.directory, 'bridge.json'), f.sender, ['callback.example.test'], undefined, {routing});
+  try {
+    const response = await relayRpc(bridge, {jsonrpc: '2.0', id: 1, method: 'tools/call',
+      params: {name: 'get_status', arguments: recentQuestion}}) as any;
+    return response.result.structuredContent.recent_question;
+  } finally {bridge.close(); diagnostics.close();}
+}
+
+test('restarted relays report only routing evidence tied to the first reply and its original pairing', async t => {
+  const f = await fixture(t);
+  const input = await f.question();
+  await f.decide(() => f.result('reply_to_g2', {utterance_id: input.id, text: 'Fixture answer'}), 'available');
+  const path = join(f.directory, 'bridge.json');
+  const decisions = join(f.directory, 'decisions');
+  const state = JSON.parse(readFileSync(path, 'utf8'));
+  const records = JSON.parse(readFileSync(decisions, 'utf8'));
+
+  const restored = await reopenedQuestion(f);
+  assert.equal(restored.reply_routing_reason, 'outside_case');
+  assert.equal(restored.reply_routed_at, new Date(records[0].decision.at).toISOString());
+  // Even an otherwise identical recorded decision must be private to the original pair.
+  writeFileSync(decisions, JSON.stringify(records.map((row: any) => ({...row, scope: '0'.repeat(64)}))));
+  assert.equal((await reopenedQuestion(f)).reply_routing_reason, 'unknown');
+  writeFileSync(decisions, JSON.stringify(records));
+
+  // Older records have no link. An invalid link must not hide the stored answer or
+  // backfill a reason by matching its timestamp or destination to a nearby decision.
+  const answer = state.messages.find((row: any) => row.id === input.id);
+  for (const fingerprint of [undefined, 'invalid']) {
+    answer.routingFingerprint = fingerprint;
+    writeFileSync(path, JSON.stringify(state));
+    const old = await reopenedQuestion(f);
+    assert.equal(old.match, 'one');
+    assert.equal(old.reply_destination, 'g2');
+    assert.equal(old.reply_routing_reason, 'unknown');
+    assert.equal(old.reply_routed_at, null);
+  }
+});
+
+test('a new question reusing an evicted identifier cannot inherit an old chat routing observation after restart', async t => {
+  const f = await fixture(t);
+  const input = await f.question();
+  await f.decide(() => f.result('reply_to_g2', {utterance_id: input.id, text: 'Fixture answer'}), 'unavailable');
+  const original = await reopenedQuestion(f);
+  assert.equal(original.reply_routing_reason, 'in_case');
+  assert.ok(original.reply_routed_at);
+
+  const decisions = join(f.directory, 'decisions');
+  const recorded = readFileSync(decisions, 'utf8');
+  writeFileSync(decisions, '[]');
+  const evicted = await reopenedQuestion(f);
+  assert.equal(evicted.reply_destination, 'owner_chat');
+  assert.equal(evicted.owner_chat_handoff, 'reserved');
+  assert.equal(evicted.reply_routing_reason, 'unknown');
+  assert.equal(evicted.reply_routed_at, null);
+  writeFileSync(decisions, recorded);
+
+  const ledger = readFileSync(f.path, 'utf8');
+  const legacy = JSON.parse(ledger);
+  const reservation = legacy.records.find((row: any) => row.kind === 'question' && row.id === input.id);
+  delete reservation.routingFingerprint;
+  delete reservation.questionBinding;
+  writeFileSync(f.path, JSON.stringify(legacy));
+  assert.equal((await reopenedQuestion(f)).owner_chat_handoff, 'reserved');
+  reservation.questionBinding = 'invalid';
+  writeFileSync(f.path, JSON.stringify(legacy));
+  assert.equal((await reopenedQuestion(f)).owner_chat_handoff, 'unknown');
+  writeFileSync(f.path, ledger);
+
+  // The bounded chat ledger can outlive the original question. Re-create the
+  // later receipt with the same UUID, body, owner and recipient on disk.
+  const path = join(f.directory, 'bridge.json');
+  const saved = JSON.parse(readFileSync(path, 'utf8'));
+  saved.messages[0].createdAt = new Date(Date.parse(original.mac_received_at) + 1).toISOString();
+  writeFileSync(path, JSON.stringify(saved));
+  const replacement = await reopenedQuestion(f);
+  assert.equal(replacement.match, 'one');
+  assert.equal(replacement.mac_received_at, saved.messages[0].createdAt);
+  assert.equal(replacement.reply_destination, 'unknown');
+  assert.equal(replacement.owner_chat_handoff, 'unknown');
+  assert.equal(replacement.reply_routing_reason, 'unknown');
+  assert.equal(replacement.reply_routed_at, null);
 });

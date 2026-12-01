@@ -14,6 +14,7 @@ import { BridgeResponseError } from './bridge-response-error.ts';
 import type { SharingActivation } from './sharing-activation.ts';
 import type { DeliveryRouting } from './delivery-routing.ts';
 import { commitDelivery } from './g2-availability.ts';
+import { routingFingerprintSchema } from './routing-diagnostics.ts';
 import { ToolRejection } from './tool-response.ts';
 
 const SESSION = 'personal-g2';
@@ -39,6 +40,7 @@ const utteranceSchema = z.object({
   recipient: z.string().optional(), device_owner: z.string().optional(),
   status: z.enum(['pending', 'accepted', 'failed', 'replied']),
   deliveryNotSent: z.literal(true).optional(),
+  routingFingerprint: routingFingerprintSchema,
   reply: z.string().optional(), repliedAt: z.string().optional(), readAt: z.string().optional(),
   location_sharing_id: z.string().uuid().optional(), location_expires_at: z.string().datetime().optional(),
   photos: photosSchema.optional(), photosExpired: z.boolean().optional(), photoDigests: z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(MAX_PHOTOS).optional(),
@@ -82,7 +84,7 @@ export const sendMessageTool = {
 };
 export const statusTool = {
   name: 'get_status',
-  description: 'Check whether this Dot can reach the Mac bridge now, including before subscribing. Returns the utterance subscription state, retained message count and session ID without reading conversation text. When supported, it also reports notification reception and counts, location sharing, freshness and recent activity times, and mobility support and enablement. For a missing answer, lookup=recent_question checks questions the Mac received in the past 30 minutes for the active recipient and authorized devices. Match the receipt time to the question the user means, even with one candidate. For several candidates, pass the matching candidate_times value as received_at. If times still coincide, report the ambiguity. A callback acknowledgement or pending read alone cannot establish automatic handling. Reply storage or a chat handoff cannot establish a visible reply.',
+  description: 'Check whether this Dot can reach the Mac bridge now, including before subscribing. Returns the utterance subscription state, retained message count and session ID without reading conversation text. When supported, it also reports notification reception and counts, location sharing, freshness and recent activity times, and mobility support and enablement. For a missing answer, lookup=recent_question checks questions the Mac received in the past 30 minutes for the active recipient and authorized devices. Match the receipt time to the question the user means, even with one candidate. For several candidates, pass the matching candidate_times value as received_at. If times still coincide, report the ambiguity. When matching evidence remains, reply_routing_reason and reply_routed_at explain why and when the Mac selected the first reply destination. This observation describes conditions at dispatch. A callback acknowledgement or pending read alone cannot establish automatic handling. Reply storage or a chat handoff cannot establish a visible reply.',
   inputSchema: { type: 'object', properties: {
     lookup: {type: 'string', enum: ['recent_question']},
     received_at: {type: 'string', format: 'date-time', pattern: '\\.\\d{3}Z$', description: 'With lookup=recent_question, use an exact UTC timestamp (including milliseconds) from candidate_times.'},
@@ -236,14 +238,17 @@ export class Bridge {
     if (question.deliveryNotSent) eventDelivery = 'confirmed_not_sent';
     else if (question.status === 'accepted') eventDelivery = 'accepted';
     else if (question.status === 'failed') eventDelivery = 'unconfirmed';
-    const handoff = routing.questionHandoff(question.id, JSON.stringify([recipient, question.device_owner]));
+    const handoff = routing.questionHandoff(question.id, JSON.stringify([recipient, question.device_owner]), question.createdAt);
     const stored = question.reply !== undefined;
+    const destination = stored ? 'g2' : handoff ? 'owner_chat' : 'unknown';
+    const reference = stored ? question.routingFingerprint : handoff?.routingFingerprint;
+    const decision = destination === 'unknown' ? undefined : routing.diagnostics?.questionDecision(question.device_owner, destination, reference);
     return {
       match: 'one', mac_received_at: question.createdAt, event_delivery: eventDelivery,
       dot_retrieved_at: observationTime.safeParse(question.readAt).data ?? null,
-      reply_destination: stored ? 'g2' : handoff !== 'unknown' ? 'owner_chat' : 'unknown',
+      reply_destination: destination, reply_routing_reason: decision?.reason ?? 'unknown', reply_routed_at: decision?.at ?? null,
       reply_stored_at: stored ? observationTime.safeParse(question.repliedAt).data ?? null : null,
-      owner_chat_handoff: handoff,
+      owner_chat_handoff: handoff?.state ?? 'unknown',
       physical_display: 'unknown',
     };
   }
@@ -262,7 +267,7 @@ export class Bridge {
     return response.status;
   }
   private publicMessage(item: State['messages'][number]) {
-    const { photos: _photos, photoDigests, recipient: _recipient, device_owner: _owner, ...message } = item;
+    const { photos: _photos, photoDigests, recipient: _recipient, device_owner: _owner, routingFingerprint: _fingerprint, ...message } = item;
     const chat = this.routing?.find('question',item.id);
     return { ...message, ...(chat?.claimed ? {status:'chat_handoff' as const} : {}), ...(photoDigests?.length ? { photoCount: photoDigests.length } : {}) };
   }
@@ -415,11 +420,13 @@ export class Bridge {
         const initialReply = !!question && question.reply === undefined && !priorQuestion;
         const state = !prior ? observation?.state() : undefined;
         const details = state && routing?.diagnostics ? observation?.details() : undefined;
+        const diagnosis = state && details ? routing?.diagnostics?.prepare(owner ?? observation?.owner, state,
+          state === 'available' ? 'g2' : 'owner_chat', details) : undefined;
         if (routed && (prior || state !== 'available')) {
           const kind = prior?.kind ?? (initialReply ? 'question' : 'message');
           const id = prior?.id ?? (initialReply ? question!.id : p.message_id);
-          const result = routing.reserve(kind, id, delivery);
-          if (state && details) routing.diagnostics?.record(owner ?? observation?.owner, state, 'owner_chat', details);
+          const result = routing.reserve(kind, id, delivery, initialReply ? {receivedAt: question.createdAt, routingFingerprint: diagnosis?.fingerprint} : undefined);
+          diagnosis?.commit();
           if (initialReply) this.changes.emit();
           return {message_id: p.message_id, ...result};
         }
@@ -428,6 +435,7 @@ export class Bridge {
         if (initialReply) {
           const { photos: _photos, ...retained } = question!;
           messages = messages.map(item => item === question ? { ...retained, reply: p.text, repliedAt: at, status: 'replied' as const,
+            ...(diagnosis?.fingerprint ? {routingFingerprint: diagnosis.fingerprint} : {}),
             ...(routed && observation?.owner ? {device_owner: observation.owner} : {}),
             ...(location ? {location_sharing_id: location.sharing_id, location_expires_at: location.expires_at} : {}) } : item);
         }
@@ -436,7 +444,7 @@ export class Bridge {
         const record = { ...p, createdAt: at, ...(routed && observation?.owner ? {device_owner: observation.owner, audience} : {}), ...(initialReply ? {initial_reply: true} : {}), ...(location ? {location_sharing_id: location.sharing_id, location_expires_at: location.expires_at} : {}) };
         const outbound = [...this.state.outbound, record].slice(-OUTBOUND_LIMIT);
         this.save({ ...this.state, messages, outbound });
-        if (state && details) routing?.diagnostics?.record(owner ?? observation?.owner, state, 'g2', details);
+        diagnosis?.commit();
         const forConversation = conversation !== undefined && conversation === this.conversationGeneration && !!this.active();
         if (!p.utterance_id && (forConversation || location?.verifiedLocationAudience)) {
           this.recent.push({record: new WeakRef(record), conversation: forConversation ? conversation : undefined,
