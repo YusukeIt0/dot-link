@@ -4,9 +4,10 @@ Version history describes app changes. Check Even Hub for the version currently 
 
 Even Hub accepts at most 500 characters of change notes, including the review note.
 
-## 0.4.12
+## 0.4.13
 
-- With the updated Mac app, messages can reach Dot when one network address is unreachable. If a message could not be sent, your draft stays ready to send again.
+- Improved delivery with Mac 0.5.15. If one network address for Dot is unreachable, your Mac automatically tries another available address.
+- If you see “Could not send.”, your draft stays in the message box. Tap Send when you want to try again.
 
 Review note: The `location` permission is used for optional phone location sharing via the Even SDK (`startAppLocationUpdates()` and `getAppLocation()`).
 
