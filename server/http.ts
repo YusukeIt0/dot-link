@@ -6,13 +6,14 @@ import { createServer, type IncomingMessage } from 'node:http';
 import { timingSafeEqual, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { readFileSync } from 'node:fs';
-import { Bridge, eventDefinition, replyTool, statusTool, pendingTool, recentAnnouncementsTool, sendMessageTool } from './bridge.ts';
+import { Bridge, NoUtteranceSubscriptionError, eventDefinition, replyTool, statusTool, pendingTool, recentAnnouncementsTool, sendMessageTool } from './bridge.ts';
 import { NotificationInbox, notificationEvent, pendingNotificationsTool, announceNotificationTool, notificationDispositionTool } from './notifications.ts';
 import { LocationContext, locationEvent, locationContextTool, locationResponseTool } from './location.ts';
 import { mobilityContextTool } from './mobility/context.ts';
 import { LocationResponseError } from './location-response-error.ts';
 import { PhotoStorageFullError } from './photo-attachments.ts';
 import { PHOTO_REQUEST_BYTES } from '../src/photo-attachments.ts';
+import { acceptsTerminalSendFailure } from '../src/relay-connection.ts';
 import { toolResponse, rpcResponse, ToolRejection } from './tool-response.ts';
 import { ReadResponseError } from './read-response-error.ts';
 import { subscriptionResponse } from './subscription-response-error.ts';
@@ -342,7 +343,11 @@ export function bridgeServer(bridge: Bridge, tokens: { mcp: string; device: stri
         return;
       }
       if (request.url === '/api/timings' && request.method === 'POST') { bridge.latency.client(await body(request)); send(204); return; }
-      if (request.url === '/api/utterances' && request.method === 'POST') { send(200, await bridge.submit(await body(request, PHOTO_REQUEST_BYTES),historyOwner)); return; }
+      if (request.url === '/api/utterances' && request.method === 'POST') {
+        send(200, await bridge.submit(await body(request, PHOTO_REQUEST_BYTES), historyOwner,
+          { terminalSendFailure: acceptsTerminalSendFailure(request.headers.accept) }));
+        return;
+      }
       if (notifications && request.url === '/api/notifications' && request.method === 'POST') { send(200, await notifications.submit(await body(request))); return; }
       if (request.url === '/mcp' && request.method === 'POST') {
         const result = await rpc(bridge, await body(request), notifications, locations, histories, weather, activation, health, archives?.environment); send(result === undefined ? 202 : 200, result); return;
@@ -355,6 +360,7 @@ export function bridgeServer(bridge: Bridge, tokens: { mcp: string; device: stri
         const code = error instanceof z.ZodError ? 'HEALTH_CREDENTIALS_REQUIRED' : error instanceof Error && known.includes(error.message) ? error.message : 'HEALTH_REQUEST_FAILED';
         send(400, {code});
       } else if (error instanceof PhotoStorageFullError) send(422, { code: 'PHOTO_STORAGE_FULL' });
+      else if (error instanceof NoUtteranceSubscriptionError) send(422, { code: 'DOT_NOT_SUBSCRIBED' });
       else send(400, { error: 'Request rejected; no successful delivery is implied' });
     }
   });

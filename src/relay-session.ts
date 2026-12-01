@@ -1,9 +1,10 @@
-import { apiAddress, CHAT_HANDOFF_MEDIA_TYPE, ROUTING_DETAILS_MEDIA_TYPE, type RelayCredentials, type RelaySettings } from './relay-connection.ts';
+import { apiAddress, CHAT_HANDOFF_MEDIA_TYPE, ROUTING_DETAILS_MEDIA_TYPE, TERMINAL_SEND_FAILURE_MEDIA_TYPE, type RelayCredentials, type RelaySettings } from './relay-connection.ts';
 import type { PairingInvite } from './relay-origin.ts';
 import { RelayResponseError } from './connection-failure.ts';
 import { RUNTIME_RECOVERY_PROTOCOL, RUNTIME_SUPERSEDED, runtimeGeneration, type RuntimeRecoveryRequest } from './runtime-recovery.ts';
 type Ownership = { stage: 'unknown' | 'legacy' } | { stage: 'claim'; expectedGeneration: number } | { stage: 'owned'; generation: number };
 const acceptMessages = `application/json, ${CHAT_HANDOFF_MEDIA_TYPE}`;
+const acceptSubmission = `${acceptMessages}, ${TERMINAL_SEND_FAILURE_MEDIA_TYPE}`;
 interface Options {
   appVersion?: string;
   settings: RelaySettings;
@@ -116,7 +117,9 @@ export class RelaySession {
     await this.ensureOrigin(); this.check(version);
     const response = await this.options.fetch(apiAddress(path, this.saved?.origin), {
       method, credentials: 'omit', redirect: 'error', headers: {Authorization: `Bearer ${this.token}`,
-        ...(['/api/messages', '/api/utterances'].includes(path) ? {Accept: acceptMessages} : {}),
+        ...(['/api/messages', '/api/utterances'].includes(path) ? {
+          Accept: path === '/api/utterances' && method === 'POST' ? acceptSubmission : acceptMessages,
+        } : {}),
         ...(trace ? {'X-G2-Trace-ID': trace} : {}),
         ...(body ? {'Content-Type': typeof body === 'string' ? 'application/json' : 'audio/wav'} : {})},
       body: body instanceof Uint8Array ? new Blob([new Uint8Array(body).buffer], {type: 'audio/wav'}) : body,

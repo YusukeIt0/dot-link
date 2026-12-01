@@ -1,5 +1,9 @@
 import { appOrigin, relayOrigin } from './relay-origin.ts';
 export const CHAT_HANDOFF_MEDIA_TYPE = 'application/vnd.dotlink.chat-handoff+json';
+export const TERMINAL_SEND_FAILURE_MEDIA_TYPE = 'application/vnd.dotlink.terminal-send-failure+json';
+export function acceptsTerminalSendFailure(accept?: string): boolean {
+  return accept?.split(',').some(value => value.trim() === TERMINAL_SEND_FAILURE_MEDIA_TYPE) ?? false;
+}
 export const ROUTING_DETAILS_MEDIA_TYPE = 'application/vnd.dotlink.routing-details+json';
 export function requestedRoutingVersion(accept?: string): string | undefined {
   const prefix = ROUTING_DETAILS_MEDIA_TYPE + ';version=';
@@ -91,12 +95,12 @@ export class PendingUtterance {
   private namespace: string;
   private current?: { id: string; digest: string };
   constructor(storage: () => StorageLike, namespace: string) { this.storage = storage; this.namespace = `dot-pending:${namespace}`; }
-  async prepare(text: string, suggestedId: string = crypto.randomUUID()): Promise<string> {
+  async prepare(text: string, suggestedId: string = crypto.randomUUID(), finalized?: (id: string) => boolean): Promise<string> {
     const bytes = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
     const digest = Array.from(new Uint8Array(bytes), value => value.toString(16).padStart(2, '0')).join('');
     let saved = this.current;
     try { saved ??= JSON.parse(this.storage().getItem(this.namespace) ?? 'null'); } catch {}
-    const id = saved?.digest === digest && /^[0-9a-f-]{36}$/.test(saved.id) ? saved.id : suggestedId;
+    const id = saved?.digest === digest && /^[0-9a-f-]{36}$/.test(saved.id) && !finalized?.(saved.id) ? saved.id : suggestedId;
     this.current = {id, digest};
     try { this.storage().setItem(this.namespace, JSON.stringify(this.current)); } catch {}
     return id;

@@ -10,7 +10,7 @@ import { LatencyLog, traceId } from './latency.ts';
 import { PairingAuthority } from './pairing-authority.ts';
 import type { UpdateActivity } from './update-activity.ts';
 import { appOrigin } from '../src/relay-origin.ts';
-import { CHAT_HANDOFF_MEDIA_TYPE, requestedRoutingVersion } from '../src/relay-connection.ts';
+import { acceptsTerminalSendFailure, CHAT_HANDOFF_MEDIA_TYPE, requestedRoutingVersion, TERMINAL_SEND_FAILURE_MEDIA_TYPE } from '../src/relay-connection.ts';
 import { chooseLanguage, message, type Language } from '../src/i18n.ts';
 import { RUNTIME_RECOVERY_PROTOCOL, RUNTIME_SUPERSEDED, runtimeRecoveryRequest } from '../src/runtime-recovery.ts';
 
@@ -237,6 +237,7 @@ export function deviceServer(options: { token: string; origin: string; directory
           if (ownerRequired && !locationOwner) { json(401, {error: 'Pairing required'}); return; }
           const result = await fetch(`${bridgeURL}${path}`, { method: request.method,
             headers: { Authorization: `Bearer ${options.token}`, 'Content-Type': 'application/json',
+              ...(path === '/api/utterances' && acceptsTerminalSendFailure(request.headers.accept) ? {Accept: TERMINAL_SEND_FAILURE_MEDIA_TYPE} : {}),
               ...(locationOwner ? {'X-G2-Location-Owner': locationOwner} : {}),
               ...(runtime ? {'X-G2-Paired-Runtime': runtime} : {}),
               ...(companionVersion ? {'X-G2-Companion-Version': companionVersion} : {}),

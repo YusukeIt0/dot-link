@@ -9,7 +9,7 @@ import { PHOTO_RETENTION, photoDigest } from '../server/photo-attachments.ts';
 import { photoFixture } from './photo-fixture.ts';
 import { Bridge } from '../server/bridge.ts';
 import { authorized, rpc } from '../server/http.ts';
-import { WebhookSender, callbackUrl, publicAddress, type Post } from '../server/webhook.ts';
+import { CallbackNotSentError, WebhookSender, callbackUrl, publicAddress, type Post } from '../server/webhook.ts';
 
 const secret = 'whsec_' + randomBytes(32).toString('base64');
 const subscription = {
@@ -200,11 +200,70 @@ test('a webhook timeout remains uncertain and retries with the same ID do not du
   }); t.after(s.close);
   await s.bridge.subscribe(subscription);
   const input = { id: randomUUID(), text: 'one event' };
-  assert.equal((await s.bridge.submit(input)).status, 'failed');
-  await s.bridge.submit(input);
+  const result = await s.bridge.submit(input);
+  assert.equal(result.status, 'failed');
+  assert.equal(result.deliveryNotSent, undefined);
+  s.bridge.close();
+  const restored = new Bridge(s.path, s.sender, s.hosts);
+  t.after(() => restored.close());
+  assert.equal(restored.pending().utterances[0].utterance_id, input.id);
+  await restored.submit(input);
   assert.equal(deliveries, 1);
   // A real reply can still arrive after an ambiguous timeout.
-  await s.bridge.reply({ utterance_id: input.id, text: 'delayed reply' });
+  await restored.reply({ utterance_id: input.id, text: 'delayed reply' });
+  assert.equal(restored.history()[0].status, 'replied');
+});
+
+test('a confirmed unsent input stays terminal and an explicit new submission can succeed', async t => {
+  let attempts = 0;
+  const s = setup(async (_url, body) => {
+    const event = JSON.parse(body);
+    if (event.type === 'verification') return { status: 200, body: JSON.stringify({ challenge: event.challenge }) };
+    if (++attempts === 1) throw new CallbackNotSentError();
+    return { status: 202, body: '{}' };
+  });
+  t.after(s.close);
+  await s.bridge.subscribe(subscription);
+  const input = { id: randomUUID(), text: 'Try a photo', photos: [photoFixture()] };
+  const result = await s.bridge.submit(input, undefined, { terminalSendFailure: true });
+  assert.equal(result.status, 'failed');
+  assert.equal(result.deliveryNotSent, true);
+  assert.equal(result.photoCount, 1);
+  assert.equal(readFileSync(s.path, 'utf8').includes('photoFiles'), false);
+  s.bridge.close();
+  const restored = new Bridge(s.path, s.sender, s.hosts);
+  t.after(() => restored.close());
+  assert.deepEqual(await restored.submit(input), result);
+  assert.deepEqual(restored.pending().utterances, []);
+  await assert.rejects(restored.reply({ utterance_id: input.id, text: 'Late' }), /unavailable/);
+  await assert.rejects(restored.sendMessage({ utterance_id: input.id, message_id: randomUUID(), text: 'Late' }), /unavailable/);
+  const retry = { ...input, id: randomUUID() };
+  assert.equal((await restored.submit(retry)).status, 'accepted');
+  assert.deepEqual(restored.pending().utterances.map(item => item.utterance_id), [retry.id]);
+  assert.equal(attempts, 2);
+});
+
+test('a pending read during a connection failure preserves the input and permits its reply', async t => {
+  let started!: () => void, release!: () => void;
+  const waiting = new Promise<void>(resolve => { started = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const s = setup(async (_url, body) => {
+    const event = JSON.parse(body);
+    if (event.type === 'verification') return { status: 200, body: JSON.stringify({ challenge: event.challenge }) };
+    started();
+    await gate;
+    throw new CallbackNotSentError();
+  });
+  t.after(s.close);
+  await s.bridge.subscribe(subscription);
+  const input = { id: randomUUID(), text: 'Concurrent read' };
+  const sending = s.bridge.submit(input, undefined, { terminalSendFailure: true });
+  await waiting;
+  assert.equal(s.bridge.pending().utterances[0].utterance_id, input.id);
+  const reply = s.bridge.reply({ utterance_id: input.id, text: 'Received' });
+  release();
+  assert.equal((await sending).deliveryNotSent, undefined);
+  assert.equal((await reply).delivered_to_bridge, true);
   assert.equal(s.bridge.history()[0].status, 'replied');
 });
 
