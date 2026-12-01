@@ -50,3 +50,11 @@ test('expired photo messages give a short resend instruction instead of waiting 
   assert.match(conversationText({...expired,reply:'Already answered'},now),/Already answered/);
  } finally {setLanguage('ja');}
 });
+
+test('confirmed failures show a send error without a Dot answer or read receipt', () => {
+  setLanguage('ja');
+  const failed = {...message, status: 'failed', deliveryNotSent: true as const};
+  assert.equal(conversationText(failed), 'あなた: Synthetic question\n\n送信できませんでした。');
+  assert.equal(receiptCaption(failed), '');
+  assert.match(conversationText({...failed, deliveryNotSent: undefined}), /送信を確認できませんでした/);
+});

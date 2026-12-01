@@ -17,7 +17,7 @@ import { validateWakeName } from './wake-name.ts';
 import { wakeTranscript } from './wake-transcript.ts';
 import { TimingTracker } from './timing.ts';
 import { ConversationState, type ConversationMessage as Message } from './conversation-state.ts';
-import { conversationText, conversationHudText, receiptCaption, newReplyCaption } from './conversation-display.ts';
+import { definitelyUnsent, conversationText, conversationHudText, receiptCaption, newReplyCaption } from './conversation-display.ts';
 import { wrapHudText } from './hud-text.ts';
 import { withoutMessageUrls } from './message-links.ts';
 import { LiveUpdates } from './live-updates.ts';
@@ -472,21 +472,28 @@ async function restoreRelayAttempt(appBridge: EvenAppBridge): Promise<void> {
   updates.start(true);
 }
 
+class LocalizedRequestError extends Error {
+  constructor(key: TranslationKey) { super(t(key)); }
+}
+
 async function api<T>(path: string, method = 'GET', body?: string | Uint8Array, trace?: string, requestSignal?: AbortSignal): Promise<T> {
-  if (!relayRestored) throw new Error(t('even.connecting'));
+  if (!relayRestored) throw new LocalizedRequestError('even.connecting');
   const version = session.version;
   const current = () => { if (exited || !session.isCurrent(version)) throw new Error('Connection changed'); };
   const response = await session.request(path, method, body, trace, requestSignal);
   current();
   if (!response.ok && path === '/api/utterances' && response.status === 422) {
     const failure = await response.json().catch(() => ({})); current();
-    throw new Error(failure.code === 'PHOTO_STORAGE_FULL' ? t('even.photos_waiting_for_dot') : t('even.could_not_complete_the_request_check_the_connection_or_recording'));
+    if (failure?.code === 'PHOTO_STORAGE_FULL') throw new LocalizedRequestError('even.photos_waiting_for_dot');
+    if (failure?.code === 'DOT_NOT_SUBSCRIBED') throw new LocalizedRequestError('even.send_failed');
+    throw new LocalizedRequestError('even.delivery_not_confirmed');
   }
   if (!response.ok && path === '/api/transcribe' && response.status === 422) {
     const failure = await response.json().catch(() => ({})); current();
     throw new Error(sttErrorMessage(failure.code) ?? t('even.could_not_complete_the_request_check_the_connection_or_recording'));
   }
-  if (!response.ok) throw new Error(response.status === 401 && !session.credentials?.resumeToken ? t('even.create_a_new_pairing_code_on_your_mac_and_paste') : t('even.could_not_complete_the_request_check_the_connection_or_recording'));
+  if (response.status === 401 && !session.credentials?.resumeToken) throw new LocalizedRequestError('even.create_a_new_pairing_code_on_your_mac_and_paste');
+  if (!response.ok) throw new Error(t('even.could_not_complete_the_request_check_the_connection_or_recording'));
   const result = response.status === 204 ? undefined : await response.json();
   current();
   return result as T;
@@ -503,8 +510,8 @@ function showMessage(): void {
   const current = () => conversation.find(message.id) ?? message;
   display(() => {
     const item = current();
-    return item.reply || item.photosExpired || item.status === 'chat_handoff' ? `${conversation.position(item.id)}/${conversation.count}` :
-      item.status === 'failed' ? t('even.delivery_unconfirmed') : t('even.waiting_for_name', { name: wakeNamePreferences.assistantName });
+    return item.reply || item.photosExpired || item.status === 'chat_handoff' || item.status === 'failed' ? `${conversation.position(item.id)}/${conversation.count}` :
+      t('even.waiting_for_name', { name: wakeNamePreferences.assistantName });
   }, () => conversationText(current(), Date.now(), wakeNamePreferences.assistantName), message.id,
     () => conversationHudText(current(), Date.now(), wakeNamePreferences.assistantName));
 }
@@ -548,11 +555,12 @@ function receiveUpdate(snapshot: Snapshot, initial = false, resumed = false): vo
   progress.connection = 'online'; progress.dotConnected = subscribed === true; attachLocation();
   if (snapshot.status.deviceName) { hostName = snapshot.status.deviceName; namedHost = true; }
   const update = conversation.receive(snapshot.messages, initial, message => locationSharing.acceptsAnnouncement(message));
+  if (pendingId && !busy && progress.phase === 'error') settleDraft(conversation.find(pendingId));
   for (const message of snapshot.messages) {
     // A stored answer completes the request even when consent/freshness blocks
     // its announcement. Completion must not wake the display or start speech.
     if (message.reply) progress.complete(message.id);
-    else if (message.photosExpired || message.status === 'chat_handoff') progress.stopWaiting(message.id);
+    else if (message.photosExpired || message.status === 'chat_handoff' || message.status === 'failed') progress.stopWaiting(message.id);
   }
   for (const message of update.announcements) {
     timing.mark(message.id, 'reply_received');
@@ -661,6 +669,42 @@ el('previous').onclick = () => { standby?.activity(); conversation.navigate(-1);
 el('next').onclick = () => { standby?.activity(); conversation.navigate(1); showMessage(); };
 let pendingId: string | undefined;
 let pendingText: string | undefined;
+function draftIdentity(text: string, attachments: PhotoAttachment[]): string {
+  return attachments.length ? JSON.stringify({text, photos: attachments}) : text;
+}
+function clearPendingSend(): void {
+  pendingDelivery.clear();
+  pendingId = undefined;
+  pendingText = undefined;
+}
+function showSendProblem(message: string): void {
+  progress.setPhase('error');
+  notice.textContent = message;
+  // The phone has a live notice. The glasses show the same text in their conversation area.
+  display('', transcript.value, undefined, () => translateLabel(message));
+}
+// Only an explicit Mac outcome can settle a lost submission response. A pending row
+// proves storage, and an older Mac's unqualified failure can still receive a reply.
+function settleDraft(message?: Message): boolean {
+  if (!message) return false;
+  if (definitelyUnsent(message) || (message.photosExpired && !message.reply && message.status !== 'chat_handoff')) {
+    clearPendingSend();
+    showSendProblem(t(definitelyUnsent(message) ? 'even.send_failed' : 'even.photos_expired_resend'));
+    return true;
+  }
+  if (!message.reply && !['accepted', 'replied', 'chat_handoff'].includes(message.status)) return false;
+  if (pendingText === draftIdentity(transcript.value.trim(), photos)) {
+    transcript.value = ''; resizeTranscript(); clearPhotos();
+  }
+  clearPendingSend();
+  progress.waiting(message.id, message.createdAt, Date.now());
+  const accepted = conversation.acceptSent(message);
+  if (accepted.reply) progress.complete(message.id);
+  else if (accepted.status === 'chat_handoff') progress.stopWaiting(message.id);
+  if (locationSharing.acceptsAnnouncement(accepted)) showMessage();
+  notice.textContent = '';
+  return true;
+}
 function clearPhotos(): void { photoRevision++; photos.length = 0; photoSelecting = false; renderPhotos(); }
 function renderPhotos(): void {
   const container = el('photo-previews'); container.textContent = '';
@@ -699,14 +743,15 @@ sendButton.onclick = async () => {
   const text = transcript.value.trim(); if ((!text && !photos.length) || busy || recorder.state !== 'idle' || !session.token || exited) return;
   if (photos.length && !photosSupported) { notice.textContent = t('even.update_mac_for_photos'); return; }
   const attachments = photos.slice();
-  const identity = attachments.length ? JSON.stringify({ text, photos: attachments }) : text;
+  const identity = draftIdentity(text, attachments);
   standby?.activity();
   busy = true; sendButton.disabled = true;
   updateRuntime(false);
   const version = session.version;
   try {
+    if (definitelyUnsent(conversation.find(pendingId))) clearPendingSend();
     if (pendingText !== identity) {
-      const preparedId = await pendingDelivery.prepare(identity, audioTraceId);
+      const preparedId = await pendingDelivery.prepare(identity, audioTraceId, id => definitelyUnsent(conversation.find(id)));
       if (exited || !session.isCurrent(version)) return;
       pendingId = preparedId; pendingText = identity; audioTraceId = undefined;
     }
@@ -716,24 +761,12 @@ sendButton.onclick = async () => {
     const message = await api<Message>('/api/utterances', 'POST', JSON.stringify({id:pendingId,text, ...(attachments.length ? {photos: attachments} : {})}));
     timing.mark(pendingId!, 'utterance_accepted');
     reportTiming(pendingId!);
-    if (message.photosExpired && !message.reply && message.status !== 'chat_handoff') {
-      // The old delivery can no longer expose its images. A later explicit Send gets a new ID.
-      pendingDelivery.clear(); pendingId = undefined; pendingText = undefined;
-      throw new Error(t('even.photos_expired_resend'));
-    }
-    if (message.status === 'failed') throw new Error(t('even.delivery_was_not_confirmed_retrying_the_same_message_will_not'));
-    progress.waiting(message.id, message.createdAt, Date.now());
-    pendingDelivery.clear();
-    transcript.value = ''; resizeTranscript(); pendingId = undefined; pendingText = undefined; clearPhotos();
-    const accepted = conversation.acceptSent(message);
-    if (accepted.reply) progress.complete(message.id);
-    else if (accepted.status === 'chat_handoff') progress.stopWaiting(message.id);
-    showMessage();
-    notice.textContent = '';
+    if (!settleDraft(message) && !settleDraft(conversation.find(pendingId))) showSendProblem(t('even.delivery_not_confirmed'));
   } catch (error) {
     if (version !== session.version || exited) return;
-    progress.setPhase('error'); notice.textContent = (error as Error).message;
-    display(() => t('even.delivery_not_confirmed'), (error as Error).message);
+    if (!settleDraft(conversation.find(pendingId))) {
+      showSendProblem(error instanceof LocalizedRequestError ? error.message : t('even.delivery_not_confirmed'));
+    }
   }
   finally { if (!exited && session.isCurrent(version)) { busy = false; sendButton.disabled = !transcript.value.trim(); flushPendingDisplay(); syncRuntimeEffects(); } }
 };

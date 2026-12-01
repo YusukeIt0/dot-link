@@ -56,10 +56,14 @@ test('typed messages bypass STT, credentials and provider connections even with 
       });
       req.on('error', reject); req.end(body);
     });
+  const input = {id: randomUUID(), text: 'Typed test: 音声認識を使わず送る文章'};
+  const offline = await call('/api/utterances', 'POST', JSON.stringify(input));
+  assert.equal(offline.status, 422);
+  assert.deepEqual(offline.body, {code: 'DOT_NOT_SUBSCRIBED'});
+  assert.equal(bridge.history().length, 0);
   await bridge.subscribe({name: 'utterance.created', arguments: {session_id: 'personal-g2'}, delivery: {
     mode: 'webhook', url: 'https://callback.example/events', secret: 'whsec_' + randomBytes(32).toString('base64'),
   }});
-  const input = {id: randomUUID(), text: 'Typed test: 音声認識を使わず送る文章'};
   assert.equal((await call('/api/utterances', 'POST', JSON.stringify(input))).status, 200);
   assert.equal((await call('/api/messages')).body[0].text, input.text);
   assert.equal((await call('/api/status')).body.sttProvider, 'soniox');

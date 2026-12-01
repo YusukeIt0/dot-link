@@ -1520,6 +1520,111 @@ test('photo selection does not send and image-only retry retains the same identi
  assert.equal(app.element('auto-send').disabled,false);assert.equal(app.element('auto-send').checked,true);
 });
 
+test('a confirmed unsent draft can be sent again using the ordinary send button in every language', async t => {
+  for (const [language, catalog] of Object.entries(catalogs)) {
+    const sent = [];
+    const app = await launch({savedLanguage: language, request(url, init) {
+      if (!url.endsWith('/api/utterances')) return;
+      const body = JSON.parse(init.body);
+      sent.push(body);
+      const delivery = sent.length === 1 ? {status: 'failed', deliveryNotSent: true} : {status: 'accepted'};
+      return Promise.resolve({ok: true, status: 200, json: async () => ({...body, ...delivery, createdAt: new Date().toISOString()})});
+    }});
+    t.after(app.close);
+    app.element('transcript').value = 'test';
+    app.element('transcript').oninput();
+    await app.element('send').click();
+    await flush();
+    assert.equal(app.element('notice').textContent, catalog['even.send_failed']);
+    assert.equal(app.physical.get(2), catalog['even.send_failed']);
+    assert.equal(app.element('transcript').value, 'test');
+    assert.equal(app.element('send').disabled, false);
+    assert.equal(sent.length, 1);
+    await app.element('send').click();
+    assert.equal(sent.length, 2);
+    assert.equal(sent[1].text, sent[0].text);
+    assert.notEqual(sent[1].id, sent[0].id);
+    assert.equal(app.element('transcript').value, '');
+  }
+});
+
+test('an uncertain send retains its identity until a matching Mac update confirms it was never sent', async t => {
+  const sent = [];
+  const app = await launch({savedLanguage: 'ja', request(url, init) {
+    if (!url.endsWith('/api/utterances')) return;
+    const body = JSON.parse(init.body);
+    sent.push(body);
+    if (sent.length === 1) return Promise.reject(new Error('network error'));
+    // Older Macs return failed for uncertain attempts.
+    return Promise.resolve({ok: true, status: 200, json: async () => ({...body, status: 'failed'})});
+  }});
+  t.after(app.close);
+  app.element('transcript').value = 'test';
+  app.element('transcript').oninput();
+  await app.element('send').click();
+  assert.equal(app.element('notice').textContent, catalogs.ja['even.delivery_not_confirmed']);
+  await app.element('send').click();
+  assert.equal(sent[1].id, sent[0].id);
+  assert.equal(app.element('notice').textContent, catalogs.ja['even.delivery_not_confirmed']);
+  await app.deliver(app.snapshot([{...sent[0], status: 'failed', deliveryNotSent: true}]));
+  assert.equal(app.element('notice').textContent, '送信できませんでした。');
+  assert.equal(sent.length, 2);
+  await app.element('send').click();
+  assert.notEqual(sent[2].id, sent[0].id);
+});
+
+test('an inactive Dot subscription shows the send error and a later attempt can submit the same draft', async t => {
+  const sent = [];
+  const app = await launch({savedLanguage: 'ja', request(url, init) {
+    if (!url.endsWith('/api/utterances')) return;
+    const body = JSON.parse(init.body);
+    sent.push(body);
+    if (sent.length === 1) return Promise.resolve({ok: false, status: 422, json: async () => ({})});
+    if (sent.length === 2) return Promise.resolve({ok: false, status: 422, json: async () => ({code: 'DOT_NOT_SUBSCRIBED'})});
+    return Promise.resolve({ok: true, status: 200, json: async () => ({...body, status: 'accepted', createdAt: new Date().toISOString()})});
+  }});
+  t.after(app.close);
+  app.element('transcript').value = 'test';
+  app.element('transcript').oninput();
+  await app.element('send').click();
+  assert.equal(app.element('notice').textContent, catalogs.ja['even.delivery_not_confirmed']);
+  await app.element('send').click();
+  assert.equal(app.element('notice').textContent, '送信できませんでした。');
+  await app.element('send').click();
+  assert.equal(new Set(sent.map(message => message.id)).size, 1);
+  assert.equal(app.element('transcript').value, '');
+});
+
+test('a matching Mac acceptance or reply settles a lost POST response without erasing a later edit', async t => {
+  for (const outcome of ['accepted', 'replied']) {
+    for (const first of ['snapshot', 'request loss']) {
+      let loseResponse, submitted;
+      const started = new Promise(resolve => { submitted = resolve; });
+      const app = await launch({savedLanguage: 'ja', request(url, init) {
+        if (!url.endsWith('/api/utterances')) return;
+        submitted(JSON.parse(init.body));
+        return new Promise((_, reject) => { loseResponse = () => reject(new Error('response lost')); });
+      }});
+      t.after(app.close);
+      app.element('transcript').value = 'first';
+      app.element('transcript').oninput();
+      const request = app.element('send').click();
+      const body = await started;
+      const row = {...body, status: outcome, createdAt: new Date().toISOString(), ...(outcome === 'replied' ? {reply: 'answer'} : {})};
+      app.element('transcript').value = 'second draft';
+      app.element('transcript').oninput();
+      if (first === 'snapshot') await app.deliver(app.snapshot([row]));
+      loseResponse();
+      await request;
+      if (first === 'request loss') await app.deliver(app.snapshot([row]));
+      assert.equal(app.element('notice').textContent, '');
+      assert.equal(app.element('transcript').value, 'second draft');
+      assert.equal(vm.runInContext('progress.phase', app.context), outcome === 'replied' ? 'idle' : 'waiting');
+      assert.equal(app.networkCalls.filter(path => path.endsWith('/api/utterances')).length, 1);
+    }
+  }
+});
+
 test('cancelled, failed, stale and unsupported photo selection cannot add or send attachments', async t => {
  let pick=()=>Promise.resolve(null), count=0;
  const app=await launch({selectPhoto:()=>{count++;return pick();}});t.after(app.close);

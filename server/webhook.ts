@@ -1,5 +1,7 @@
 import { lookup } from 'node:dns/promises';
-import { request } from 'node:https';
+import type { LookupAddress } from 'node:dns';
+import type { ClientRequest, IncomingMessage } from 'node:http';
+import { request, type RequestOptions } from 'node:https';
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import ipaddr from 'ipaddr.js';
 import { Webhook } from 'standardwebhooks';
@@ -40,37 +42,69 @@ export function callbackUrl(value: string, allowedHosts: readonly string[]): URL
   return url;
 }
 
-// Connect to a freshly validated DNS result; retain the original hostname for TLS and Host.
-export function safePost(allowedHosts: readonly string[]): Post {
+/** The transport failed before the signed HTTP request could be written. */
+export class CallbackNotSentError extends Error {
+  constructor(cause?: unknown) { super('Callback was not sent', {cause}); }
+}
+
+type CallbackNetwork = {
+  lookup(hostname: string, options: {all: true}): Promise<LookupAddress[]>;
+  request(url: URL, options: RequestOptions & {autoSelectFamily: boolean; autoSelectFamilyAttemptTimeout: number},
+    receive: (response: IncomingMessage) => void): ClientRequest;
+};
+
+// Keep DNS within the request deadline. A late DNS result cannot start a POST.
+function resolveCallback(hostname: string, signal: AbortSignal, resolveHost: CallbackNetwork['lookup']) {
+  return new Promise<LookupAddress[]>((resolve, reject) => {
+    const expired = () => reject(signal.reason);
+    signal.addEventListener('abort', expired, {once: true});
+    resolveHost(hostname, {all: true}).then(resolve, reject)
+      .finally(() => signal.removeEventListener('abort', expired));
+  });
+}
+
+export function safePost(allowedHosts: readonly string[], network: CallbackNetwork = {lookup, request}): Post {
   return async (value, body, headers) => {
     const url = callbackUrl(value, allowedHosts);
-    const addresses = await lookup(url.hostname, { all: true });
-    if (!addresses.length || addresses.some(item => !publicAddress(item.address))) {
-      throw new Error('Callback DNS returned a non-public address');
-    }
-    const address = addresses[0];
-    return new Promise<Delivery>((resolve, reject) => {
-      const req = request(url, {
-        method: 'POST', agent: false, signal: AbortSignal.timeout(10_000),
-        headers: { ...headers, 'Content-Length': String(Buffer.byteLength(body)) },
-        lookup: (_host, options, done) => {
-          if (options.all) done(null, [address]);
-          else done(null, address.address, address.family);
-        },
-      }, response => {
-        const chunks: Buffer[] = [];
-        let size = 0;
-        response.on('data', (chunk: Buffer) => {
-          size += chunk.length;
-          if (size > 16_384) { response.destroy(); reject(new Error('Callback response too large')); }
-          else chunks.push(chunk);
+    const signal = AbortSignal.timeout(10_000);
+    let submitted = false;
+    try {
+      const addresses = await resolveCallback(url.hostname, signal, network.lookup);
+      if (!addresses.length || addresses.some(item => !publicAddress(item.address))) {
+        throw new Error('Callback DNS has no exclusively public address set');
+      }
+      return await new Promise<Delivery>((resolve, reject) => {
+        // Node selects a working TCP address before TLS and before the one HTTP
+        // request. Supply only this validated DNS snapshot, keeping Host and SNI.
+        const req = network.request(url, {
+          method: 'POST', agent: false, signal, rejectUnauthorized: true,
+          autoSelectFamily: true, autoSelectFamilyAttemptTimeout: 250,
+          headers: { ...headers, 'Content-Length': String(Buffer.byteLength(body)) },
+          lookup: (_host, options, done) => {
+            if (options.all) done(null, addresses);
+            else done(null, addresses[0].address, addresses[0].family);
+          },
+        }, response => {
+          const chunks: Buffer[] = [];
+          let size = 0;
+          response.on('data', (chunk: Buffer) => {
+            size += chunk.length;
+            if (size > 16_384) { response.destroy(); reject(new Error('Callback response too large')); }
+            else chunks.push(chunk);
+          });
+          response.on('error', reject);
+          response.on('end', () => resolve({ status: response.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') }));
         });
-        response.on('error', reject);
-        response.on('end', () => resolve({ status: response.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') }));
+        req.on('error', reject);
+        req.once('socket', socket => socket.once('secureConnect', () => {
+          submitted = true;
+          req.end(body); // A missing acknowledgement after this point can mean delivery.
+        }));
       });
-      req.on('error', reject);
-      req.end(body); // No redirect following; 3xx is handled as a failed delivery.
-    });
+    } catch (error) {
+      if (!submitted) throw new CallbackNotSentError(error);
+      throw error;
+    }
   };
 }
 

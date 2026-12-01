@@ -6,7 +6,7 @@ import { createServer, type IncomingMessage } from 'node:http';
 import { timingSafeEqual, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { readFileSync } from 'node:fs';
-import { Bridge, eventDefinition, replyTool, statusTool, pendingTool, recentAnnouncementsTool, sendMessageTool } from './bridge.ts';
+import { Bridge, NoUtteranceSubscriptionError, eventDefinition, replyTool, statusTool, pendingTool, recentAnnouncementsTool, sendMessageTool } from './bridge.ts';
 import { NotificationInbox, notificationEvent, pendingNotificationsTool, announceNotificationTool, notificationDispositionTool } from './notifications.ts';
 import { LocationContext, locationEvent, locationContextTool, locationResponseTool } from './location.ts';
 import { mobilityContextTool } from './mobility/context.ts';
@@ -355,6 +355,7 @@ export function bridgeServer(bridge: Bridge, tokens: { mcp: string; device: stri
         const code = error instanceof z.ZodError ? 'HEALTH_CREDENTIALS_REQUIRED' : error instanceof Error && known.includes(error.message) ? error.message : 'HEALTH_REQUEST_FAILED';
         send(400, {code});
       } else if (error instanceof PhotoStorageFullError) send(422, { code: 'PHOTO_STORAGE_FULL' });
+      else if (error instanceof NoUtteranceSubscriptionError) send(422, { code: 'DOT_NOT_SUBSCRIBED' });
       else send(400, { error: 'Request rejected; no successful delivery is implied' });
     }
   });

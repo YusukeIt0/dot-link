@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { ReadResponseError } from './read-response-error.ts';
 import { SubscriptionResponseError, subscriptionArguments, subscriptionDelivery } from './subscription-response-error.ts';
 import { ChangeSignal } from './changes.ts';
-import { CallbackVerificationBusyError, WebhookSender } from './webhook.ts';
+import { CallbackNotSentError, CallbackVerificationBusyError, WebhookSender } from './webhook.ts';
 import { LatencyLog } from './latency.ts';
 import { photosSchema, photoDigest, photoBytes, PHOTO_RETENTION, PhotoStorageFullError } from './photo-attachments.ts';
 import { MAX_PHOTOS } from '../src/photo-attachments.ts';
@@ -35,6 +35,7 @@ const utteranceSchema = z.object({
   id: z.string().uuid(), text: z.string(), createdAt: z.string(),
   recipient: z.string().optional(), device_owner: z.string().optional(),
   status: z.enum(['pending', 'accepted', 'failed', 'replied']),
+  deliveryNotSent: z.literal(true).optional(),
   reply: z.string().optional(), repliedAt: z.string().optional(), readAt: z.string().optional(),
   location_sharing_id: z.string().uuid().optional(), location_expires_at: z.string().datetime().optional(),
   photos: photosSchema.optional(), photosExpired: z.boolean().optional(), photoDigests: z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(MAX_PHOTOS).optional(),
@@ -92,6 +93,10 @@ export const pendingTool = {
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
 };
+
+export class NoUtteranceSubscriptionError extends Error {
+  constructor() { super('Dot has not subscribed; nothing was sent'); }
+}
 
 export class Bridge {
   readonly changes = new ChangeSignal();
@@ -226,7 +231,7 @@ export class Bridge {
     let count = 0;
     const messages: State['messages'] = [];
     for (const item of this.state.messages) {
-      if (item.status === 'replied' || this.routing?.find('question',item.id)?.claimed ||
+      if (item.deliveryNotSent || item.status === 'replied' || this.routing?.find('question',item.id)?.claimed ||
           (item.recipient && item.recipient !== this.deliveryRecipient()) ||
           (item.device_owner && this.routing && !this.routing.ownerAuthorized(item.device_owner))) continue;
       const photos = item.photos?.length ?? 0;
@@ -296,6 +301,9 @@ export class Bridge {
     return {messages};
   }
   hasStoredMessage(id: string) { return this.state.outbound.some(message => message.message_id === id) || !!this.routing?.outbound(id); }
+  private answerableQuestion(id: string) {
+    return this.state.messages.find(item => item.id === id && !item.deliveryNotSent);
+  }
   sendMessage(input: unknown, stillAllowed?: () => boolean, location?: LocationDelivery, visible = stillAllowed, sourceOwner?: string, sourceReceipt?: string) {
     return this.deliverMessage(input, {stillAllowed, location, visible, sourceOwner, sourceReceipt});
   }
@@ -305,7 +313,7 @@ export class Bridge {
     const parsed = outboundInput.safeParse(input);
     if (!parsed.success) throw new BridgeResponseError('invalid_arguments');
     const p = parsed.data;
-    const original = p.utterance_id ? this.state.messages.find(item => item.id === p.utterance_id) : undefined;
+    const original = p.utterance_id ? this.answerableQuestion(p.utterance_id) : undefined;
     if (p.utterance_id && !original && !this.hasStoredMessage(p.message_id)) throw new BridgeResponseError('utterance_unknown');
     const owner = original?.device_owner ?? sourceOwner;
     const routing = this.routing;
@@ -320,7 +328,7 @@ export class Bridge {
       if (!destination && !(stillAllowed && sourceOwner)) return false;
       if (destination !== this.deliveryRecipient() || (destination && conversation !== this.conversationGeneration)) return false;
       if (!original) return true;
-      const current = this.state.messages.find(item => item.id === original.id);
+      const current = this.answerableQuestion(original.id);
       return !!current && current.createdAt === original.createdAt && current.text === original.text &&
         current.recipient === destination && current.device_owner === original.device_owner &&
         (!original.device_owner || !sourceOwner || original.device_owner === sourceOwner);
@@ -351,7 +359,7 @@ export class Bridge {
       if (firstAnswer && existing?.initial_reply && existing.utterance_id === p.utterance_id && existing.text !== p.text) throw new BridgeResponseError('reply_conflict');
       if (existing && (existing.text !== p.text || existing.utterance_id !== p.utterance_id)) throw new BridgeResponseError('message_id_conflict');
       if (!existing) {
-        const question = p.utterance_id ? this.state.messages.find(item => item.id === p.utterance_id) : undefined;
+        const question = p.utterance_id ? this.answerableQuestion(p.utterance_id) : undefined;
         if (p.utterance_id && !question) throw new BridgeResponseError('utterance_unknown');
         const priorQuestion = question && routing?.find('question', question.id);
         // Both public tools can supply the first answer. Its implicit identity
@@ -482,7 +490,7 @@ export class Bridge {
         return this.publicMessage(existing);
       }
       const sub = this.active();
-      if (!sub) throw new Error('Dot has not subscribed; nothing was sent');
+      if (!sub) throw new NoUtteranceSubscriptionError();
       const retained = this.state.messages.slice(-99);
       if (retained.reduce((n, item) => n + photoBytes(item.photos), 0) + photoBytes(photos) > this.photoRetention.maxBytes) throw new PhotoStorageFullError();
       const message: State['messages'][number] = { id, text, createdAt: new Date(this.now()).toISOString(), status: 'pending',
@@ -493,20 +501,24 @@ export class Bridge {
       const event = { eventId: `evt_${id}`, name: 'utterance.created', timestamp: message.createdAt,
         // Keep the event schema compatible; photos travel only through the authenticated tool.
         data: { session_id: SESSION, utterance_id: id, text: photoDigests.length ? `${text}${text ? '\n\n' : ''}[${photoDigests.length} photo(s) attached. Read get_pending_utterances to view the images.]` : text }, cursor: null };
-      // One attempt in the initial proof. A timeout is not treated as an unsent message.
-      // Client retries with the same ID return its stored status, preventing duplicates.
+      // One event per ID. A missing acknowledgement alone never proves non-delivery.
       let deliveryStatus: 'accepted' | 'failed' = 'failed';
       let callbackGone = false;
+      let callbackNotSent = false;
       try {
         this.latency.mark(id, 'webhook_sent');
         const result = await this.sender.send(sub, event.eventId, event);
         this.latency.mark(id, result.status >= 200 && result.status < 300 ? 'webhook_accepted' : 'webhook_failed');
         deliveryStatus = result.status >= 200 && result.status < 300 ? 'accepted' : 'failed';
         callbackGone = result.status === 410;
-      } catch { this.latency.mark(id, 'webhook_failed'); }
-      // A read may expire image bodies while webhook delivery is in flight.
+      } catch (error) {
+        callbackNotSent = error instanceof CallbackNotSentError;
+        this.latency.mark(id, 'webhook_failed');
+      }
+      // A separate pending read can deliver this input while the callback connects.
       const current = this.state.messages.find(item => item.id === id)!;
-      const updated = { ...current, status: deliveryStatus };
+      const updated = { ...current, status: deliveryStatus,
+        ...(callbackNotSent && !current.readAt ? { deliveryNotSent: true as const, photos: undefined } : {}) };
       if (callbackGone) this.cancelPending(sub.url);
       this.save({ ...this.state,
         ...(callbackGone ? { subscription: undefined, leaseHistory: this.leaseHistory('callback_gone', sub) } : {}),
@@ -524,7 +536,7 @@ export class Bridge {
       return result.stored_for_g2 ? {utterance_id,delivered_to_bridge:true} : {utterance_id,...result};
     }
     return this.serial(async () => {
-      const message = this.state.messages.find(item => item.id === utterance_id);
+      const message = this.answerableQuestion(utterance_id);
       if (!message) throw new BridgeResponseError('utterance_unknown');
       if (message.reply !== undefined && message.reply !== text) throw new BridgeResponseError('reply_conflict');
       if (!message.reply) {
