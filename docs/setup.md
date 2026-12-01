@@ -246,7 +246,9 @@ When an update changes Dot's tools, open **Plugins** in ChatGPT, select the inst
 
 ## Troubleshooting
 
-If you can still chat with your usual Dot, ask it to check the Mac connection. A successful `get_status` call confirms that Dot can reach the Mac at that moment. Dot can also check whether it is registered to receive questions and, where available, whether notifications are ready or the last location measurement is fresh. If a particular reply is missing, open **Connection details** in the Even companion to see where recent replies were routed.
+If you can still chat with your usual Dot, ask it to check the Mac connection. A successful `get_status` call confirms that Dot can reach the Mac at that moment. Dot can also check whether it is registered to receive questions and, where available, whether notifications are ready or the last location measurement is fresh.
+
+For a missing reply, tell Dot roughly when you asked the question. Dot can check the progress of a question received by the Mac in the past 30 minutes, without opening the question or marking it as read. If several questions match, Dot can ask which time you meant. A reply saved for the glasses still needs confirmation on the glasses themselves. For the reason a recent reply went to the glasses or your ChatGPT conversation, open **Connection details** in the Even companion. If Dot cannot reach the Mac, use [Setup support status](#read-the-result-and-continue).
 
 | Problem | What to check |
 | --- | --- |

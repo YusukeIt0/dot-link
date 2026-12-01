@@ -19,6 +19,9 @@ import { ToolRejection } from './tool-response.ts';
 const SESSION = 'personal-g2';
 const OUTBOUND_LIMIT = 1000;
 const MAX_CONVERSATION_LEASE_MS = 24 * 60 * 60 * 1000;
+const RECENT_QUESTION_WINDOW_MS = 30 * 60 * 1000;
+const MAX_CANDIDATE_TIMES = 3;
+export const observationTime = z.string().datetime({precision: 3});
 interface OwnerInput {
   utterance_id: string; text: string; created_at: string;
   source?: 'owner_sharing_control'; photo_count?: number; photos_expired?: boolean; chat_handoff_pending?: boolean;
@@ -79,8 +82,11 @@ export const sendMessageTool = {
 };
 export const statusTool = {
   name: 'get_status',
-  description: 'Check whether this Dot can reach the Mac bridge now, including before subscribing. Returns the utterance subscription state, retained message count and session ID without reading conversation text. When supported, it also reports notification reception and counts, location sharing, freshness and recent activity times, and mobility support and enablement. To verify automatic handling of a particular question or display of its reply on G2, use evidence for that question.',
-  inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+  description: 'Check whether this Dot can reach the Mac bridge now, including before subscribing. Returns the utterance subscription state, retained message count and session ID without reading conversation text. When supported, it also reports notification reception and counts, location sharing, freshness and recent activity times, and mobility support and enablement. For a missing answer, lookup=recent_question checks questions the Mac received in the past 30 minutes for the active recipient and authorized devices. Match the receipt time to the question the user means, even with one candidate. For several candidates, pass the matching candidate_times value as received_at. If times still coincide, report the ambiguity. A callback acknowledgement or pending read alone cannot establish automatic handling. Reply storage or a chat handoff cannot establish a visible reply.',
+  inputSchema: { type: 'object', properties: {
+    lookup: {type: 'string', enum: ['recent_question']},
+    received_at: {type: 'string', format: 'date-time', pattern: '\\.\\d{3}Z$', description: 'With lookup=recent_question, use an exact UTC timestamp (including milliseconds) from candidate_times.'},
+  }, dependentRequired: {received_at: ['lookup']}, additionalProperties: false },
   annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
 };
 export const recentAnnouncementsTool = {
@@ -208,6 +214,39 @@ export class Bridge {
     return !!this.state.subscription || !!this.state.leaseHistory?.length || this.state.messages.length > 0;
   }
   status() { return { subscribed: !!this.active(), messageCount: this.state.messages.length, sessionId: SESSION }; }
+  recentQuestion(receivedAt?: string) {
+    const recipient = this.deliveryRecipient(), routing = this.routing;
+    if (this.closed || !recipient || !routing) return {match: 'none'};
+    const now = this.now();
+    const candidates = this.state.messages.filter(item => {
+      const age = now - Date.parse(item.createdAt);
+      return item.recipient === recipient && !!item.device_owner && age >= 0 && age <= RECENT_QUESTION_WINDOW_MS &&
+        (!receivedAt || item.createdAt === receivedAt) && observationTime.safeParse(item.createdAt).success &&
+        routing.ownerAuthorized(item.device_owner);
+    });
+    if (!candidates.length) return {match: 'none'};
+    if (candidates.length > 1) {
+      const times = candidates.map(item => item.createdAt).sort().reverse();
+      return {match: 'ambiguous', candidate_times: times.slice(0, MAX_CANDIDATE_TIMES)};
+    }
+    const [question] = candidates;
+    // The reply path replaces status with 'replied'. Do not infer the earlier
+    // callback outcome from a stored answer or from a subsequent content read.
+    let eventDelivery = 'unknown';
+    if (question.deliveryNotSent) eventDelivery = 'confirmed_not_sent';
+    else if (question.status === 'accepted') eventDelivery = 'accepted';
+    else if (question.status === 'failed') eventDelivery = 'unconfirmed';
+    const handoff = routing.questionHandoff(question.id, JSON.stringify([recipient, question.device_owner]));
+    const stored = question.reply !== undefined;
+    return {
+      match: 'one', mac_received_at: question.createdAt, event_delivery: eventDelivery,
+      dot_retrieved_at: observationTime.safeParse(question.readAt).data ?? null,
+      reply_destination: stored ? 'g2' : handoff !== 'unknown' ? 'owner_chat' : 'unknown',
+      reply_stored_at: stored ? observationTime.safeParse(question.repliedAt).data ?? null : null,
+      owner_chat_handoff: handoff,
+      physical_display: 'unknown',
+    };
+  }
   /** Identity only: callback credentials never leave the transport owner. */
   inputDestination() { const sub = this.active(); return sub ? { id: sub.id, expiresAt: sub.expiresAt } : undefined; }
   async sendSharingControl(input: {id: string; createdAt: string; feature?: 'location' | 'notification' | 'health'}, destinationId: string, allowed: () => boolean) {

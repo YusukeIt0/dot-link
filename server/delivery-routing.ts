@@ -20,6 +20,7 @@ type Reservation = z.infer<typeof recordSchema>;
 type DeliveryKind = Reservation['kind'];
 const schema = z.object({version: z.literal(1), records: z.array(recordSchema).max(3 * retentionPerKind)});
 const claim = z.object({receipt: z.string().uuid()}).strict();
+function audienceDigest(audience: string) { return createHash('sha256').update(audience).digest('hex'); }
 interface Delivery {
   allowed: () => boolean;
   audience: string;
@@ -79,6 +80,11 @@ export class DeliveryRouting {
   find(kind: DeliveryKind, id: string) {
     return this.records.find(record => record.kind === kind && record.id === id);
   }
+  questionHandoff(id: string, audience: string) {
+    const entry = this.find('question', id);
+    if (!this.readable || !entry || entry.audience !== audienceDigest(audience)) return 'unknown';
+    return entry.claimed ? 'claimed' : 'reserved';
+  }
   outbound(id: string) {
     return this.records.find(record => record.messageId === id);
   }
@@ -113,7 +119,7 @@ export class DeliveryRouting {
   reserve(kind: DeliveryKind, id: string, input: Delivery) {
     this.requireAvailable();
     if (!input.allowed()) throw new ToolRejection('delivery_access_changed', 'The original source or recipient changed. No new delivery is authorized.');
-    const audience = createHash('sha256').update(input.audience).digest('hex');
+    const audience = audienceDigest(input.audience);
     let entry = this.find(kind, id);
     if (entry && (entry.audience !== audience || !this.sameSource(entry, input.source))) throw new ToolRejection('delivery_access_changed', 'Only the original guarded response can authorize this handoff.');
     if (entry && !this.sameContent(entry, input)) throw new ToolRejection('delivery_conflict', 'This delivery belongs to different content or a different recipient. Keep the original identity.');
