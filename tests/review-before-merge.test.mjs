@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {latestReceipt, assertReady, fingerprintPR} from '../scripts/check-review-before-merge.mjs';
+import {checksFailureOutput} from '../scripts/check-output.mjs';
 
 const head = 'b'.repeat(40), main = 'a'.repeat(40);
 const prData = {number:18,title:'A change',body:'Details',user:{login:'author'},state:'open',draft:false,base:{ref:'main'},head:{sha:head,ref:'work',repo:{full_name:'YusukeIt0/dot-link'}},mergeable:true,mergeable_state:'clean'};
@@ -130,4 +131,26 @@ test('v2 main and child gates require current-base ancestry without relaxing rev
     const edited = structuredClone(x); edited.pr.body += ' scope edit';
     assert.throws(() => assertReady(edited), /description/);
   }
+});
+
+test('check classifier accepts only recognized unreported, pending and failed check output', () => {
+  for (const [error, expected] of [
+    [{status: 1, stderr: "no required checks reported on the 'work' branch\n"}, '[]'],
+    [{status: 1, stderr: "no checks reported on the 'work' branch\n"}, '[]'],
+    [{status: 1, stderr: 'no required checks reported'}, '[]'],
+    [{status: 8, stdout: JSON.stringify([{name: 'test', bucket: 'pending'}])}, JSON.stringify([{name: 'test', bucket: 'pending'}])],
+    [{status: 1, stdout: JSON.stringify([{name: 'test', bucket: 'fail'}])}, JSON.stringify([{name: 'test', bucket: 'fail'}])],
+  ]) assert.equal(checksFailureOutput(error), expected);
+});
+
+test('check classifier preserves real API failures and rejects mixed or unrecognized no-check output', () => {
+  for (const error of [
+    {status: 1, stderr: 'HTTP 403: Forbidden'},
+    {status: 1, stderr: 'HTTP 502: Bad Gateway'},
+    {status: 1, stderr: 'error connecting to api.github.com'},
+    {code: 'ETIMEDOUT'},
+    {status: 2, stderr: 'no required checks reported'},
+    {status: 1, stderr: 'no required checks reported\nHTTP 403: Forbidden'},
+    {status: 1, stdout: 'unexpected output', stderr: 'no required checks reported'},
+  ]) assert.equal(checksFailureOutput(error), undefined);
 });

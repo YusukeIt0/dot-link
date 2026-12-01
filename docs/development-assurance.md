@@ -244,8 +244,8 @@ Distinguish static inspection from tests actually executed and physical evidence
 Publish in English as an ordinary PR conversation comment using the dedicated
 `dotsweeper2nd` GitHub App. The only repository permissions are
 **Pull requests: Read and write** and mandatory **Metadata: Read-only**. Install it
-only on `YusukeIt0/dot-link`. Keep its App, key and secrets separate from
-`dotsweeper-merge`. Do not submit Approve, Request changes or formal review comments,
+only on `YusukeIt0/dot-link`. Keep its App, key and secrets separate from other
+repository Apps. Do not submit Approve, Request changes or formal review comments,
 change labels, merge, or alter repository settings. GitHub's PR write permission
 also permits actions beyond ordinary comments: this narrower use is enforced by
 the posting procedure and operating instructions, not by a comment-only GitHub
