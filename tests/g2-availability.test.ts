@@ -214,6 +214,16 @@ test('a sleeping or older companion cannot prolong the send by holding the long 
   mac.close();
 });
 
+test('a reading never outlasts the check that started it', async () => {
+  // waitMs is far longer than holdMs, so an unclamped reading would still be open.
+  const mac = new G2DeliveryAvailability(() => true, () => performance.now(), 1000, 60, 5);
+  mac.observe('paired', 'older');
+  assert.equal((await mac.check()).state(), 'unknown');
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(mac.challenge('paired','older'), undefined);
+  mac.close();
+});
+
 test('a reply held in the write queue rechecks the same glasses before choosing a destination', async t => {
   let now = 0;
   const mac = new G2DeliveryAvailability(() => true, () => now);
