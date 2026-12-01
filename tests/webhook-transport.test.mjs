@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import { test } from 'node:test';
-import { CallbackDestinationError, CallbackNotSentError, safePost } from '../server/webhook.ts';
+import { callbackUrl, CallbackDestinationError, CallbackNotSentError, safePost, WebhookSender } from '../server/webhook.ts';
 
 const hostname = 'callback.example';
 const url = 'https://' + hostname + '/events';
@@ -72,8 +72,24 @@ test('rejects empty and partly disallowed DNS answers before every send attempt'
   }
 });
 
-test('an unlisted URL keeps its distinct configuration error', async () => {
-  await assert.rejects(safePost([])(url, 'signed event', {}), CallbackDestinationError);
+test('a disallowed stored URL is an unsent delivery while subscription validation reports the configuration error', async () => {
+  assert.throws(() => callbackUrl(url, []), CallbackDestinationError);
+  const post = safePost([], {lookup: assert.fail, request: assert.fail});
+  await assert.rejects(post(url, 'signed event', {}), error =>
+    error instanceof CallbackNotSentError && error.cause instanceof CallbackDestinationError);
+});
+
+test('payload and signing failures precede the POST; a failed POST retains its own outcome', async () => {
+  const destination = {id: 'test-subscription', url, secret: 'whsec_' + Buffer.alloc(32, 1).toString('base64')};
+  let posts = 0;
+  const transportFailure = new Error('HTTP acknowledgement unavailable');
+  const sender = new WebhookSender(async () => { posts++; throw transportFailure; });
+  for (const [target, payload] of [[{...destination, secret: 'invalid'}, {}], [destination, 1n], [destination, 'x'.repeat(262_144)]]) {
+    await assert.rejects(sender.send(target, 'test-event', payload), CallbackNotSentError);
+  }
+  assert.equal(posts, 0);
+  await assert.rejects(sender.send(destination, 'test-event', {}), error => error === transportFailure);
+  assert.equal(posts, 1);
 });
 
 test('DNS and connection errors before TLS can report an unsent event', async () => {

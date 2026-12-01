@@ -65,10 +65,10 @@ function resolveCallback(hostname: string, signal: AbortSignal, resolveHost: Cal
 
 export function safePost(allowedHosts: readonly string[], network: CallbackNetwork = {lookup, request}): Post {
   return async (value, body, headers) => {
-    const url = callbackUrl(value, allowedHosts);
-    const signal = AbortSignal.timeout(10_000);
     let submitted = false;
     try {
+      const url = callbackUrl(value, allowedHosts);
+      const signal = AbortSignal.timeout(10_000);
       const addresses = await resolveCallback(url.hostname, signal, network.lookup);
       if (!addresses.length || addresses.some(item => !publicAddress(item.address))) {
         throw new Error('Callback DNS has no exclusively public address set');
@@ -121,15 +121,23 @@ export class WebhookSender {
   private post: Post;
   constructor(post: Post) { this.post = post; }
   async send(destination: Destination, id: string, payload: unknown): Promise<Delivery> {
-    const body = JSON.stringify(payload);
-    if (Buffer.byteLength(body) > 262_144) throw new Error('Event payload too large');
-    const now = new Date();
-    const signature = new Webhook(signingSecret(destination.secret)).sign(id, now, body);
-    return this.post(destination.url, body, {
-      'Content-Type': 'application/json',
-      'webhook-id': id, 'webhook-timestamp': String(Math.floor(now.getTime() / 1000)),
-      'webhook-signature': signature, 'X-MCP-Subscription-Id': destination.id,
-    });
+    let body: string;
+    let headers: Record<string, string>;
+    try {
+      body = JSON.stringify(payload);
+      if (Buffer.byteLength(body) > 262_144) throw new Error('Event payload too large');
+      const now = new Date();
+      const signature = new Webhook(signingSecret(destination.secret)).sign(id, now, body);
+      headers = {
+        'Content-Type': 'application/json',
+        'webhook-id': id, 'webhook-timestamp': String(Math.floor(now.getTime() / 1000)),
+        'webhook-signature': signature, 'X-MCP-Subscription-Id': destination.id,
+      };
+    } catch (error) {
+      throw new CallbackNotSentError(error);
+    }
+    // Only the transport can tell whether a failure after this call preceded the write.
+    return this.post(destination.url, body, headers);
   }
   private readonly verifications = new Map<string, Promise<void>>();
   verify(destination: Destination): Promise<void> {
