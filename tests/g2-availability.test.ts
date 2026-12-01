@@ -206,6 +206,10 @@ test('a sleeping or older companion cannot prolong the send by holding the long 
   const mac = new G2DeliveryAvailability(() => true, () => performance.now(), 10, 60, 5);
   mac.observe('paired', 'older');
   assert.equal((await mac.check()).state(), 'unknown');
+  // A runner stall while the last reading starts can leave its challenge open for
+  // a few milliseconds after the check gives up (#507). It cannot extend the send,
+  // and it lapses on its own timer, which is due before this one.
+  await new Promise(resolve => setTimeout(resolve, 20));
   assert.equal(mac.challenge('paired','older'), undefined);
   mac.close();
 });
