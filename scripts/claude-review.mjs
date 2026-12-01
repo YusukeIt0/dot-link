@@ -185,7 +185,9 @@ function render(s) {
   const files = s.pr ? new Set(get(`${root}/pulls/${number}/files?per_page=100`).map(row => row.filename)) : null;
   const blocks = result.findings.map(f => {
     if (!f || !['high', 'medium', 'low'].includes(f.severity)) throw new InvalidResult('Invalid severity');
-    if (s.pr && (!files.has(f.file) || !Number.isSafeInteger(f.line) || f.line < 1)) throw new InvalidResult('Invalid PR finding location');
+    // A PR finding names a changed file. Line 0 marks a file-level finding, such as
+    // one about a deleted file, which has no new-side line (#505).
+    if (s.pr && (!files.has(f.file) || !Number.isSafeInteger(f.line) || f.line < 0)) throw new InvalidResult('Invalid PR finding location');
     return `### ${f.severity}: ${safeText(f.title)}\n\n${safeText(f.file)}${f.line ? ':' + f.line : ''}\n\n${safeText(f.reason)}`;
   });
   let context, assessment;
