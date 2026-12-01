@@ -56,9 +56,9 @@ itself notify. Notification delivery is best-effort, with a 10-second timeout,
 no retries or redirects, and warnings only on missing configuration or failure.
 Use `GROK_REVIEW_WEBHOOK_URL` and the complete Authorization header value in
 `GROK_REVIEW_WEBHOOK_KEY`; never include review content in the request.
-The merge
-coordinator independently checks selection and holds qualifying unlabeled fixes
-while label assignment catches up. API failures, incomplete issue/label pages and
+Before proposing
+a merge, the implementing agent independently checks selection and holds a
+qualifying unlabeled fix until the label is attached and its review completes. API failures, incomplete issue/label pages and
 head races fail closed. The classification uses current labels; maintainers
 should preserve the defect's P0/P1 classification through review.
 

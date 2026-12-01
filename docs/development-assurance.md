@@ -265,7 +265,8 @@ The merge decision, not Grok, owns the hold. A PR with `independent-review` is n
 presented for merging until **both** an authenticated Grok comment for its current
 head and completed adjudication of that review for the same head exist. The
 implementing agent confirms both before proposing the merge; the pre-merge check
-does not evaluate them. Either
+does not evaluate them. A PR that qualifies for selection (a P0/P1 bug fix, see
+Selection below) is held the same way while it still lacks the label. Either
 missing item holds the PR. Authenticate the dedicated App's identity and the
 trusted adjudicator, including edits; an arbitrary comment claiming completion
 is not evidence. Bind adjudication to the specific review revision, so editing or
