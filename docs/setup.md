@@ -246,6 +246,8 @@ When an update changes Dot's tools, open **Plugins** in ChatGPT, select the inst
 
 ## Troubleshooting
 
+If you can still chat with your usual Dot, ask it to check the Mac connection. A successful `get_status` call confirms that Dot can reach the Mac at that moment. Dot can also check whether it is registered to receive questions and, where available, whether notifications are ready or the last location measurement is fresh. If a particular reply is missing, open **Connection details** in the Even companion to see where recent replies were routed.
+
 | Problem | What to check |
 | --- | --- |
 | Start relay fails | Follow the failed step and guidance shown in the Mac app. For Tailscale errors, check that Tailscale is connected and review MagicDNS, HTTPS Certificates and Serve access in the Tailscale admin console. An existing Serve/Funnel configuration is not replaced automatically. If it still fails, choose **Copy diagnostics** and include that text in your issue. |
