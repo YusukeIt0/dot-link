@@ -10,12 +10,12 @@ import {Bridge} from '../server/bridge.ts';
 import {DeliveryRouting} from '../server/delivery-routing.ts';
 import {RoutingDiagnostics} from '../server/routing-diagnostics.ts';
 import {G2DeliveryAvailability} from '../server/g2-availability.ts';
-import {bridgeServer} from '../server/http.ts';
+import {bridgeServer, rpc as relayRpc} from '../server/http.ts';
 import {deviceServer} from '../server/device.ts';
 import {NotificationInbox} from '../server/notifications.ts';
-import {WebhookSender} from '../server/webhook.ts';
+import {CallbackNotSentError, WebhookSender} from '../server/webhook.ts';
 import {GlassesAvailability, type DeliveryAvailability} from '../src/g2-availability.ts';
-import {CHAT_HANDOFF_MEDIA_TYPE} from '../src/relay-connection.ts';
+import {CHAT_HANDOFF_MEDIA_TYPE, TERMINAL_SEND_FAILURE_MEDIA_TYPE} from '../src/relay-connection.ts';
 import {message} from '../src/i18n.ts';
 
 const owner = 'a'.repeat(64), otherOwner = 'b'.repeat(64), runtime = 'c'.repeat(64);
@@ -114,7 +114,7 @@ async function fixture(t: TestContext, allowedOwner = owner, holdMs = 1500, brok
     assert.ok(signedEvent?.data.recipient_receipt);
     return {notification_id: id, recipient_receipt: signedEvent.data.recipient_receipt};
   }
-  return {path, directory, base, deviceToken:tokens.device, mac, routing, diagnostics, bridge, events, http, rpc, tool, result, subscribe, fetchUpdates,
+  return {path, directory, base, deviceToken:tokens.device, mac, routing, diagnostics, bridge, sender, events, http, rpc, tool, result, subscribe, fetchUpdates,
     history, decide, question, notification, nextChallenge, advance(ms: number) {now += ms;}, replaceRuntime() {currentRuntime = 'e'.repeat(64);}};
 }
 
@@ -508,4 +508,140 @@ test('a new silent or deferred choice can withdraw a notification until its nati
   assert.equal((await f.tool('claim_owner_chat_delivery', {receipt: again.receipt})).error.data.reason, 'delivery_unknown');
   assert.equal((await f.tool('announce_notification_to_g2', {...source, text: 'Fictional reminder.'})).error.data.reason, 'notification_silent');
   assert.deepEqual(await f.history(), []);
+});
+
+const recentQuestion = {lookup: 'recent_question'};
+
+test('status lookup preserves ordinary status and never reads, answers, or claims the selected question', async t => {
+  const f = await fixture(t);
+  const lookup = async () => (await f.result('get_status', recentQuestion)).recent_question;
+  const definition = (await f.rpc('tools/list')).result.tools.find((tool: {name: string}) => tool.name === 'get_status');
+  assert.deepEqual(definition.inputSchema.properties.lookup.enum, ['recent_question']);
+  assert.equal(definition.annotations.readOnlyHint, true);
+  const ordinary = (await f.rpc('tools/call', {name: 'get_status'})).result.structuredContent;
+  assert.deepEqual(await f.result('get_status', {}), ordinary);
+  assert.ok(!('recent_question' in ordinary));
+  assert.equal((await lookup()).match, 'none');
+  for (const args of [
+    {lookup: 'latest'}, {received_at: new Date().toISOString()}, {...recentQuestion, received_at: 'yesterday'},
+    {...recentQuestion, received_at: 123}, {...recentQuestion, id: randomUUID()},
+  ]) {
+    assert.equal((await f.tool('get_status', args)).error.data.reason, 'invalid_arguments');
+  }
+  const input = await f.question('Fixture content must never enter a status response');
+  const file = join(f.directory, 'bridge.json');
+  const saved = readFileSync(file, 'utf8');
+  const response = await f.tool('get_status', recentQuestion);
+  const item = response.result.structuredContent.recent_question;
+  assert.equal(item.match, 'one');
+  assert.equal(item.event_delivery, 'accepted');
+  assert.equal(item.mac_received_at, (await f.history())[0].createdAt);
+  assert.equal(item.dot_retrieved_at, null);
+  assert.equal(item.reply_destination, 'unknown');
+  assert.equal(item.physical_display, 'unknown');
+  assert.deepEqual(await lookup(), item);
+  assert.equal(readFileSync(file, 'utf8'), saved);
+  const state = JSON.parse(saved);
+  for (const privateValue of [input.id, input.text, owner, state.subscription.recipient, state.subscription.secret, state.subscription.url]) {
+    assert.equal(JSON.stringify(response).includes(privateValue), false);
+  }
+
+  await f.result('get_pending_utterances');
+  assert.equal((await lookup()).dot_retrieved_at, (await f.history())[0].readAt);
+  const reply = 'Private synthetic answer';
+  const handoff = await f.decide(() => f.result('reply_to_g2', {utterance_id: input.id, text: reply}), 'unavailable');
+  const reserved = await lookup();
+  assert.equal(reserved.reply_destination, 'owner_chat');
+  assert.equal(reserved.owner_chat_handoff, 'reserved');
+  assert.ok(!JSON.stringify(reserved).includes(reply));
+  assert.ok(!JSON.stringify(reserved).includes(handoff.receipt));
+  assert.equal((await f.result('claim_owner_chat_delivery', {receipt: handoff.receipt})).action, 'send_once_in_existing_owner_chat');
+  const claimed = await lookup();
+  assert.equal(claimed.owner_chat_handoff, 'claimed');
+  assert.equal(claimed.physical_display, 'unknown');
+});
+
+test('status lookup separates confirmed pre-send failure, uncertain delivery and a stored G2 reply', async t => {
+  const f = await fixture(t);
+  const originalSend = f.sender.send.bind(f.sender);
+  const submit = async () => (await f.http('/api/utterances', 'device', {id: randomUUID(), text: 'Synthetic question'},
+    {...deviceHeaders, Accept: TERMINAL_SEND_FAILURE_MEDIA_TYPE})).data;
+  const lookup = async (received_at: string) => (await f.result('get_status', {...recentQuestion, received_at})).recent_question;
+
+  f.sender.send = async () => {throw new CallbackNotSentError();};
+  const unsent = await submit();
+  assert.equal(unsent.deliveryNotSent, true);
+  assert.equal((await lookup(unsent.createdAt)).event_delivery, 'confirmed_not_sent');
+
+  f.advance(1);
+  f.sender.send = async () => {throw new Error('Transport outcome unknown');};
+  const uncertain = await submit();
+  assert.equal(uncertain.status, 'failed');
+  assert.equal((await lookup(uncertain.createdAt)).event_delivery, 'unconfirmed');
+
+  f.advance(1);
+  f.sender.send = originalSend;
+  const accepted = await submit();
+  await f.decide(() => f.result('reply_to_g2', {utterance_id: accepted.id, text: 'Fixture answer for the glasses'}), 'available');
+  const item = await lookup(accepted.createdAt);
+  // Once an answer replaces the old status, its earlier event acknowledgement cannot be inferred.
+  assert.equal(item.event_delivery, 'unknown');
+  assert.equal(item.reply_destination, 'g2');
+  assert.equal(item.reply_stored_at, (await f.history()).find((row: any) => row.id === accepted.id).repliedAt);
+  assert.equal(item.physical_display, 'unknown');
+});
+
+test('status identifies ambiguity by time and keeps candidates within the current recipient, pairing and recent window', async t => {
+  const f = await fixture(t);
+  const lookup = async (received_at?: string) => (await f.result('get_status',
+    received_at ? {...recentQuestion, received_at} : recentQuestion)).recent_question;
+  const created = async (subject: string | undefined) => (await f.bridge.submit({id: randomUUID(), text: 'Synthetic question'}, subject)).createdAt;
+  const times: string[] = [];
+  for (let i = 0; i < 4; i++) {
+    times.push(await created(owner));
+    f.advance(1000);
+  }
+  const candidates = await lookup();
+  assert.equal(candidates.match, 'ambiguous');
+  assert.deepEqual(candidates.candidate_times, times.slice(-3).reverse());
+  assert.equal((await lookup(times[1])).mac_received_at, times[1]);
+
+  const collision = await created(owner);
+  await created(owner);
+  assert.equal((await lookup(collision)).match, 'ambiguous');
+  f.advance(1000);
+  const foreign = await created(otherOwner);
+  assert.equal((await lookup(foreign)).match, 'none');
+  f.advance(1000);
+  const unbound = await created(undefined);
+  assert.equal((await lookup(unbound)).match, 'none');
+  f.advance(30 * 60_000 + 1);
+  assert.equal((await lookup()).match, 'none');
+  assert.equal((await lookup(times[1])).match, 'none');
+
+  const beforeRotation = await created(owner);
+  const unsub = {name: 'utterance.created', arguments: scope,
+    delivery: {mode: 'webhook', url: 'https://callback.example.test/utterance.created'}};
+  await f.rpc('events/unsubscribe', unsub);
+  assert.equal((await lookup(beforeRotation)).match, 'none');
+  await f.subscribe('utterance.created', 'replacement');
+  assert.equal((await lookup()).match, 'none');
+});
+
+test('lookup protects pre-update records whose recipient or owner cannot be proven', async t => {
+  const f = await fixture(t);
+  await f.question();
+  const path = join(f.directory, 'bridge.json');
+  const saved = JSON.parse(readFileSync(path, 'utf8'));
+  for (const missing of ['recipient', 'device_owner']) {
+    const legacy = structuredClone(saved);
+    delete legacy.messages[0][missing];
+    writeFileSync(path, JSON.stringify(legacy));
+    const reopened = new Bridge(path, f.sender, ['callback.example.test'], undefined, {routing: f.routing});
+    try {
+      const response = await relayRpc(reopened, {jsonrpc: '2.0', id: 1, method: 'tools/call',
+        params: {name: 'get_status', arguments: recentQuestion}}) as any;
+      assert.equal(response.result.structuredContent.recent_question.match, 'none', missing);
+    } finally {reopened.close();}
+  }
 });

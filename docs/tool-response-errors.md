@@ -220,7 +220,30 @@ failures. Omitted arguments remain equivalent to `{}`. Empty queues, unavailable
 location context and unsubscribed status remain successful results. Photo content
 in pending utterances is preserved.
 
-For `events/subscribe` and `events/unsubscribe`, all three event domains use:
+### Checking a recent question
+
+Call `get_status` with `{"lookup":"recent_question"}` to add a `recent_question` result to the usual status. With no arguments or `{}`, the tool returns the usual status alone. The lookup considers questions received by the Mac in the last 30 minutes from still-authorized devices for the active conversation subscription.
+
+| `match` | Result |
+| --- | --- |
+| `none` | No eligible question matches. The question may be outside the window or unavailable to this connection. |
+| `ambiguous` | `candidate_times` contains up to three of the most recent Mac receipt times in UTC, newest first. Once the user identifies a time, repeat the lookup with that exact value in `received_at`. Questions with identical times remain ambiguous. |
+| `one` | Check the Mac receipt time against the question the user means, even for a single candidate. If that time does not fit, the intended question remains unconfirmed on the Mac. |
+
+| Observation | Meaning |
+| --- | --- |
+| `mac_received_at` | UTC time when the Mac recorded the question. |
+| `event_delivery` | `accepted` means the callback endpoint acknowledged the event. `confirmed_not_sent` means the Mac established that it did not send the event. `unconfirmed` means delivery may have occurred. `unknown` means the retained record does not establish the event outcome. |
+| `dot_retrieved_at` | First recorded retrieval by Dot's pending-input tool, or `null`. Both automatic and manual retrieval can leave this observation. |
+| `reply_destination`, `reply_stored_at` | A known destination is `g2` or `owner_chat`; otherwise `unknown`. The timestamp records storage for G2 when known and is `null` otherwise. |
+| `owner_chat_handoff` | `reserved` or `claimed` describes the handoff to the existing owner chat. A claim authorizes a send. `unknown` means there is no handoff observation. |
+| `physical_display` | Always `unknown`. Storage on the Mac does not establish what appeared on the glasses. |
+
+Looking up a question leaves its read state and delivery unchanged. Use the reported evidence when deciding whether any further check is needed. The callback acknowledgement alone cannot tell Dot whether the question automatically started an activity.
+
+### Event subscriptions
+
+The event domains use these reasons for `events/subscribe` and `events/unsubscribe`.
 
 | Reason | Meaning and next action |
 | --- | --- |

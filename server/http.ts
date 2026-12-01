@@ -6,7 +6,7 @@ import { createServer, type IncomingMessage } from 'node:http';
 import { timingSafeEqual, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { readFileSync } from 'node:fs';
-import { Bridge, NoUtteranceSubscriptionError, eventDefinition, replyTool, statusTool, pendingTool, recentAnnouncementsTool, sendMessageTool } from './bridge.ts';
+import { Bridge, NoUtteranceSubscriptionError, eventDefinition, replyTool, statusTool, observationTime, pendingTool, recentAnnouncementsTool, sendMessageTool } from './bridge.ts';
 import { NotificationInbox, notificationEvent, pendingNotificationsTool, announceNotificationTool, notificationDispositionTool } from './notifications.ts';
 import { LocationContext, locationEvent, locationContextTool, locationResponseTool } from './location.ts';
 import { mobilityContextTool } from './mobility/context.ts';
@@ -31,6 +31,10 @@ import { chatDeliveryTool, routingGuidance } from './delivery-routing.ts';
 const { version: packageVersion } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string };
 
 const rpcSchema = z.object({ jsonrpc: z.literal('2.0'), id: z.union([z.string(), z.number()]).optional(), method: z.string(), params: z.unknown().optional() }).strict();
+const statusArguments = z.union([
+  z.object({}).strict(),
+  z.object({lookup: z.literal('recent_question'), received_at: observationTime.optional()}).strict(),
+]);
 
 const contextResponders = new WeakMap<Bridge, ContextResponder>();
 
@@ -155,8 +159,11 @@ export async function rpc(bridge: Bridge, raw: unknown, notifications?: Notifica
               return grant;
             }
             case 'get_status': {
-              if (!z.object({}).strict().safeParse(args === undefined ? {} : args).success) throw new ReadResponseError();
-              return { ...bridge.status(), ...(notifications?.status() ?? {}), ...(locations?.status() ?? {}) };
+              const parsed = statusArguments.safeParse(args === undefined ? {} : args);
+              if (!parsed.success) throw new ReadResponseError();
+              const status = { ...bridge.status(), ...(notifications?.status() ?? {}), ...(locations?.status() ?? {}) };
+              if (!('lookup' in parsed.data)) return status;
+              return {...status, recent_question: bridge.recentQuestion(parsed.data.received_at)};
             }
             case 'get_pending_notifications': return notifications!.pending(args);
             case 'get_recent_announcements': return bridge.recentAnnouncements(args);
