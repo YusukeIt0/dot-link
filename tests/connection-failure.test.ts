@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { connectionFailure, connectionFailureCaption, connectionFailureHint, RelayResponseError } from '../src/connection-failure.ts';
 import { RelaySession } from '../src/relay-session.ts';
-import { RelaySettings } from '../src/relay-connection.ts';
+import { RelaySettings, CHAT_HANDOFF_MEDIA_TYPE, TERMINAL_SEND_FAILURE_MEDIA_TYPE, acceptsTerminalSendFailure } from '../src/relay-connection.ts';
 import { InteractionStatus } from '../src/interaction-status.ts';
 import { setLanguage, supportedLanguages } from '../src/i18n.ts';
 
@@ -23,6 +23,24 @@ function session(fetcher: typeof fetch, recover = false) {
     ...(recover ? {resumeToken: 'r'.repeat(43)} : {})});
   return new RelaySession({settings, legacyToken: '', appOrigin: 'https://app.example', fetch: fetcher, rejected() {}, persistenceFailed() {}});
 }
+
+test('only utterance submissions opt in to terminal send failures alongside chat handoff', async t => {
+  const seen: (string | null)[] = [];
+  const relay = session(async (_url, init) => {
+    seen.push(new Headers(init?.headers).get('Accept'));
+    return Response.json({revision: 'test'});
+  });
+  t.after(() => relay.stop());
+  await relay.request('/api/utterances', 'POST', '{}');
+  await relay.request('/api/messages');
+  await relay.updates(undefined, new AbortController().signal);
+  const legacy = `application/json, ${CHAT_HANDOFF_MEDIA_TYPE}`;
+  assert.deepEqual(seen, [`${legacy}, ${TERMINAL_SEND_FAILURE_MEDIA_TYPE}`, legacy, legacy]);
+  assert.ok(acceptsTerminalSendFailure(seen[0]!));
+  for (const absent of [undefined, '*/*', legacy, TERMINAL_SEND_FAILURE_MEDIA_TYPE + '-other', TERMINAL_SEND_FAILURE_MEDIA_TYPE + ';q=0']) {
+    assert.equal(acceptsTerminalSendFailure(absent), false);
+  }
+});
 
 test('update and initial recovery HTTP errors reach the display classification without response contents', async () => {
   for (const recover of [false, true]) {

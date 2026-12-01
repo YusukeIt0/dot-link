@@ -225,7 +225,7 @@ test('a confirmed unsent input stays terminal and an explicit new submission can
   t.after(s.close);
   await s.bridge.subscribe(subscription);
   const input = { id: randomUUID(), text: 'Try a photo', photos: [photoFixture()] };
-  const result = await s.bridge.submit(input);
+  const result = await s.bridge.submit(input, undefined, { terminalSendFailure: true });
   assert.equal(result.status, 'failed');
   assert.equal(result.deliveryNotSent, true);
   assert.equal(result.photoCount, 1);
@@ -257,7 +257,7 @@ test('a pending read during a connection failure preserves the input and permits
   t.after(s.close);
   await s.bridge.subscribe(subscription);
   const input = { id: randomUUID(), text: 'Concurrent read' };
-  const sending = s.bridge.submit(input);
+  const sending = s.bridge.submit(input, undefined, { terminalSendFailure: true });
   await waiting;
   assert.equal(s.bridge.pending().utterances[0].utterance_id, input.id);
   const reply = s.bridge.reply({ utterance_id: input.id, text: 'Received' });

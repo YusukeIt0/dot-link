@@ -4,9 +4,11 @@ Version history describes app changes. Check Even Hub for the version currently 
 
 Even Hub accepts at most 500 characters of change notes, including the review note.
 
-## Next release
+## 0.4.12
 
 - With the updated Mac app, messages can reach Dot when one network address is unreachable. If a message could not be sent, your draft stays ready to send again.
+
+Review note: The `location` permission is used for optional phone location sharing via the Even SDK (`startAppLocationUpdates()` and `getAppLocation()`).
 
 ## 0.4.11
 

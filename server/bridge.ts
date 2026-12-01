@@ -473,7 +473,7 @@ export class Bridge {
       return {};
     });
   }
-  async submit(input: unknown, deviceOwner?: string) {
+  async submit(input: unknown, deviceOwner?: string, { terminalSendFailure = false } = {}) {
     // Previously an utterance queued behind an in-flight subscription. Keep that
     // outcome when nothing is subscribed yet; with an active subscription, never wait.
     if (!this.active() && this.subscribing.size) await Promise.allSettled([...this.subscribing]);
@@ -515,10 +515,11 @@ export class Bridge {
         callbackNotSent = error instanceof CallbackNotSentError;
         this.latency.mark(id, 'webhook_failed');
       }
-      // A separate pending read can deliver this input while the callback connects.
+      // Legacy companions keep the same ID on retry and rely on pending pickup.
+      // A separate pending read can also deliver this input while the callback connects.
       const current = this.state.messages.find(item => item.id === id)!;
       const updated = { ...current, status: deliveryStatus,
-        ...(callbackNotSent && !current.readAt ? { deliveryNotSent: true as const, photos: undefined } : {}) };
+        ...(terminalSendFailure && callbackNotSent && !current.readAt ? { deliveryNotSent: true as const, photos: undefined } : {}) };
       if (callbackGone) this.cancelPending(sub.url);
       this.save({ ...this.state,
         ...(callbackGone ? { subscription: undefined, leaseHistory: this.leaseHistory('callback_gone', sub) } : {}),

@@ -195,7 +195,7 @@ Draft photos upload to your paired Mac when you tap **Send**, or when voice tran
 
 Draft photos remain in page memory, not Dot Link browser storage. Stopping or disconnecting clears them; reopening does not restore them. The Mac stores accepted photos in owner-only local files referenced by its conversation state until Dot replies, 24 hours have elapsed since sending, or the conversation is evicted from the latest 100 messages. Expired photos are marked unavailable; resend them if needed. The running relay cleans them up automatically, or on restart if it was stopped. Pending photos are limited to 64 MiB in total; a full queue rejects new photos until capacity is freed. After a reply, the retained conversation includes the photo count and digests for retry detection, not the photo bodies. This does not remove copies already received by Dot or included in system backups.
 
-When the Mac confirms that a message never reached Dot, it removes the message from Dot's pending list and discards its stored photos. The paired device can still see the failed attempt in its conversation history.
+With Even 0.4.12 and Mac 0.5.15, a message confirmed as unsent leaves Dot's pending list and the Mac discards its stored photos. Older companions retain pending pickup. The paired device can still see the failed attempt in its conversation history.
 
 ## What is stored
 

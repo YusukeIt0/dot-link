@@ -1,5 +1,9 @@
 import { appOrigin, relayOrigin } from './relay-origin.ts';
 export const CHAT_HANDOFF_MEDIA_TYPE = 'application/vnd.dotlink.chat-handoff+json';
+export const TERMINAL_SEND_FAILURE_MEDIA_TYPE = 'application/vnd.dotlink.terminal-send-failure+json';
+export function acceptsTerminalSendFailure(accept?: string): boolean {
+  return accept?.split(',').some(value => value.trim() === TERMINAL_SEND_FAILURE_MEDIA_TYPE) ?? false;
+}
 export const ROUTING_DETAILS_MEDIA_TYPE = 'application/vnd.dotlink.routing-details+json';
 export function requestedRoutingVersion(accept?: string): string | undefined {
   const prefix = ROUTING_DETAILS_MEDIA_TYPE + ';version=';

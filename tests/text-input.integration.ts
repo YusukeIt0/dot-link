@@ -11,10 +11,11 @@ import { photoFixture } from './photo-fixture.ts';
 import { Bridge } from '../server/bridge.ts';
 import { bridgeServer } from '../server/http.ts';
 import { deviceServer } from '../server/device.ts';
-import { WebhookSender } from '../server/webhook.ts';
+import { CallbackNotSentError, WebhookSender } from '../server/webhook.ts';
 import { selectableTranscriber, sonioxTranscriber } from '../server/stt.ts';
 import { STT_PROVIDERS, type STTProvider } from '../src/stt-providers.ts';
 import { PcmRecording } from '../src/audio.ts';
+import { CHAT_HANDOFF_MEDIA_TYPE, TERMINAL_SEND_FAILURE_MEDIA_TYPE } from '../src/relay-connection.ts';
 
 test('typed messages bypass STT, credentials and provider connections even with Soniox selected', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'dot-text-route-'));
@@ -46,10 +47,11 @@ test('typed messages bypass STT, credentials and provider connections even with 
     await rm(directory, {recursive: true, force: true});
   });
   const address = outer.address(); assert(address && typeof address !== 'string');
-  const call = (path: string, method = 'GET', body?: string | Buffer, type = 'application/json') =>
+  const call = (path: string, method = 'GET', body?: string | Buffer, type = 'application/json', accept?: string) =>
     new Promise<{status: number; body: any}>((resolve, reject) => {
       const req = request(`http://127.0.0.1:${address.port}${path}`, {method, headers: {
         Host: 'device.example', Origin: 'https://device.example', Authorization: `Bearer ${tokens.device}`, 'Content-Type': type,
+        ...(accept ? {Accept: accept} : {}),
       }}, res => {
         const chunks: Buffer[] = []; res.on('data', b => chunks.push(b));
         res.on('end', () => resolve({status: res.statusCode!, body: JSON.parse(Buffer.concat(chunks).toString())}));
@@ -66,6 +68,33 @@ test('typed messages bypass STT, credentials and provider connections even with 
   }});
   assert.equal((await call('/api/utterances', 'POST', JSON.stringify(input))).status, 200);
   assert.equal((await call('/api/messages')).body[0].text, input.text);
+  await t.test('the original companion determines whether a failed input remains available to Dot', async t => {
+    const failures = t.mock.method(sender, 'send', async () => { throw new CallbackNotSentError(); });
+    const previous = {id: randomUUID(), text: 'Previous companion input'};
+    const current = {id: randomUUID(), text: 'Current companion input'};
+    const legacyAccept = 'application/json, ' + CHAT_HANDOFF_MEDIA_TYPE;
+    const newAccept = legacyAccept + ', ' + TERMINAL_SEND_FAILURE_MEDIA_TYPE;
+    const submit = (message: typeof previous, accept: string) =>
+      call('/api/utterances', 'POST', JSON.stringify(message), 'application/json', accept);
+
+    const legacy = await submit(previous, legacyAccept);
+    assert.equal(legacy.status, 200);
+    assert.equal(legacy.body.status, 'failed');
+    assert.equal(legacy.body.deliveryNotSent, undefined);
+    const terminal = await submit(current, newAccept);
+    assert.equal(terminal.status, 200);
+    assert.equal(terminal.body.deliveryNotSent, true);
+    // Re-reading either stored result with the other companion cannot change the outcome.
+    assert.deepEqual((await submit(previous, newAccept)).body, legacy.body);
+    assert.deepEqual((await submit(current, legacyAccept)).body, terminal.body);
+    assert.equal(failures.mock.callCount(), 2);
+    const pending = bridge.pending().utterances.map(item => item.utterance_id);
+    assert.ok(pending.includes(previous.id));
+    assert.ok(!pending.includes(current.id));
+    await bridge.reply({utterance_id: previous.id, text: 'Legacy input received'});
+    assert.equal((await submit(previous, legacyAccept)).body.reply, 'Legacy input received');
+    await assert.rejects(bridge.reply({utterance_id: current.id, text: 'Late'}), /unavailable/);
+  });
   assert.equal((await call('/api/status')).body.sttProvider, 'soniox');
   assert.equal((await call('/api/updates')).body.status.sttProvider, 'soniox');
   reportedProvider = 'whisper';
