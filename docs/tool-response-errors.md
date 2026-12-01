@@ -222,7 +222,7 @@ in pending utterances is preserved.
 
 ### Checking a recent question
 
-Call `get_status` with `{"lookup":"recent_question"}` to add a `recent_question` result to the usual status. With no arguments or `{}`, the tool returns the usual status alone. The lookup considers questions received by the Mac in the last 30 minutes for the active conversation subscription and current paired owner.
+Call `get_status` with `{"lookup":"recent_question"}` to add a `recent_question` result to the usual status. With no arguments or `{}`, the tool returns the usual status alone. The lookup considers questions received by the Mac in the last 30 minutes from still-authorized devices for the active conversation subscription.
 
 | `match` | Result |
 | --- | --- |
