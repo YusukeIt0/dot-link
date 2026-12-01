@@ -7,7 +7,9 @@ must come from evidence, not a request for the owner to read and approve code.
 
 This supplements existing development instructions without changing branch policy
 or authorizing main merges, distribution or publication. See the
-[baseline audit](development-process-audit.md) and [automatic merge policy](automatic-merging.md).
+[baseline audit](development-process-audit.md). Automatic merging was retired in
+[#503](https://github.com/YusukeIt0/dot-link/issues/503): every merge to `main` is
+an explicit maintainer decision after the [pre-merge check](ai-review.md).
 
 ## Requirements and evidence
 
@@ -30,7 +32,7 @@ Use observable behavior, not a checklist of internal components. Record test
 results, static inspection, runtime observations, physical observations and unknown
 behavior separately. A static model cannot claim it ran tests or observed a device.
 
-For the automatic-merge path, the agent can draft a structured record:
+The agent can draft a structured record for the review to assess:
 
 ```sh
 node scripts/prepare-acceptance.mjs <PR-number> [agreed-scope-issue] > /tmp/acceptance.md
@@ -43,8 +45,7 @@ description first. The scope then covers the PR's title, description and human
 discussion, excluding trusted process comments (acceptance records, exact
 `/dotlink review` or `/dotlink review2nd` commands and Grok adjudications).
 A record cannot name any other
-PR as its scope. Only the author and path gates decide whether a PR can merge
-automatically; a PR scope does not make external or protected-path PRs eligible.
+PR as its scope.
 
 This reads GitHub and writes only stdout. It never posts or approves anything.
 Fill the requirements and actual evidence, mark scope approved only when the
@@ -122,7 +123,7 @@ and prior applicability reasoning remain visible. This is historical evidence,
 not a new approval or a relaxation of the automatic ancestry/runtime path rules.
 
 The referenced revisions and applicability result contribute to the current
-review fingerprint at intake, preparation, reporting and both merge gates.
+review fingerprint at intake, preparation, reporting and the pre-merge check.
 Edited/replaced/unauthenticated evidence, unresolved findings, changed source trees,
 changed observations or non-feed runtime deltas cannot silently inherit a previous
 assessment. API failures fail collection; oversized references are unavailable or
@@ -153,8 +154,7 @@ editing someone else's acceptance comment does not inherit their authority.
 
 If a model refers to an ID outside the current acceptance record, the published
 review keeps its technical findings and marks that row as an evidence gap with
-unknown scope. The automatic gate still rejects unknown IDs; this recovery does
-not turn stale evidence into acceptance.
+unknown scope. This recovery does not turn stale evidence into acceptance.
 
 The updated workflow starts re-review on trusted-author pushes and trusted
 acceptance-comment creation/editing, in addition to existing review requests.
@@ -244,8 +244,8 @@ Distinguish static inspection from tests actually executed and physical evidence
 Publish in English as an ordinary PR conversation comment using the dedicated
 `dotsweeper2nd` GitHub App. The only repository permissions are
 **Pull requests: Read and write** and mandatory **Metadata: Read-only**. Install it
-only on `YusukeIt0/dot-link`. Keep its App, key and secrets separate from
-`dotsweeper-merge`. Do not submit Approve, Request changes or formal review comments,
+only on `YusukeIt0/dot-link`. Keep its App, key and secrets separate from other
+repository Apps. Do not submit Approve, Request changes or formal review comments,
 change labels, merge, or alter repository settings. GitHub's PR write permission
 also permits actions beyond ordinary comments: this narrower use is enforced by
 the posting procedure and operating instructions, not by a comment-only GitHub
@@ -259,11 +259,14 @@ sources through the existing read-only access. Do not execute untrusted reposito
 code in the credential-bearing environment. Do not place this key in repository
 Actions secrets or reuse merger credentials.
 
-### Adjudication and automatic merge hold
+### Adjudication and merge hold
 
-The merge coordinator, not Grok, owns the hold. A PR with `independent-review` is excluded
-from automatic merging until **both** an authenticated Grok comment for its current
-head and completed adjudication of that review for the same head exist. Either
+The merge decision, not Grok, owns the hold. A PR with `independent-review` is not
+presented for merging until **both** an authenticated Grok comment for its current
+head and completed adjudication of that review for the same head exist. The
+implementing agent confirms both before proposing the merge; the pre-merge check
+does not evaluate them. A PR that qualifies for selection (a P0/P1 bug fix, see
+Selection below) is held the same way while it still lacks the label. Either
 missing item holds the PR. Authenticate the dedicated App's identity and the
 trusted adjudicator, including edits; an arbitrary comment claiming completion
 is not evidence. Bind adjudication to the specific review revision, so editing or
@@ -279,8 +282,8 @@ list still requires an explicit completed adjudication record.
 Any head change invalidates the previous Grok review and adjudication for merge
 purposes, including documentation-only changes. Leave `independent-review` attached after
 completion so a new head is held again. Clearing this hold only permits evaluation
-of the existing merge policy; it does not bypass Dotsweeper, CI, acceptance,
-protected-change restrictions or maintainer merge authority.
+of the existing merge policy; it does not bypass Dotsweeper, CI, acceptance
+or maintainer merge authority.
 
 This is label-selected review, not a second required CI job for every PR. The
 webhook wakes Grok without continuous polling; execution stays in its own
@@ -289,20 +292,17 @@ and duration to assess its value.
 
 **Rollout:** label selection, exact-head independent-review holds and webhook
 wake-ups are implemented. The independent-review flow was validated in
-[#87](https://github.com/YusukeIt0/dot-link/issues/87), and automatic merging was
-activated on October 18, 2026. The live `DOTLINK_AUTO_MERGE_ENABLED` variable
-remains authoritative. Selected PRs still require authenticated current-head
-review and adjudication; a new head invalidates previous evidence. Protected
-control-plane changes remain subject to an explicit maintainer merge decision.
-See [automatic merging](automatic-merging.md) for the full gates.
+[#87](https://github.com/YusukeIt0/dot-link/issues/87). Selected PRs still require
+authenticated current-head review and adjudication; a new head invalidates previous
+evidence. Every merge remains an explicit maintainer decision.
 
 ## Validation boundaries
 
 Workflow lint runs before the required `test` job; a lint skip/failure makes that
 job fail. The Dotsweeper review model remains read-only, without test execution or posting
 tokens. Grok uses the separate publication arrangement above.
-Protected workflow/script changes receive normal CI and independent review and
-remain excluded from automatic merging. No device acceptance is required for
+Protected workflow/script changes receive normal CI and independent review.
+No device acceptance is required for
 this control-plane change because it changes neither device runtime nor packaging.
 
 ## Technical ownership across agent sessions

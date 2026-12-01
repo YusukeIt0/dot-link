@@ -33,7 +33,7 @@ export function versionOnly(before, after) {
   } catch { return false; }
 }
 export const packageFiles = ['app.json', 'package.json', 'package-lock.json'];
-// Shared by CI, automatic merging and evidence reuse. read(revision, path) returns
+// Shared by CI and evidence reuse. read(revision, path) returns
 // immutable 'base'/'head' contents. Only one x.y.z, identical in app.json,
 // package.json and both lockfile roots, may increase; every other field must match.
 export function packageVersionOnly(read) {

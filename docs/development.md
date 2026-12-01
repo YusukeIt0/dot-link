@@ -364,7 +364,7 @@ week, PRs opened a median of 18 seconds after the first push, every pre-PR test
 run was repeated by the PR's `Tests` on the same head, and no failure was caught
 only by branch validation. Pushes without a PR start no CI.
 
-Review evidence and both merge gates share `scripts/ci-evidence.mjs`: select the
+Review evidence and the pre-merge check share `scripts/ci-evidence.mjs`: select the
 latest matching complete PR workflow and its latest attempt for the exact head,
 verify current-base inclusion for v2 (exact dispatch base for v1), and require all
 jobs to succeed. Never search backward for a passing run. Cancelled,
@@ -438,11 +438,11 @@ The `workflow-lint` job emits the runner and compared revisions. The single
 required `test` job recomputes the plan from Git and explicitly passes or fails;
 it runs on Ubuntu for bounded non-runtime checks and macOS for full product work.
 No required jobs are skipped or renamed. Baseline inclusion and exact-head/retry
-selection in review and both merge gates remain unchanged. A retarget can reuse
+selection in review and the pre-merge check remain unchanged. A retarget can reuse
 the same validated head only under their existing ancestry rules: narrowed runs
 already established that its unchanged product code came from integrated main.
 Changes to the planner/workflows themselves use full scope and remain protected
-from automatic merge. Review still decides whether prose, rendered UI or device
+paths. Review still decides whether prose, rendered UI or device
 observations need additional evidence; a classifier is not a semantic review.
 
 CI may reuse **full product execution** for an identical repository tree, including

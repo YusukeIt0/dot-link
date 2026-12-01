@@ -24,9 +24,8 @@ require reading the diff. See #274.
    reason and urgency, any advisory (a reported vulnerable version is
    distinguished from evidence of actual exposure), expected product impact,
    checks completed, unresolved findings and a recommendation.
-4. The PR stops for the maintainer's explicit merge decision. The automatic merge
-   coordinator only merges PRs authored by a trusted maintainer, so dependency
-   PRs are always held, even when every check passes.
+4. The PR stops for the maintainer's explicit merge decision, even when every
+   check passes. Nothing merges it automatically.
 5. Review findings on a dependency PR are fixed before the merge decision, not
    accepted as-is (maintainer direction, 2026-11-09). The implementing AI, Codex or
    Claude Code, makes the fix on the Dependabot branch; the maintainer does not.
@@ -56,7 +55,9 @@ Checked 2026-11-17 (#365): the repository Actions policy "Allow
 pull_request_target for review and merge workflows" explicitly allows
 `issues`, `issue_comment`, `pull_request_target`, `workflow_dispatch` and
 `workflow_run`. It applies only to `claude-review.yml`, `auto-merge.yml` and
-`grok-review-selection.yml`. All three check out trusted `main` without
+`grok-review-selection.yml`. `auto-merge.yml` was removed with automatic merging
+(#503); its entry is inert and was left in place so the review triggers stay
+unchanged. Both remaining workflows check out trusted `main` without
 persisted credentials and never run pull request code. Without this policy,
 GitHub's default policy blocks `pull_request_target` in public repositories.
 Enforcement starts on 2026-12-02; until then, scheduled brownouts make these
