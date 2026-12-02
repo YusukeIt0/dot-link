@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes"?><!-- sparkle-sign-warning:
 IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
---><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Dot Link for Mac</title><item><title>Dot Link 0.5.15</title><sparkle:version>138</sparkle:version><sparkle:shortVersionString>0.5.15</sparkle:shortVersionString><sparkle:minimumSystemVersion>13.5</sparkle:minimumSystemVersion><description sparkle:format="plain-text">- If one network address for your Dot is unreachable, your Mac automatically tries another available address so your message can still get through.
-- With Even 0.4.13, if your Mac confirms a message could not be sent, the app keeps your draft. Tap Send when you want to try again.
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Dot Link for Mac</title><item><title>Dot Link 0.5.16</title><sparkle:version>140</sparkle:version><sparkle:shortVersionString>0.5.16</sparkle:shortVersionString><sparkle:minimumSystemVersion>13.5</sparkle:minimumSystemVersion><description sparkle:format="plain-text">- If a glasses question goes unanswered, tell your usual Dot roughly when you asked. For questions from the past 30 minutes, Dot can tell you when your Mac received the question, when ChatGPT acknowledged the notification, and when Dot first read it, if those times are available. The check leaves unread questions unread.
+- If a reply went somewhere unexpected, Dot can explain why your Mac chose your glasses or your ChatGPT conversation for the first reply when that decision was recorded.
 
-If you are updating from 0.5.4 or earlier, open Plugins on the ChatGPT website, choose your existing Dot Link connection, then open Settings and select Update tools. Finish any work in progress and restart your usual Dot from its chat menu.
+After updating your Mac, open Plugins on the ChatGPT website, choose your existing Dot Link connection, then open Settings and select Update tools. Finish any work in progress and restart your usual Dot from its chat menu.
 
 If you share Mac notifications and are updating from 0.5.3 or earlier, grant Dot Link Accessibility access once after installation. Open System Settings, choose Privacy &amp; Security, then Accessibility. Remove Dot Link, add the installed Dot Link.app again, and turn it on.
-</description><enclosure url="https://github.com/YusukeIt0/dot-link-app/releases/download/mac-v0.5.15-138/Dot-Link-0.5.15-138-arm64.zip" sparkle:installationType="application" sparkle:edSignature="TWEPAIkn+QNo5wvGxmJsLN/6TZcQen/68eeMnCffdvWc+zgOzgtRR3jQVhSOYE8dE3fi1gvMlXwykRdFsclQCw==" length="69975802" type="application/octet-stream"></enclosure></item></channel></rss><!-- sparkle-signatures:
-edSignature: aTdN96UgoskvV4qCBQezJQ2P0Y147PiITko9kBF7h6ceIlY+9NULKv0HvnFuYnYZTU+9ZZAkMU3pjp87VGjqBQ==
-length: 1833
+</description><enclosure url="https://github.com/YusukeIt0/dot-link-app/releases/download/mac-v0.5.16-140/Dot-Link-0.5.16-140-arm64.zip" sparkle:installationType="application" sparkle:edSignature="jNhdc821iVzNBTTa1KadFoFtOklLPM2FaA2XFIRpVjbFGJdkMm8ItkRKWW9lE+ivmLxnpq2WSZSfsb9O/2htAQ==" length="69978854" type="application/octet-stream"></enclosure></item></channel></rss><!-- sparkle-signatures:
+edSignature: m87+rXOmUi61S6RuFtOjA1jnlnTyiktgicNxEWZMqHEydTRMcl+Qs1SMxGpyCQJeMlRcBgg1XB/fLvofecqUBQ==
+length: 2027
 -->
