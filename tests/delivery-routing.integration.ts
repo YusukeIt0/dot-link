@@ -7,6 +7,7 @@ import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {Bridge} from '../server/bridge.ts';
+import {LatencyLog, type TimingRow} from '../server/latency.ts';
 import {DeliveryRouting} from '../server/delivery-routing.ts';
 import {RoutingDiagnostics} from '../server/routing-diagnostics.ts';
 import {G2DeliveryAvailability} from '../server/g2-availability.ts';
@@ -38,7 +39,8 @@ async function fixture(t: TestContext, allowedOwner = owner, holdMs = 1500, brok
   const mac = new G2DeliveryAvailability((subject, id) => subject === allowedOwner && id === currentRuntime, () => performance.now(), 1200, holdMs, 50);
   const diagnostics = new RoutingDiagnostics(join(directory, brokenDiagnosticStorage ? 'missing/decisions' : 'decisions'), '0.5.11 Beta (133)');
   const routing = new DeliveryRouting(path, mac, subject => subject === allowedOwner, diagnostics);
-  const bridge = new Bridge(join(directory, 'bridge.json'), sender, hosts, undefined, {now: () => now, routing});
+  const timing = new LatencyLog(join(directory, 'timing.jsonl'));
+  const bridge = new Bridge(join(directory, 'bridge.json'), sender, hosts, timing, {now: () => now, routing});
   const notifications = new NotificationInbox(join(directory, 'notifications.json'), sender, hosts, () => now, routing);
   const server = bridgeServer(bridge, tokens, notifications, undefined, undefined, undefined, undefined, undefined, undefined, mac);
   server.listen(0, '127.0.0.1');
@@ -558,6 +560,12 @@ test('status lookup preserves ordinary status and never reads, answers, or claim
   ]) {
     assert.equal((await f.tool('get_status', args)).error.data.reason, 'invalid_arguments');
   }
+  const send = f.sender.send.bind(f.sender);
+  f.sender.send = async (...args) => {
+    const response = await send(...args);
+    f.advance(974);
+    return response;
+  };
   const input = await f.question('Fixture content must never enter a status response');
   const file = join(f.directory, 'bridge.json');
   const saved = readFileSync(file, 'utf8');
@@ -566,6 +574,12 @@ test('status lookup preserves ordinary status and never reads, answers, or claim
   assert.equal(item.match, 'one');
   assert.equal(item.event_delivery, 'accepted');
   assert.equal(item.mac_received_at, (await f.history())[0].createdAt);
+  const rows: TimingRow[] = readFileSync(join(f.directory, 'timing.jsonl'), 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  const acknowledgement = rows.find(row => row.id === input.id && row.stage === 'webhook_accepted');
+  assert.ok(acknowledgement);
+  assert.equal(acknowledgement.at, Date.parse(item.mac_received_at) + 974);
+  assert.equal(item.callback_acknowledged_at, new Date(acknowledgement.at).toISOString());
+  assert.ok(!('callbackAcknowledgedAt' in (await f.history())[0]));
   assert.equal(item.dot_retrieved_at, null);
   assert.equal(item.reply_destination, 'unknown');
   assert.equal(item.reply_routing_reason, 'unknown');
@@ -590,6 +604,7 @@ test('status lookup preserves ordinary status and never reads, answers, or claim
   assert.ok(!JSON.stringify(reserved).includes(handoff.receipt));
   assert.equal((await f.result('claim_owner_chat_delivery', {receipt: handoff.receipt})).action, 'send_once_in_existing_owner_chat');
   const claimed = await lookup();
+  assert.equal(claimed.callback_acknowledged_at, item.callback_acknowledged_at);
   assert.equal(claimed.owner_chat_handoff, 'claimed');
   assert.equal(claimed.reply_routing_reason, 'in_case');
   assert.equal(claimed.physical_display, 'unknown');
@@ -605,25 +620,38 @@ test('status lookup separates confirmed pre-send failure, uncertain delivery and
   f.sender.send = async () => {throw new CallbackNotSentError();};
   const unsent = await submit();
   assert.equal(unsent.deliveryNotSent, true);
-  assert.equal((await lookup(unsent.createdAt)).event_delivery, 'confirmed_not_sent');
+  const unsentStatus = await lookup(unsent.createdAt);
+  assert.equal(unsentStatus.event_delivery, 'confirmed_not_sent');
+  assert.equal(unsentStatus.callback_acknowledged_at, null);
 
   f.advance(1);
   f.sender.send = async () => {throw new Error('Transport outcome unknown');};
   const uncertain = await submit();
   assert.equal(uncertain.status, 'failed');
-  assert.equal((await lookup(uncertain.createdAt)).event_delivery, 'unconfirmed');
+  const uncertainStatus = await lookup(uncertain.createdAt);
+  assert.equal(uncertainStatus.event_delivery, 'unconfirmed');
+  assert.equal(uncertainStatus.callback_acknowledged_at, null);
+
+  f.advance(1);
+  f.sender.send = async () => ({status: 503, body: ''});
+  const rejected = await submit();
+  assert.equal((await lookup(rejected.createdAt)).callback_acknowledged_at, null);
 
   f.advance(1);
   f.sender.send = originalSend;
   const accepted = await submit();
+  assert.ok(!('callbackAcknowledgedAt' in accepted));
+  const acknowledgedAt = (await lookup(accepted.createdAt)).callback_acknowledged_at;
+  assert.ok(acknowledgedAt);
   await f.decide(() => f.result('reply_to_g2', {utterance_id: accepted.id, text: 'Fixture answer for the glasses'}), 'available');
   const item = await lookup(accepted.createdAt);
-  // Once an answer replaces the old status, its earlier event acknowledgement cannot be inferred.
-  assert.equal(item.event_delivery, 'unknown');
+  assert.equal(item.event_delivery, 'accepted');
+  assert.equal(item.callback_acknowledged_at, acknowledgedAt);
   assert.equal(item.reply_destination, 'g2');
   assert.equal(item.reply_routing_reason, 'outside_case');
   assert.equal(item.reply_stored_at, (await f.history()).find((row: any) => row.id === accepted.id).repliedAt);
   assert.equal(item.physical_display, 'unknown');
+  assert.equal((await lookup(uncertain.createdAt)).callback_acknowledged_at, null);
 });
 
 test('status identifies ambiguity by time and keeps candidates within the current recipient, pairing and recent window', async t => {
@@ -637,9 +665,10 @@ test('status identifies ambiguity by time and keeps candidates within the curren
     f.advance(1000);
   }
   const candidates = await lookup();
-  assert.equal(candidates.match, 'ambiguous');
-  assert.deepEqual(candidates.candidate_times, times.slice(-3).reverse());
-  assert.equal((await lookup(times[1])).mac_received_at, times[1]);
+  assert.deepEqual(candidates, {match: 'ambiguous', candidate_times: times.slice(-3).reverse()});
+  const selected = await lookup(times[1]);
+  assert.equal(selected.mac_received_at, times[1]);
+  assert.equal(selected.callback_acknowledged_at, times[1]);
 
   const collision = await created(owner);
   await created(owner);
@@ -710,6 +739,35 @@ async function reopenedQuestion(f: Awaited<ReturnType<typeof fixture>>) {
     return response.result.structuredContent.recent_question;
   } finally {bridge.close(); diagnostics.close();}
 }
+
+test('the callback time survives restart and missing or unusable observations remain unknown', async t => {
+  const f = await fixture(t);
+  await f.question();
+  const path = join(f.directory, 'bridge.json');
+  const saved = JSON.parse(readFileSync(path, 'utf8'));
+  const question = saved.messages[0];
+  const recorded = await reopenedQuestion(f);
+  assert.ok(question.callbackAcknowledgedAt);
+  assert.equal(recorded.callback_acknowledged_at, question.callbackAcknowledgedAt);
+
+  delete question.callbackAcknowledgedAt;
+  writeFileSync(path, JSON.stringify(saved));
+  const oldAccepted = await reopenedQuestion(f);
+  assert.equal(oldAccepted.event_delivery, 'accepted');
+  assert.equal(oldAccepted.callback_acknowledged_at, null);
+
+  question.status = 'replied';
+  question.reply = 'Fixture answer';
+  const beforeReceipt = new Date(Date.parse(question.createdAt) - 1).toISOString();
+  for (const unusableTime of [undefined, 'invalid timestamp', beforeReceipt]) {
+    question.callbackAcknowledgedAt = unusableTime;
+    writeFileSync(path, JSON.stringify(saved));
+    const oldReply = await reopenedQuestion(f);
+    assert.equal(oldReply.event_delivery, 'unknown');
+    assert.equal(oldReply.callback_acknowledged_at, null);
+    assert.equal(oldReply.reply_destination, 'g2');
+  }
+});
 
 test('restarted relays report only routing evidence tied to the first reply and its original pairing', async t => {
   const f = await fixture(t);
