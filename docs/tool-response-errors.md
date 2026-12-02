@@ -234,6 +234,7 @@ Call `get_status` with `{"lookup":"recent_question"}` to add a `recent_question`
 | --- | --- |
 | `mac_received_at` | UTC time when the Mac recorded the question. |
 | `event_delivery` | `accepted` means the callback endpoint acknowledged the event. `confirmed_not_sent` means the Mac established that it did not send the event. `unconfirmed` means delivery may have occurred. `unknown` means the retained record does not establish the event outcome. |
+| `callback_acknowledged_at` | UTC time when the Mac received an HTTP 2xx response to this question’s event notification. The value is `null` when the question has no recorded acknowledgement time. Older questions can have `event_delivery: accepted` with a `null` time. |
 | `dot_retrieved_at` | First recorded retrieval by Dot's pending-input tool, or `null`. Both automatic and manual retrieval can leave this observation. |
 | `reply_destination`, `reply_stored_at` | A known destination is `g2` or `owner_chat`; otherwise `unknown`. The timestamp records storage for G2 when known and is `null` otherwise. |
 | `reply_routing_reason`, `reply_routed_at` | The linked decision gives the reason and ISO 8601 UTC time when the Mac selected the first reply's destination. Compare this time with `mac_received_at` to distinguish dispatch from question receipt. If the decision is unavailable, the reason is `unknown` and the time is `null`. |

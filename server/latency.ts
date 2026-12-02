@@ -23,7 +23,7 @@ export class LatencyLog {
       appendFileSync(this.path, JSON.stringify(row) + '\n', { mode: 0o600 });
     } catch { /* A failed timing write is not a failed message. */ }
   }
-  mark(id: string, stage: TimingStage) { this.write({ id: traceId.parse(id), stage, at: Date.now() }); }
+  mark(id: string, stage: TimingStage, at = Date.now()) { this.write({ id: traceId.parse(id), stage, at }); }
   client(input: unknown) {
     const value = clientTiming.parse(input);
     const receivedAt = Date.now();
