@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { SwitchBotContext } from '../server/switchbot/context.ts';
-import { SwitchBotProviderError, type SwitchBotDevice } from '../server/switchbot/provider.ts';
+import { SwitchBotProvider, SwitchBotProviderError, type SwitchBotDevice } from '../server/switchbot/provider.ts';
 import { ContextResponder } from '../server/context-response.ts';
 
 const owner = 'a'.repeat(64);
@@ -14,7 +14,7 @@ const meter: SwitchBotDevice = {id: 'SAMPLE-A', name: 'Hall', type: 'Meter', kin
 const curtain: SwitchBotDevice = {id: 'SAMPLE-B', name: 'Study', type: 'Curtain', kind: 'physical', readable: true,
   operations: [{command: 'turnOn', parameter: 'default'}, {command: 'turnOff', parameter: 'default'}]};
 
-function fixture(t: TestContext) {
+function fixture(t: TestContext, request?: typeof fetch) {
   const dir = mkdtempSync(join(tmpdir(), 'switchbot-context-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
   const path = join(dir, 'consent.json');
@@ -26,7 +26,8 @@ function fixture(t: TestContext) {
   };
   let locked = false;
   const options = {credentials: async () => generation && !locked ? {token: 'synthetic-token', secret: 'synthetic-secret', generation} : undefined,
-    generation: () => generation, provider: () => provider,
+    generation: () => generation,
+    provider: (key: {token: string; secret: string}, signal: AbortSignal) => request ? new SwitchBotProvider(key, request, signal) : provider,
     ownerAuthorized: () => authorized, ownerRevoked: () => revoked, now: () => now};
   const context = new SwitchBotContext(path, options);
   const control = (enabled: boolean, operations: boolean, subject = owner) =>
@@ -96,6 +97,46 @@ test('discovery immediately before dispatch catches removed or changed targets',
   f.provider.list = async () => [meter, {...curtain, name: 'Replacement'}];
   f.provider.command = async () => assert.fail('wrong household device');
   await assert.rejects(f.context.operate({device_ref, command:'turnOn'}), {reason:'switchbot_reference_expired'});
+});
+
+test('Bot mode verification preserves access, reference expiry, and single delivery after a lost reply', async t => {
+  let onStatus: () => void | Promise<unknown> = () => {};
+  let posts = 0, mode = 'switchMode';
+  const requested = async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (String(input).endsWith('/devices')) return Response.json({statusCode: 100, body: {
+      deviceList: [{deviceId: 'actuator', deviceName: 'Lamp', deviceType: 'Bot'}], infraredRemoteList: [],
+    }});
+    if (String(input).endsWith('/status')) {
+      await onStatus();
+      return Response.json({statusCode: 100, body: {deviceMode: mode, power: 'off'}});
+    }
+    assert.equal(init?.method, 'POST');
+    posts++;
+    throw new Error('lost reply after physical actuation');
+  };
+  const f = fixture(t, requested);
+  await f.control(true, true);
+  const action = async () => ({device_ref: (await f.catalog()).devices![0].device_ref, command: 'turnOn'});
+  const changed = await action();
+  assert.equal((await f.context.read({device_ref: changed.device_ref})).state?.deviceMode, 'switchMode');
+  mode = 'pressMode';
+  await assert.rejects(f.context.operate(changed), {reason: 'switchbot_mode_unsupported'});
+  mode = 'switchMode';
+  onStatus = () => f.control(false, false);
+  await assert.rejects(f.context.operate(await action()), {reason: 'switchbot_access_changed'});
+  await f.control(true, true);
+  onStatus = f.advance;
+  await assert.rejects(f.context.operate(await action()), {reason: 'switchbot_reference_expired'});
+  onStatus = f.rotate;
+  await assert.rejects(f.context.operate(await action()), {reason: 'switchbot_access_changed'});
+  assert.equal(posts, 0);
+  await f.control(true, true);
+  onStatus = () => {};
+  const lost = await action();
+  for (let i = 0; i < 2; i++) {
+    await assert.rejects(f.context.operate(lost), {reason: 'switchbot_command_uncertain'});
+  }
+  assert.equal(posts, 1);
 });
 
 for (const stop of ['disable', 'disable-operations', 'expire', 'rotate', 'revoke'] as const) {

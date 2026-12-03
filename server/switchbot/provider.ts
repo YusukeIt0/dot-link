@@ -10,12 +10,13 @@ export interface SwitchBotDevice {
   kind: SwitchBotKind;
   readable: boolean;
   statusFields?: string[];
-  operations: { command: string; parameter: string }[];
+  statusNote?: string;
+  operations: { command: string; parameter: string; required_device_mode?: string }[];
 }
 
 type ErrorCode = 'SWITCHBOT_ACCESS_OR_QUOTA' | 'SWITCHBOT_RATE_LIMITED' | 'SWITCHBOT_OFFLINE' |
   'SWITCHBOT_HUB_OFFLINE' | 'SWITCHBOT_DEVICE_NOT_FOUND' | 'SWITCHBOT_UNSUPPORTED' | 'SWITCHBOT_INVALID_PARAMETER' |
-  'SWITCHBOT_INVALID_RESPONSE' | 'SWITCHBOT_UNAVAILABLE' | 'SWITCHBOT_COMMAND_UNCERTAIN';
+  'SWITCHBOT_MODE_UNSUPPORTED' | 'SWITCHBOT_INVALID_RESPONSE' | 'SWITCHBOT_UNAVAILABLE' | 'SWITCHBOT_COMMAND_UNCERTAIN';
 
 export class SwitchBotProviderError extends Error {
   readonly code: ErrorCode;
@@ -40,7 +41,10 @@ function discovered(raw: unknown, kind: SwitchBotKind): SwitchBotDevice | undefi
   const name = safeText(raw.deviceName, 160) && raw.deviceName !== raw.deviceId ? raw.deviceName : type;
   return {
     id: raw.deviceId, name, type, kind, readable: !!profile?.fields.length, statusFields: profile?.fields ?? [],
-    operations: Object.entries(profile?.commands ?? {}).map(([command, spec]) => ({ command, parameter: describeParameter(spec) })),
+    statusNote: profile?.statusNote,
+    operations: Object.entries(profile?.commands ?? {}).map(([command, spec]) => ({
+      command, parameter: describeParameter(spec), required_device_mode: profile?.commandModes?.[command],
+    })),
   };
 }
 
@@ -129,18 +133,27 @@ export class SwitchBotProvider {
     }
     const fields: Record<string, string | number | boolean> = {};
     for (const field of profile.fields) {
+      const requiredMode = profile.fieldModes?.[field];
+      if (requiredMode && raw.deviceMode !== requiredMode) continue;
       const value = raw[field];
       if (typeof value === 'boolean' || (typeof value === 'number' && Number.isFinite(value)) || safeText(value, 120)) fields[field] = value;
     }
     return fields;
   }
 
-  async command(device: SwitchBotDevice, command: string, parameter = 'default'): Promise<void> {
-    const commands = deviceProfile(device.type, device.kind)?.commands;
+  async command(device: SwitchBotDevice, command: string, parameter = 'default', beforeSend?: () => void): Promise<void> {
+    const profile = deviceProfile(device.type, device.kind);
+    const commands = profile?.commands;
     if (!providerId(device.id) || !commands || !Object.hasOwn(commands, command) ||
       !device.operations.some(operation => operation.command === command)) throw new SwitchBotProviderError('SWITCHBOT_UNSUPPORTED');
     const value = typeof parameter === 'string' ? commandParameter(commands[command], parameter) : undefined;
     if (value === undefined) throw new SwitchBotProviderError('SWITCHBOT_INVALID_PARAMETER');
+    const requiredMode = profile.commandModes?.[command];
+    const currentMode = requiredMode && (await this.status(device)).deviceMode;
+    // Authority and the original reference can expire while the mode is read.
+    beforeSend?.();
+    if (this.#signal?.aborted) throw new SwitchBotProviderError('SWITCHBOT_UNAVAILABLE');
+    if (requiredMode && currentMode !== requiredMode) throw new SwitchBotProviderError('SWITCHBOT_MODE_UNSUPPORTED');
     await this.#request('/' + device.id + '/commands', { commandType: 'command', command, parameter: value });
   }
 }

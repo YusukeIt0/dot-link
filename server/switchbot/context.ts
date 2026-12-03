@@ -48,6 +48,7 @@ const messages: Record<string, string> = {
   SWITCHBOT_HUB_OFFLINE: 'The hub is reported offline.',
   SWITCHBOT_DEVICE_NOT_FOUND: 'SwitchBot could not find this device in the connected account.',
   SWITCHBOT_UNSUPPORTED: 'This device does not support the requested operation.',
+  SWITCHBOT_MODE_UNSUPPORTED: 'SwitchBot did not report the mode required by this operation. No command was sent. Read the device state and its operation requirements before proposing another action.',
   SWITCHBOT_INVALID_PARAMETER: 'The parameter does not match the supported operation.',
   SWITCHBOT_INVALID_RESPONSE: 'SwitchBot returned an unusable response.',
   SWITCHBOT_UNAVAILABLE: 'SwitchBot is unavailable.',
@@ -228,7 +229,7 @@ export class SwitchBotContext {
         if (!ref.device.readable) throw new ToolRejection('switchbot_status_unsupported', 'This device offers no readable state.');
         const state = await client.status(ref.device);
         this.check(lease);
-        return {status: Object.keys(state).length ? 'available' : 'no_observations', source: 'SwitchBot', device_ref: args.data.device_ref, state,
+        return {status: Object.keys(state).length ? 'available' : 'no_observations', source: 'SwitchBot', device_ref: args.data.device_ref, state, status_note: ref.device.statusNote,
           retrieved_at: new Date(this.now()).toISOString(), response_context: this.registerReceipt(lease)};
       }
       const inventory = await client.list();
@@ -238,7 +239,7 @@ export class SwitchBotContext {
         const device_ref = randomUUID();
         this.devices.set(device_ref, {owner: lease.owner, device, lease, expires});
         return {device_ref, name: device.name, type: device.type, kind: device.kind, readable: device.readable,
-          observable_fields: device.statusFields ?? [], operations: lease.operations ? device.operations : []};
+          observable_fields: device.statusFields ?? [], status_note: device.statusNote, operations: lease.operations ? device.operations : []};
       });
       while (this.devices.size > 4096) this.devices.delete(this.devices.keys().next().value!);
       return {status: 'available', source: 'SwitchBot', devices, operations_enabled: lease.operations,
@@ -279,7 +280,10 @@ export class SwitchBotContext {
       this.deviceRef(ref, lease);
       if (!currentDevice || !currentDevice.operations.some(op => op.command === command)) throw stale();
       sent = true;
-      await client.command(currentDevice, command, parameter);
+      await client.command(currentDevice, command, parameter, () => {
+        this.check(lease);
+        this.deviceRef(ref, lease);
+      });
       this.check(lease);
       return {status: 'accepted', physical_execution: 'unverified', response_context: this.registerReceipt(lease)};
     } catch (error) { this.providerError(error, lease, sent); }

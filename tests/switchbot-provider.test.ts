@@ -88,6 +88,37 @@ test('avoids ambiguous targets and ignores malformed ids', async () => {
   assert.deepEqual((await provider.list()).map(d => d.id), ['solo']);
 });
 
+test('publishes mode requirements and sends only Bot commands compatible with fresh status', async () => {
+  let mode: string | undefined = 'switchMode';
+  const posted: string[] = [];
+  const api = new SwitchBotProvider(key, async (input, init) => {
+    if (String(input) === endpoint) return reply({
+      deviceList: [{deviceId: 'actuator', deviceName: 'Table lamp', deviceType: 'Bot'}], infraredRemoteList: [],
+    });
+    if (String(input).endsWith('/status')) return reply({deviceMode: mode, power: 'off'});
+    posted.push(JSON.parse(String(init?.body)).command);
+    return reply({});
+  });
+  const [bot] = await api.list();
+  assert.deepEqual(Object.fromEntries(bot.operations.map(op => [op.command, op.required_device_mode])),
+    {press: 'pressMode', turnOff: 'switchMode', turnOn: 'switchMode'});
+  assert.match(bot.statusNote!, /attached appliance/i);
+  assert.deepEqual(await api.status(bot), {deviceMode: 'switchMode', power: 'off'});
+  await api.command(bot, 'turnOn');
+  await api.command(bot, 'turnOff');
+  await assert.rejects(api.command(bot, 'press'), /SWITCHBOT_MODE_UNSUPPORTED/);
+  mode = 'pressMode';
+  assert.deepEqual(await api.status(bot), {deviceMode: 'pressMode'});
+  await api.command(bot, 'press');
+  await assert.rejects(api.command(bot, 'turnOn'), /SWITCHBOT_MODE_UNSUPPORTED/);
+  await assert.rejects(api.command(bot, 'turnOff'), /SWITCHBOT_MODE_UNSUPPORTED/);
+  for (mode of ['customizeMode', 'futureMode', undefined]) {
+    assert.equal((await api.status(bot)).power, undefined);
+    for (const op of bot.operations) await assert.rejects(api.command(bot, op.command), /SWITCHBOT_MODE_UNSUPPORTED/);
+  }
+  assert.deepEqual(posted, ['turnOn', 'turnOff', 'press']);
+});
+
 test('enforces the official CLI temperature range before sending infrared AC commands', async () => {
   const posted: string[] = [];
   const provider = new SwitchBotProvider(key, async (url, init) => {

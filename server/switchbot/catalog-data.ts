@@ -7,6 +7,9 @@ export interface DeviceProfile {
   models: string[];
   fields: string[];
   commands: Record<string, string>;
+  commandModes?: Record<string, string>;
+  fieldModes?: Record<string, string>;
+  statusNote?: string;
 }
 
 export const physicalProfiles: DeviceProfile[] = [
@@ -54,6 +57,11 @@ export const physicalProfiles: DeviceProfile[] = [
     models: ["Bot"],
     fields: ["battery", "deviceMode", "power", "version"],
     commands: {press: "default", turnOff: "default", turnOn: "default"},
+    // Customized ON/OFF labels can run different user-defined press sequences.
+    // https://support.switch-bot.com/hc/en-us/articles/8702912560407
+    commandModes: {press: "pressMode", turnOff: "switchMode", turnOn: "switchMode"},
+    fieldModes: {power: "switchMode"},
+    statusNote: "A press actuates the Bot once. Switch-mode power reports the Bot's own switch state. The attached appliance has no independent readback here. In customizeMode the assigned sequence is unknown.",
   },
   {
     models: ["Candle Warmer Lamp"],
