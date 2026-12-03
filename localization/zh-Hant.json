@@ -297,6 +297,7 @@
   "mac.switchbot_find_keys": "尋找 Token 和 Secret Key",
   "mac.switchbot_saved": "憑證已儲存。你可以在 Even 搭配 App 的共享設定中與 Dot 共享 SwitchBot。",
   "mac.switchbot_remove": "刪除 SwitchBot 憑證並停止共享？",
+  "mac.switchbot_uninstall_failed": "無法刪除 SwitchBot 憑證，已停止解除安裝。請再試一次解除安裝 Dot Link。",
   "mac.switchbot_key_error": "請檢查兩項輸入內容與 Mac 鑰匙圈的存取權限，然後再試一次。",
   "mac.api_key": "API 金鑰",
   "mac.your_api_usage_charges_apply": "API 使用費用由您負擔。",

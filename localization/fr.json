@@ -297,6 +297,7 @@
   "mac.switchbot_find_keys": "Trouver le Token et la Secret Key",
   "mac.switchbot_saved": "Identifiants enregistrés. Ouvrez les réglages de partage dans l’app compagnon Even pour partager SwitchBot avec Dot.",
   "mac.switchbot_remove": "Supprimer les identifiants SwitchBot et arrêter le partage ?",
+  "mac.switchbot_uninstall_failed": "La désinstallation a été interrompue, car les identifiants SwitchBot n’ont pas pu être supprimés. Réessayez de désinstaller Dot Link.",
   "mac.switchbot_key_error": "Vérifiez les deux champs et l’accès au trousseau du Mac, puis réessayez.",
   "mac.api_key": "Clé API",
   "mac.your_api_usage_charges_apply": "Les frais d’utilisation de l’API sont à votre charge.",

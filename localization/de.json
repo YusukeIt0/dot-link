@@ -297,6 +297,7 @@
   "mac.switchbot_find_keys": "Token und Secret Key finden",
   "mac.switchbot_saved": "Zugangsdaten gespeichert. In den Freigabeeinstellungen der Even-Begleit-App kannst du SwitchBot für Dot freigeben.",
   "mac.switchbot_remove": "SwitchBot-Zugangsdaten löschen und die Freigabe beenden?",
+  "mac.switchbot_uninstall_failed": "Die Deinstallation wurde angehalten, weil die SwitchBot-Zugangsdaten nicht gelöscht werden konnten. Versuchen Sie erneut, Dot Link zu deinstallieren.",
   "mac.switchbot_key_error": "Prüfe beide Eingaben und den Zugriff auf den Mac-Schlüsselbund und versuche es erneut.",
   "mac.api_key": "API-Schlüssel",
   "mac.your_api_usage_charges_apply": "Die Kosten für Ihre API-Nutzung tragen Sie selbst.",

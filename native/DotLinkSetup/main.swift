@@ -365,9 +365,11 @@ final class SetupApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if appUpdater?.cancelForQuit(discardConfirmed: true) == false {
             return
         }
-        guard let runtime = plan["dataDirectory"] as? String else { return }
-        let deleted = SwitchBotCredentials().delete(in: URL(fileURLWithPath: runtime))
-        guard deleted == "ok" else { switchBotNotice("mac.switchbot_key_error"); return }
+        guard let runtime = plan["dataDirectory"] as? String,
+              SwitchBotCredentials().delete(in: URL(fileURLWithPath: runtime)) == "ok" else {
+            switchBotNotice("mac.switchbot_uninstall_failed")
+            return
+        }
         performSpeechCredential("delete-all") { [weak self] in self?.perform("uninstall", input: ["token": token, "deleteData": "true"]) }
     }
     func label(_ text: String, size: CGFloat = 14, bold: Bool = false) -> NSTextField {

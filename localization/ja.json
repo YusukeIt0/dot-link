@@ -297,6 +297,7 @@
   "mac.switchbot_find_keys": "TokenとSecret Keyの確認方法",
   "mac.switchbot_saved": "認証情報を保存しました。Evenのコンパニオンにある共有設定から、SwitchBotをDotに共有できます。",
   "mac.switchbot_remove": "SwitchBotの認証情報を削除して共有を停止しますか？",
+  "mac.switchbot_uninstall_failed": "SwitchBotの認証情報を削除できなかったため、アンインストールを中止しました。もう一度Dot Linkのアンインストールを実行してください。",
   "mac.switchbot_key_error": "入力した2つの値とMacのキーチェーンへのアクセス権を確認して、もう一度お試しください。",
   "mac.api_key": "APIキー",
   "mac.your_api_usage_charges_apply": "ご自身のAPI料金がかかります。",

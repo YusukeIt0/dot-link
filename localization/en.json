@@ -297,6 +297,7 @@
   "mac.switchbot_find_keys": "Find the Token and Secret Key",
   "mac.switchbot_saved": "Credentials saved. In the Even companion, open Sharing settings to share SwitchBot with Dot.",
   "mac.switchbot_remove": "Delete the SwitchBot credentials and stop sharing?",
+  "mac.switchbot_uninstall_failed": "Uninstall stopped because the SwitchBot credentials could not be removed. Try uninstalling Dot Link again.",
   "mac.switchbot_key_error": "Check both fields and access to your Mac keychain, then try again.",
   "mac.api_key": "API key",
   "mac.your_api_usage_charges_apply": "Your API usage charges apply.",

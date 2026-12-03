@@ -41,6 +41,13 @@ import Security
         assert(login.save(token: "token-fixture", secret: "secret-fixture", in: runtime) == "ok")
         let nextGeneration = try String(contentsOf: marker, encoding: .utf8)
         assert(firstGeneration != nextGeneration && login.read()["generation"] == nextGeneration)
+        // If revoking sharing fails, deletion must stop. Retry with the marker
+        // already absent, as after an interrupted credential cleanup.
+        try FileManager.default.removeItem(at: marker)
+        try FileManager.default.createDirectory(at: marker, withIntermediateDirectories: false)
+        assert(login.delete(in: runtime) == "unavailable")
+        assert(login.read()["generation"] == nextGeneration)
+        try FileManager.default.removeItem(at: marker)
         assert(login.delete(in: runtime) == "ok")
         assert(!FileManager.default.fileExists(atPath: marker.path))
         assert(login.read()["status"] == "missing")
