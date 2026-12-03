@@ -1,12 +1,10 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes"?><!-- sparkle-sign-warning:
 IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
---><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Dot Link for Mac</title><item><title>Dot Link 0.5.16</title><sparkle:version>140</sparkle:version><sparkle:shortVersionString>0.5.16</sparkle:shortVersionString><sparkle:minimumSystemVersion>13.5</sparkle:minimumSystemVersion><description sparkle:format="plain-text">- If a glasses question goes unanswered, tell your usual Dot roughly when you asked. For questions from the past 30 minutes, Dot can tell you when your Mac received the question, when ChatGPT acknowledged the notification, and when Dot first read it, if those times are available. The check leaves unread questions unread.
-- If a reply went somewhere unexpected, Dot can explain why your Mac chose your glasses or your ChatGPT conversation for the first reply when that decision was recorded.
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Dot Link for Mac</title><item><title>Dot Link 0.5.17</title><sparkle:version>141</sparkle:version><sparkle:shortVersionString>0.5.17</sparkle:shortVersionString><sparkle:minimumSystemVersion>13.5</sparkle:minimumSystemVersion><description sparkle:format="plain-text">- Connect your SwitchBot account in Connections → SwitchBot and check its connection status. With Even 0.4.15 or later, turn on SwitchBot in Sharing settings to let Dot use indoor readings alongside weather and other shared information.
+- Dot can suggest an action or operate a supported device when you ask or under a standing instruction. Turn SwitchBot off in Sharing settings to stop sharing and control.
 
-After updating your Mac, open Plugins on the ChatGPT website, choose your existing Dot Link connection, then open Settings and select Update tools. Finish any work in progress and restart your usual Dot from its chat menu.
-
-If you share Mac notifications and are updating from 0.5.3 or earlier, grant Dot Link Accessibility access once after installation. Open System Settings, choose Privacy &amp; Security, then Accessibility. Remove Dot Link, add the installed Dot Link.app again, and turn it on.
-</description><enclosure url="https://github.com/YusukeIt0/dot-link-app/releases/download/mac-v0.5.16-140/Dot-Link-0.5.16-140-arm64.zip" sparkle:installationType="application" sparkle:edSignature="jNhdc821iVzNBTTa1KadFoFtOklLPM2FaA2XFIRpVjbFGJdkMm8ItkRKWW9lE+ivmLxnpq2WSZSfsb9O/2htAQ==" length="69978854" type="application/octet-stream"></enclosure></item></channel></rss><!-- sparkle-signatures:
-edSignature: m87+rXOmUi61S6RuFtOjA1jnlnTyiktgicNxEWZMqHEydTRMcl+Qs1SMxGpyCQJeMlRcBgg1XB/fLvofecqUBQ==
-length: 2027
+To use the new tools, open Plugins on the ChatGPT website, select your existing Dot Link connection, and choose Settings → Update tools. Finish any work in progress, then select Restart in your usual Dot’s chat menu.
+</description><enclosure url="https://github.com/YusukeIt0/dot-link-app/releases/download/mac-v0.5.17-141/Dot-Link-0.5.17-141-arm64.zip" sparkle:installationType="application" sparkle:edSignature="vsGmscI2ki8hOrZ0DQ6QoLvX+EI1GEtPn5qne0cY4CqLz3n6MtDX+IhfTn1PMLb/KEEnOwedu9dfg5Q4la5vBQ==" length="70028289" type="application/octet-stream"></enclosure></item></channel></rss><!-- sparkle-signatures:
+edSignature: w6e64NxFnRFLttTiEG62lwqRQVQQXYBnblBphbk9w7VIqbgNvqiHv3p604g3/K5X85o0aLHHZ+u20mHfwdfAAQ==
+length: 1666
 -->
