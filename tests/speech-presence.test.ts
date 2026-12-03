@@ -58,30 +58,96 @@ test('detector failure/cancellation never falls through, and the next recording 
 
 const base = new URL('./fixtures/speech/', import.meta.url);
 const manifest = JSON.parse(await readFile(new URL('manifest.json', base), 'utf8')) as Array<{
-  file: string; locale: string; kind: string; knownLimitation?: string;
+  file: string; locale: string; kind: string;
 }>;
 async function checkSpeechAtAllVolumes(original: Buffer, file: string) {
   for (const gain of [1, 0.1, 0.01]) {
     const wav = Buffer.from(original);
     for (let i = 44; i < wav.length; i += 2) wav.writeInt16LE(Math.round(wav.readInt16LE(i) * gain), i);
     const before = Buffer.from(wav);
-    assert.equal(await hasSpeech(wav), true, `${file}, gain=${gain}`);
+    const transcribe = selectableTranscriber({
+      selection: async () => 'soniox',
+      soniox: async received => {
+        assert.deepEqual(received, before, 'The selected provider must receive the original recording');
+        return 'Received';
+      },
+      whisper: async () => assert.fail('Unexpected provider'),
+    });
+    assert.equal(await transcribe(wav), 'Received', `${file}, gain=${gain}`);
     assert.deepEqual(wav, before, 'Detection must not change the recording sent to STT');
   }
 }
 for (const sample of manifest) {
-  test(`real detector preserves ${sample.file} at original and low volume`,
-    { todo: sample.knownLimitation }, async () => {
-      await checkSpeechAtAllVolumes(await readFile(new URL(sample.file, base)), sample.file);
-    });
-  if (sample.knownLimitation) test(`real detector preserves ${sample.file} after a brief pause`, async () => {
-    const original = await readFile(new URL(sample.file, base));
+  test(`real detector preserves ${sample.file} at original and low volume`, async () => {
+    await checkSpeechAtAllVolumes(await readFile(new URL(sample.file, base)), sample.file);
+  });
+}
+for (const file of ['it-short-second.wav', 'es-short-second.wav']) {
+  test(`real detector preserves ${file} after a brief pause`, async () => {
+    const original = await readFile(new URL(file, base));
     const recording = new PcmRecording();
     recording.append(new Uint8Array(16000 * 2 / 4)); // Start speaking 250 ms after recording begins.
     recording.append(original.subarray(44));
-    await checkSpeechAtAllVolumes(Buffer.from(recording.toWav()), sample.file);
+    await checkSpeechAtAllVolumes(Buffer.from(recording.toWav()), file);
   });
 }
+
+test('brief non-speech bursts at recording onset never reach provider selection', async () => {
+  const unexpected = async () => assert.fail('Non-speech reached provider selection or transcription');
+  const transcribe = selectableTranscriber({ selection: unexpected, whisper: unexpected, soniox: unexpected });
+  for (const kind of ['tone', 'hum', 'click', 'white', 'dc']) {
+    // Match the shape of a short reply: sound starts immediately, followed by quiet.
+    const recording = new PcmRecording();
+    recording.append(noise(kind, 0.25).subarray(44));
+    recording.append(new Uint8Array(16000)); // 0.5 s at 16 kHz, 16-bit mono.
+    assert.equal(await transcribe(Buffer.from(recording.toWav())), '', kind);
+  }
+});
+
+test('a two-note notification sound at recording onset stays out of transcription', async () => {
+  for (const gain of [1, 0.1, 0.01]) {
+    const pcm = new Int16Array(16000);
+    const noteSamples = 2800;
+    for (const [index, hz] of [660, 880].entries()) {
+      for (let i = 0; i < noteSamples; i++) {
+        const t = i / 16000;
+        pcm[index * noteSamples + i] = Math.round(7000 * gain * Math.exp(-17 * t) * Math.sin(2 * Math.PI * hz * t));
+      }
+    }
+    const recording = new PcmRecording();
+    recording.append(new Uint8Array(pcm.buffer));
+    assert.equal(await hasSpeech(Buffer.from(recording.toWav())), false, `notification sound, gain=${gain}`);
+  }
+});
+
+function toneAtOnset(duration: number, clipLength: number, sample: (seconds: number) => number): Buffer {
+  const pcm = new Int16Array(16000 * clipLength);
+  for (let i = 0; i < duration * 16000; i++) pcm[i] = Math.round(sample(i / 16000));
+  const recording = new PcmRecording();
+  recording.append(new Uint8Array(pcm.buffer));
+  return Buffer.from(recording.toWav());
+}
+for (const hz of [220, 440]) test(`a rising ${hz} Hz tone at recording onset is rejected`, async () => {
+  const duration = 0.55;
+  const wav = toneAtOnset(duration, 1, t => {
+    const envelope = Math.min(1, t / 0.01, (duration - t) / 0.01);
+    return 5000 * envelope * Math.sin(2 * Math.PI * hz * t * (1 + 0.5 * t));
+  });
+  assert.equal(await hasSpeech(wav), false);
+});
+
+test('a descending tone with harmonics at recording onset is rejected', async () => {
+  const duration = 0.32;
+  for (const gain of [0.1, 0.01]) {
+    let phase = 0;
+    const wav = toneAtOnset(duration, 0.75, t => {
+      const hz = 220 * 2 ** (-0.2 * t / duration);
+      phase += 2 * Math.PI * hz / 16000;
+      return 6000 * gain * (0.7 * Math.sin(phase) + 0.21 * Math.sin(2 * phase) + 0.09 * Math.sin(3 * phase));
+    });
+    assert.equal(await hasSpeech(wav), false, `descending tone, gain=${gain}`);
+  }
+});
 
 test('noise remains rejected across duration and level, including 30-second holds', async () => {
   for (const kind of ['zero', 'white', 'hum', 'tone', 'click', 'dc']) {

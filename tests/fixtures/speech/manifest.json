@@ -214,8 +214,7 @@
     "locale": "it",
     "voice": "Eddy (イタリア語（イタリア）)",
     "text": "No.",
-    "kind": "short",
-    "knownLimitation": "A recording that starts directly on this brief word can be missed before transcription."
+    "kind": "short"
   },
   {
     "file": "it-short-acknowledgement.wav",
@@ -250,8 +249,7 @@
     "locale": "es",
     "voice": "Paulina",
     "text": "No.",
-    "kind": "short",
-    "knownLimitation": "A recording that starts directly on this brief word can be missed before transcription."
+    "kind": "short"
   },
   {
     "file": "es-short-acknowledgement.wav",

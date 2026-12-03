@@ -15,9 +15,7 @@ speech preservation, not transcription accuracy, translation quality, speaker
 identity, accents, or real G2 acoustic performance. They are a bounded regression
 corpus, not evidence of universal speech-detection accuracy.
 
-The immediate-onset “No.” samples can be rejected before transcription
-([#527](https://github.com/YusukeIt0/dot-link/issues/527)). Each runs as a TODO
-with the desired speech-preservation assertion on the original WAV. The same
-word with a 250 ms initial pause is a required positive case at all three
-volumes. The second voices’ “Va bene.” and “De acuerdo.” are also required
-without an added pause.
+The Italian and Spanish “No.” samples cover speech that begins as soon as the
+recording starts. Both originals are required positives at all three volumes,
+as are copies with 250 ms of leading silence. The second voices’ “Va bene.”
+and “De acuerdo.” are also tested without an added pause.
