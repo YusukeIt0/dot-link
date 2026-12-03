@@ -329,6 +329,9 @@ nearby summaries to be saved for the selected period. [Weather sources and priva
 
 ## Optional SwitchBot context
 
+SwitchBot’s OpenAPI is for personal use with your own account. For a commercial
+application or large-scale deployment, contact SwitchBot first. [SwitchBot’s API usage policy and contact information](https://github.com/OpenWonderLabs/SwitchBotAPI#introduction)
+
 In the Mac app, open **Connections → SwitchBot**. Enter the values from the
 developer options in your SwitchBot app in the **Token** and **Secret Key**
 fields, then choose **Save**. Saving or replacing credentials leaves sharing
