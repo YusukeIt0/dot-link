@@ -596,6 +596,21 @@ test('head raises while already visible do not keep postponing the initial 30-se
 });
 
 
+for (const [language, text] of [['it', 'Il caffè è già pronto?'], ['es', '¿Dónde está el pingüino? ¡Mañana!']]) {
+  test(`typed ${language} messages reach the relay verbatim`, async t => {
+    const sent = [];
+    const app = await launch({language, typedInput: true, request(url, init) {
+      if (url.endsWith('/api/utterances')) sent.push(JSON.parse(init.body).text);
+    }});
+    t.after(app.close);
+    app.element('transcript').value = text;
+    app.element('transcript').oninput();
+    await app.element('send').click();
+    await flush();
+    assert.deepEqual(sent, [text]);
+  });
+}
+
 test('actual text-entry handler only sends text; current STT and client TTS labels update without audio calls', async t => {
   const app = await launch({typedInput: true, provider: 'soniox'}); t.after(app.close);
   assert.equal(app.element('speech-status').textContent, 'STT:Soniox stt-rt-v5 / TTS:OFF');
@@ -768,7 +783,7 @@ test('automatic locale follows supported host changes without restart', async t 
   await app.locale('ja-JP'); assert.equal(app.context.document.documentElement.lang, 'en');
   app.element('language').value = 'auto'; app.element('language').onchange(); await flush();
   assert.equal(app.context.document.documentElement.lang, 'ja');
-  for (const [host, expected] of [['zh-CN', 'zh-Hans'], ['zh-TW', 'zh-Hant'], ['zh-Hans-HK', 'zh-Hans'], ['fr-CA', 'fr'], ['de-AT', 'de'], ['ar-SA', 'en']]) {
+  for (const [host, expected] of [['zh-CN', 'zh-Hans'], ['zh-TW', 'zh-Hant'], ['zh-Hans-HK', 'zh-Hans'], ['fr-CA', 'fr'], ['de-AT', 'de'], ['it-CH', 'it'], ['es-419', 'es'], ['ar-SA', 'en']]) {
     await app.locale(host); assert.equal(app.context.document.documentElement.lang, expected);
   }
   assert.equal(app.calls.filter(c => c[0] === 'create').length, 1);

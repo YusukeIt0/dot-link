@@ -59,6 +59,6 @@ import Foundation
             let unreadable = try report(["evenPairingKnown":false], language:language)
             precondition(unreadable["macControl"] as? String == catalog.text("mac.refresh_status", language:language))
         }
-        print("Mac setup support state, consent, evidence boundaries and seven interface languages passed")
+        print("Mac setup support state, consent, evidence boundaries and all registered interface languages passed")
     }
 }

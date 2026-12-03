@@ -58,5 +58,19 @@
     "dateLocale": "de_DE",
     "order": 6,
     "dateFormat": "dd.MM.yyyy HH:mm"
+  },
+  "it": {
+    "name": "Italiano",
+    "speechLocale": "it-IT",
+    "dateLocale": "it_IT",
+    "order": 7,
+    "dateFormat": "dd/MM/yyyy HH:mm"
+  },
+  "es": {
+    "name": "Español",
+    "speechLocale": "es-ES",
+    "dateLocale": "es_ES",
+    "order": 8,
+    "dateFormat": "dd/MM/yyyy HH:mm"
   }
 }

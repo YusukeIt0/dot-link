@@ -194,5 +194,77 @@
     "voice": "Eddy (ドイツ語（ドイツ）)",
     "text": "Kannst du mir helfen?",
     "kind": "sentence"
+  },
+  {
+    "file": "it-short.wav",
+    "locale": "it",
+    "voice": "Alice",
+    "text": "Sì.",
+    "kind": "short"
+  },
+  {
+    "file": "it-sentence.wav",
+    "locale": "it",
+    "voice": "Alice",
+    "text": "Che tempo farà domani a Milano?",
+    "kind": "sentence"
+  },
+  {
+    "file": "it-short-second.wav",
+    "locale": "it",
+    "voice": "Eddy (イタリア語（イタリア）)",
+    "text": "No.",
+    "kind": "short",
+    "knownLimitation": "A recording that starts directly on this brief word can be missed before transcription."
+  },
+  {
+    "file": "it-short-acknowledgement.wav",
+    "locale": "it",
+    "voice": "Eddy (イタリア語（イタリア）)",
+    "text": "Va bene.",
+    "kind": "short"
+  },
+  {
+    "file": "it-sentence-second.wav",
+    "locale": "it",
+    "voice": "Eddy (イタリア語（イタリア）)",
+    "text": "Mi puoi aiutare a trovare la stazione?",
+    "kind": "sentence"
+  },
+  {
+    "file": "es-short.wav",
+    "locale": "es",
+    "voice": "Mónica",
+    "text": "Sí.",
+    "kind": "short"
+  },
+  {
+    "file": "es-sentence.wav",
+    "locale": "es",
+    "voice": "Mónica",
+    "text": "¿Qué tiempo hará mañana en Madrid?",
+    "kind": "sentence"
+  },
+  {
+    "file": "es-short-second.wav",
+    "locale": "es",
+    "voice": "Paulina",
+    "text": "No.",
+    "kind": "short",
+    "knownLimitation": "A recording that starts directly on this brief word can be missed before transcription."
+  },
+  {
+    "file": "es-short-acknowledgement.wav",
+    "locale": "es",
+    "voice": "Paulina",
+    "text": "De acuerdo.",
+    "kind": "short"
+  },
+  {
+    "file": "es-sentence-second.wav",
+    "locale": "es",
+    "voice": "Paulina",
+    "text": "¿Me puedes ayudar a encontrar la estación?",
+    "kind": "sentence"
   }
 ]

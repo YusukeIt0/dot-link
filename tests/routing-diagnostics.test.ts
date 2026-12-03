@@ -133,7 +133,7 @@ test('stored decisions keep the case inputs, and Connection details shows absent
   assert.match(view.text(true, now), /isInCase — /);
   view.receive([{...outside, signals: undefined}], now);
   assert.doesNotMatch(view.text(true, now), /G2 reading/);
-  for (const language of ['ja', 'ko', 'zh-Hant', 'zh-Hans', 'fr', 'de'] as const) {
+  for (const language of ['ja', 'ko', 'zh-Hant', 'zh-Hans', 'fr', 'de', 'it', 'es'] as const) {
     setLanguage(language);
     view.receive([outside], now);
     const translated = view.text(true, now);

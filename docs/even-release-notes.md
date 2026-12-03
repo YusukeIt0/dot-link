@@ -4,6 +4,10 @@ Version history describes app changes. Check Even Hub for the version currently 
 
 Even Hub accepts at most 500 characters of change notes, including the review note.
 
+## Unreleased
+
+- Added Italiano and Español to the phone interface and glasses status messages.
+
 ## 0.4.15
 
 - Added SwitchBot to Sharing settings. With Mac 0.5.17 or later, turn it on to let Dot use readings from your linked devices and operate supported devices when you ask or under a standing instruction.

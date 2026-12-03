@@ -22,7 +22,7 @@
   {
     "preferred": "es-MX",
     "saved": null,
-    "expected": "en"
+    "expected": "es"
   },
   {
     "preferred": "",
@@ -222,6 +222,41 @@
   {
     "preferred": "ar",
     "saved": "auto",
+    "expected": "en"
+  },
+  {
+    "preferred": "es-419",
+    "saved": "auto",
+    "expected": "es"
+  },
+  {
+    "preferred": "ES_es",
+    "saved": null,
+    "expected": "es"
+  },
+  {
+    "preferred": "it-CH",
+    "saved": null,
+    "expected": "it"
+  },
+  {
+    "preferred": "IT_it",
+    "saved": "invalid",
+    "expected": "it"
+  },
+  {
+    "preferred": "es-MX",
+    "saved": "it",
+    "expected": "it"
+  },
+  {
+    "preferred": "it-IT",
+    "saved": "es",
+    "expected": "es"
+  },
+  {
+    "preferred": "da-DK",
+    "saved": null,
     "expected": "en"
   }
 ]

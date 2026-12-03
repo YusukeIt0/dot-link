@@ -350,8 +350,12 @@ is removed because silence surrounding a quiet phrase can lower its average.
 
 Run `node --test tests/speech-presence.test.ts tests/display-lifecycle.test.mjs`
 and the HTTP suite. The offline regression corpus contains short and sentence
-samples from two synthetic voices in each of the seven interface languages at original, 10% and 1% amplitude;
-noise fixtures contain no microphone recordings. These checks do not establish
+samples from two synthetic voices in each of the nine interface languages (36
+required speech samples at original, 10% and 1% amplitude). Two additional
+Italian and Spanish “No.” samples can be missed when speech begins at the start
+of the recording. The corpus retains the original WAVs as TODO cases and
+requires both to pass with a 250 ms initial pause. See [#527](https://github.com/YusukeIt0/dot-link/issues/527).
+Noise fixtures contain no microphone recordings. These checks do not establish
 accuracy across all voices, accents, background sounds or G2 microphone levels.
 Speech detection also cannot distinguish the wearer from another speaker or
 media. Keep that separate from speaker-role work.

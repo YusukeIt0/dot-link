@@ -14,7 +14,7 @@ November 7, 2026 (enhanced measurement off; four more custom dimensions):
 | Property | Dot Link Website (`559385659`) |
 | Web stream | Dot Link Official Website (`16152457909`) |
 | Measurement ID | `G-30KE8ZRSL9` |
-| Website | `https://yusukeit0.github.io/dot-link/` and its seven translated pages |
+| Website | `https://yusukeit0.github.io/dot-link/` and its translated pages |
 | Reporting time zone / currency | Bangkok, UTC+7 / JPY |
 | Event and user retention | 14 months; user retention resets on new activity |
 | Enhanced measurement | Off: no automatic scroll, outbound-click, site-search, form, video, file-download or history-based page-change events |
@@ -31,7 +31,7 @@ account screenshots containing private account details or raw visitor data.
 
 The Google tag configuration supplies `site_lang` to its default `page_view`, and
 each custom event supplies it explicitly. Values are `en`, `ja`, `zh-Hant`, `zh-Hans`,
-`ko`, `ar`, `fr`, and `de`; they describe the page, not browser language or country.
+`ko`, `ar`, `fr`, `de`, `it`, and `es`; they describe the page, not browser language or country.
 
 A consented page load issues one `config` command and no manual `page_view` event,
 so the Google tag's default page view is the only page view. Do not add a manual
@@ -67,10 +67,10 @@ has registered. These five event-scoped custom dimensions are registered:
 
 | Parameter | Display name | Sent with | Allowed values |
 | --- | --- | --- | --- |
-| `site_lang` | `site_lang` | Page view and all custom events | `en`, `ja`, `zh-Hant`, `zh-Hans`, `ko`, `ar`, `fr`, `de` |
+| `site_lang` | `site_lang` | Page view and all custom events | `en`, `ja`, `zh-Hant`, `zh-Hans`, `ko`, `ar`, `fr`, `de`, `it`, `es` |
 | `cta_id` | CTA ID | `install_click`, `cta_click` | `install`, `quickstart`, `watch` |
 | `placement` | CTA placement | `install_click`, `cta_click` | `hero`, `setup`, `footer` |
-| `target_lang` | Target language | `language_switch` | `en`, `ja`, `zh-Hant`, `zh-Hans`, `ko`, `ar`, `fr`, `de` |
+| `target_lang` | Target language | `language_switch` | `en`, `ja`, `zh-Hant`, `zh-Hans`, `ko`, `ar`, `fr`, `de`, `it`, `es` |
 | `video_id` | Video ID | `video_start`, `video_complete` | `dot-link-introduction` |
 
 `site_lang` was registered with the original setup. The other four were

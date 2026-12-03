@@ -332,7 +332,7 @@ remain owned by `LocationContext`. Expiry timers stop acquisition even without a
 further phone update. Stop, unsubscribe, revocation and shutdown clear live
 geographic context. One `LocalGeography` owns the cache directory; uninstall stops
 services before moving its files to Trash. The location-sharing disclosure covers
-the approximate-area and retention implications in all seven interface languages.
+the approximate-area and retention implications in all interface languages.
 
 Integration model tests cover delayed stationary enrichment after silence,
 coalesced phases, older decisions overlapping newer events, unchanged references,

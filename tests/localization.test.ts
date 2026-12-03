@@ -10,10 +10,10 @@ import localeCases from './fixtures/locale-resolution.json' with { type: 'json' 
 import { localeMetadata, type Language } from '../src/localization-catalogs.ts';
 
 test('locale metadata controls selection, names and speech locale without changing legacy fallback', () => {
-  assert.deepEqual(supportedLanguages, ['ja', 'en', 'ko', 'zh-Hant', 'zh-Hans', 'fr', 'de']);
+  assert.deepEqual(supportedLanguages, ['ja', 'en', 'ko', 'zh-Hant', 'zh-Hans', 'fr', 'de', 'it', 'es']);
   assert.equal(languageName('ko'), '한국어');
   for (const locale of ['ko', 'ko-KR', 'KO-kr', 'ko_KR']) assert.equal(chooseLanguage(locale, 'auto'), 'ko');
-  for (const locale of ['ar', '', 'es-MX', 'kok-IN', 'korean']) assert.equal(chooseLanguage(locale), 'en');
+  for (const locale of ['ar', '', 'da-DK', 'kok-IN', 'korean']) assert.equal(chooseLanguage(locale), 'en');
   assert.equal(chooseLanguage('ko-KR', 'ja'), 'ja');
   assert.equal(chooseLanguage('ja-JP', 'ko'), 'ko');
   assert.equal(chooseLanguage('ko-KR', 'invalid'), 'ko');
@@ -42,8 +42,8 @@ test('every language persists through native restore without changing unrelated 
 });
 
 test('new languages render app labels without rewriting user text or literal parameters', () => {
-  const text = '繁體 简体 français Deutsch {count} $&', reply = 'Reply / 回覆';
-  for (const locale of ['zh-Hant', 'zh-Hans', 'fr', 'de'] as Language[]) {
+  const text = '繁體 简体 français Deutsch ¿El pingüino? ¡Mañana! Caffè in città {count} $&', reply = 'Reply / 回覆';
+  for (const locale of ['zh-Hant', 'zh-Hans', 'fr', 'de', 'it', 'es'] as Language[]) {
     setLanguage(locale);
     assert.equal(conversationText({id: '1', text, reply, status: 'replied'}), `${t('even.you')}: ${text}\n\nDot: ${reply}`);
     assert.ok(t('even.host_processing', {host: '{angle} $&'}).includes('{angle} $&'));
@@ -55,7 +55,7 @@ test('new languages render app labels without rewriting user text or literal par
 });
 
 test('new scripts and accented text preserve content within the HUD width budget', () => {
-  for (const text of ['繁體中文：連線已恢復，請繼續說話。', '简体中文：连接已恢复，请继续说话。', 'Connexion rétablie. Vous pouvez parler à nouveau. ', 'Verbindung wiederhergestellt. Ändern Sie Ihre Einstellungen. ']) {
+  for (const text of ['繁體中文：連線已恢復，請繼續說話。', '简体中文：连接已恢复，请继续说话。', 'Connexion rétablie. Vous pouvez parler à nouveau. ', 'Verbindung wiederhergestellt. Ändern Sie Ihre Einstellungen. ', 'Il caffè è già pronto in città. ', '¿El pingüino? ¡Mañana estará aquí! ']) {
     const original = text.repeat(12), wrapped = wrapHudText(original);
     assert.equal(wrapped.replaceAll('\n', ''), original);
     for (const line of wrapped.split('\n')) assert.ok(getTextWidth(line) <= HUD_BODY_TEXT_WIDTH);

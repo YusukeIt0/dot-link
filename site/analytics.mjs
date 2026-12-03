@@ -7,7 +7,7 @@ const origin = 'https://yusukeit0.github.io';
 const languagePaths = new Map([
   ['/dot-link/', 'en'], ['/dot-link/ja/', 'ja'], ['/dot-link/zh-Hant/', 'zh-Hant'],
   ['/dot-link/zh-Hans/', 'zh-Hans'], ['/dot-link/ko/', 'ko'], ['/dot-link/ar/', 'ar'],
-  ['/dot-link/fr/', 'fr'], ['/dot-link/de/', 'de'],
+  ['/dot-link/fr/', 'fr'], ['/dot-link/de/', 'de'], ['/dot-link/it/', 'it'], ['/dot-link/es/', 'es'],
 ]);
 const denied = { analytics_storage: 'denied', ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied' };
 const siteLanguages = Object.freeze([...languagePaths.values()]);
