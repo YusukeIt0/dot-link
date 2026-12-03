@@ -39,6 +39,7 @@
 | **Recent places** | Conversation and memory | Recorded locations and nearby places |
 | **Weather** | Forecast on request | Location-linked forecasts and optional nearby rain estimates |
 | **Health** | What you share | Polar data for context-aware suggestions |
+| **Indoor conditions** | What you describe | Available readings from linked SwitchBot devices |
 | **Historical context** | Conversation and memory | Past real-world context informs present decisions |
 | **Proactive help** | Conversation and connected context | Real-world context too |
 
@@ -55,7 +56,7 @@ Dot Link does more than retrieve data. Your Dot can choose and combine relevant 
 
 ## What Dot can understand
 
-Choose what to share in the iPhone companion's **Sharing settings**. These features are optional; walking and terrain, recent-place history, weather, and health each have a separate sharing control.
+Choose which sources to share in the iPhone companion's **Sharing settings**.
 
 - **Your location and surroundings:** share your location as you move, with nearby streets, paths and places.
 - **Walking routes:** ask about a destination and get estimated walking routes and travel times.
@@ -63,6 +64,7 @@ Choose what to share in the iPhone companion's **Sharing settings**. These featu
 - **Recent places:** let Dot refer to recorded movement and places. The default history period is seven days.
 - **Weather:** get forecasts for temperature, humidity and precipitation at your shared location or a place you ask about. With Mac 0.5.0 and Even 0.4.1, turning on **Weather context** also shares nearby satellite rain estimates. If you already share forecasts only, you can include nearby rain when the companion asks or later in **Sharing settings → Weather context**.
 - **Health:** let Dot use shared Polar sleep, activity, heart rate, and recovery data to make more context-aware suggestions. Connect Polar in the Mac app's **Healthcare settings**, then turn on **Health context** in your Even companion.
+- **SwitchBot:** connect your account in Mac 0.5.17 or later, then turn on **SwitchBot** in Even 0.4.15 or later. Dot can combine available readings with context such as the weather and operate supported devices when you ask, accept a suggestion, or give it a standing instruction. [SwitchBot setup and sharing](docs/setup.md#optional-switchbot-context)
 
 See [location and history setup](docs/setup.md#location-sharing), [weather setup](docs/setup.md#optional-weather-context), and [Polar health setup](docs/setup.md#polar-health-context) for sharing controls and compatible versions.
 
