@@ -4,9 +4,12 @@ Version history describes app changes. Check Even Hub for the version currently 
 
 Even Hub accepts at most 500 characters of change notes, including the review note.
 
-## Unreleased
+## 0.4.16
 
 - Added Italiano and Español to the phone interface and glasses status messages.
+- Added SwitchBot to Sharing settings. With Mac 0.5.17 or later, turn it on to let Dot use readings from your linked devices and operate supported devices when you ask or under a standing instruction.
+
+Review note: The `location` permission is used for optional phone location sharing via the Even SDK (`startAppLocationUpdates()` and `getAppLocation()`).
 
 ## 0.4.15
 
