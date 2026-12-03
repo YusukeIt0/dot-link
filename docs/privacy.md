@@ -40,7 +40,10 @@ and connects directly to the SwitchBot cloud. SwitchBot receives the account
 credentials needed for authentication (the token and a per-request signature),
 the Mac’s outgoing IP address, the requested device identifier when applicable,
 and the command and parameters when operating a device. The signing secret
-stays on the Mac.
+stays on the Mac. With saved credentials, the Mac checks the connection by
+requesting the device list when the SwitchBot settings page opens, credentials
+are saved or **Check access** is selected. This check can run while sharing is
+off. It neither sends the list to Dot nor changes the companion’s sharing setting.
 
 Turning SwitchBot sharing on lets the existing Dot retrieve device names,
 types, supported capabilities and permitted status fields. It also permits

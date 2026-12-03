@@ -3,7 +3,7 @@ import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs
 import { join } from 'node:path';
 
 const uuid = /^[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}$/;
-const validField = (value: unknown): value is string =>
+export const validSwitchBotCredentialField = (value: unknown): value is string =>
   typeof value === 'string' && /^[\x21-\x7E]{1,1024}$/.test(value);
 
 export interface SwitchBotLogin { token: string; secret: string; generation: string }
@@ -29,7 +29,7 @@ export function switchBotCredentials(executable?: string): () => Promise<SwitchB
       if (error) { resolve(undefined); return; }
       try {
         const pair = JSON.parse(stdout);
-        if (pair.status === 'ok' && validField(pair.token) && validField(pair.secret) &&
+        if (pair.status === 'ok' && validSwitchBotCredentialField(pair.token) && validSwitchBotCredentialField(pair.secret) &&
             typeof pair.generation === 'string' && uuid.test(pair.generation)) {
           resolve({token: pair.token, secret: pair.secret, generation: pair.generation}); return;
         }

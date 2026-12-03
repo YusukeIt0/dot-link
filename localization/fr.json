@@ -302,6 +302,7 @@
   "mac.switchbot_uninstall_failed": "La désinstallation a été interrompue, car les identifiants SwitchBot n’ont pas pu être supprimés. Réessayez de désinstaller Dot Link.",
   "mac.switchbot_key_error": "Vérifiez les deux champs et l’accès au trousseau du Mac, puis réessayez.",
   "mac.switchbot_invalid_fields": "Saisissez le Token et la Secret Key tels qu’ils apparaissent dans SwitchBot, sans espaces ni sauts de ligne.",
+  "mac.switchbot_connection_unavailable": "Impossible de vérifier la connexion",
   "mac.api_key": "Clé API",
   "mac.your_api_usage_charges_apply": "Les frais d’utilisation de l’API sont à votre charge.",
   "mac.if_a_keychain_access_dialog_appears_for_dot_link_choose_always_allow": "Si une demande d’accès au trousseau apparaît pour Dot Link, choisissez Toujours autoriser.",

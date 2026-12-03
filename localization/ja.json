@@ -302,6 +302,7 @@
   "mac.switchbot_uninstall_failed": "SwitchBotの認証情報を削除できなかったため、アンインストールを中止しました。もう一度Dot Linkのアンインストールを実行してください。",
   "mac.switchbot_key_error": "入力した2つの値とMacのキーチェーンへのアクセス権を確認して、もう一度お試しください。",
   "mac.switchbot_invalid_fields": "SwitchBotに表示されたTokenとSecret Keyを両方入力してください。空白や改行は含めないでください。",
+  "mac.switchbot_connection_unavailable": "接続を確認できません",
   "mac.api_key": "APIキー",
   "mac.your_api_usage_charges_apply": "ご自身のAPI料金がかかります。",
   "mac.if_a_keychain_access_dialog_appears_for_dot_link_choose_always_allow": "Dot Linkのキーチェーン確認画面が表示されたら「常に許可」を選択してください。",

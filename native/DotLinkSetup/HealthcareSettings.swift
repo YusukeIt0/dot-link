@@ -42,8 +42,8 @@ extension SetupApp {
         let checking = status == "loading" || status == "connecting"
         let statusIcon = connected ? "checkmark.circle.fill" : checking ? "arrow.triangle.2.circlepath" : "exclamationmark.circle"
         let statusColor: NSColor = connected ? .systemGreen : checking ? .secondaryLabelColor : .systemOrange
-        let statusRow = NSStackView(views: [symbol(statusIcon, size: 13, color: statusColor), label(tr(statusKey), size: 12, bold: true)])
-        statusRow.orientation = .horizontal; statusRow.alignment = .centerY; statusRow.spacing = 4
+        let statusRow = connectionStatusRow(icon: symbol(statusIcon, size: 13, color: statusColor),
+                                            text: label(tr(statusKey), size: 12, bold: true))
         body.addArrangedSubview(statusRow)
         statusRow.widthAnchor.constraint(equalTo: body.widthAnchor, constant: -36).isActive = true
         func action(_ key: String, _ handler: @escaping () -> Void) {

@@ -48,7 +48,10 @@ final class SetupApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var showingSpeechOutput = false
     var showingHealthcare = false
     var switchBotSettings: SwitchBotSettings? {
-        willSet { switchBotSettings?.clearFields() }
+        willSet {
+            switchBotSettings?.stopChecking()
+            switchBotSettings?.clearFields()
+        }
     }
     var healthState: [String: Any] = [:]
     var healthClientField: NSTextField?
@@ -219,6 +222,7 @@ final class SetupApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc func menuCheckUpdate() { appUpdater?.check() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     func windowShouldClose(_ sender: NSWindow) -> Bool {
+        switchBotSettings?.stopChecking()
         switchBotSettings?.clearFields()
         sender.orderOut(nil)
         return false
@@ -227,7 +231,11 @@ final class SetupApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         guard window != nil else { return true }
         showWindow(); return false
     }
-    @objc func showWindow() { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
+    @objc func showWindow() {
+        if !window.isVisible { switchBotSettings?.verifyConnection(using: payload) }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
     @objc func showHome() {
         switchBotSettings = nil
         showingNotifications = false; showingPairing = false; showingDetails = false; showingSpeech = false; showingSpeechOutput = false; showingHealthcare = false; pairingCode = nil; pairingExpiry = 0
@@ -402,6 +410,13 @@ final class SetupApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         v.contentTintColor = color; v.imageScaling = .scaleProportionallyDown
         v.widthAnchor.constraint(equalToConstant: size + 8).isActive = true; v.heightAnchor.constraint(equalToConstant: size + 8).isActive = true
         return v
+    }
+    func connectionStatusRow(icon: NSImageView, text: NSTextField) -> NSStackView {
+        let row = NSStackView(views: [icon, text])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 4
+        return row
     }
     func statusCard(_ name: String, symbol icon: String, detail: String, status: String, statusIcon: String, color: NSColor, help: String) {
         let content = NSStackView(); content.orientation = .horizontal; content.alignment = .centerY; content.spacing = 14

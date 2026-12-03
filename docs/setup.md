@@ -329,11 +329,17 @@ nearby summaries to be saved for the selected period. [Weather sources and priva
 
 ## Optional SwitchBot context
 
-In the Mac app, open **Connections → SwitchBot**. This screen shows whether
-credentials are saved. Enter the values from the developer options in your
-SwitchBot app in the **Token** and **Secret Key** fields, then choose **Save**.
-Saving or replacing credentials leaves sharing off. If a change is interrupted,
-choose **Check access** on the same screen to recover the saved credentials.
+In the Mac app, open **Connections → SwitchBot**. Enter the values from the
+developer options in your SwitchBot app in the **Token** and **Secret Key**
+fields, then choose **Save**. Saving or replacing credentials leaves sharing
+off. With credentials saved, the Mac requests the device list directly from
+SwitchBot when you open this page, save credentials or choose **Check access**.
+The page shows **Not connected** before setup, **Connected** after a successful
+check, and **Couldn’t verify the connection** if the Mac cannot confirm access.
+The check does not share the list with Dot or change the Even companion’s
+sharing setting.
+If a credential change is interrupted, choose **Check access** to recover the
+saved credentials.
 Use **Back to connection** to return to the connection settings.
 [SwitchBot credential guide](https://support.switch-bot.com/hc/en-us/articles/12822710195351)
 

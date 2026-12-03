@@ -302,6 +302,7 @@
   "mac.switchbot_uninstall_failed": "無法刪除 SwitchBot 憑證，已停止解除安裝。請再試一次解除安裝 Dot Link。",
   "mac.switchbot_key_error": "請檢查兩項輸入內容與 Mac 鑰匙圈的存取權限，然後再試一次。",
   "mac.switchbot_invalid_fields": "請輸入 SwitchBot 中顯示的 Token 和 Secret Key，兩項都要填寫，請勿加入空格或換行。",
+  "mac.switchbot_connection_unavailable": "無法確認連線",
   "mac.api_key": "API 金鑰",
   "mac.your_api_usage_charges_apply": "API 使用費用由您負擔。",
   "mac.if_a_keychain_access_dialog_appears_for_dot_link_choose_always_allow": "若出現 Dot Link 的鑰匙圈存取對話框，請選擇「永遠允許」。",

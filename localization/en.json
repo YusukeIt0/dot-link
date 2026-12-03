@@ -302,6 +302,7 @@
   "mac.switchbot_uninstall_failed": "Uninstall stopped because the SwitchBot credentials could not be removed. Try uninstalling Dot Link again.",
   "mac.switchbot_key_error": "Check both fields and access to your Mac keychain, then try again.",
   "mac.switchbot_invalid_fields": "Enter both the Token and Secret Key as shown in SwitchBot, without spaces or line breaks.",
+  "mac.switchbot_connection_unavailable": "Couldn’t verify the connection",
   "mac.api_key": "API key",
   "mac.your_api_usage_charges_apply": "Your API usage charges apply.",
   "mac.if_a_keychain_access_dialog_appears_for_dot_link_choose_always_allow": "If a Keychain access dialog appears for Dot Link, choose Always Allow.",

@@ -36,17 +36,26 @@ struct SwitchBotCredentials {
         if unlink(path) != 0 && errno != ENOENT { throw POSIXError(.EIO) }
     }
 
+    func matchesGeneration(_ generation: String, in directory: URL) throws -> Bool {
+        let fd = open(directory.appendingPathComponent("switchbot-generation").path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard fd >= 0 else {
+            if errno == ENOENT { return false }
+            throw POSIXError(.EIO)
+        }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { throw POSIXError(.EIO) }
+        guard info.st_size == 36 else { return false }
+        return try handle.read(upToCount: 37) == Data(generation.utf8)
+    }
+
     func authorize(in directory: URL) -> String {
         let login = read(interactive: true)
         guard let token = login["token"], let secret = login["secret"], let generation = login["generation"]
         else { return login["status"] ?? "unavailable" }
-        let fd = open(directory.appendingPathComponent("switchbot-generation").path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
-        if fd >= 0 {
-            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-            var info = stat()
-            guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return "unavailable" }
-            if info.st_size == 36, (try? handle.read(upToCount: 37)) == Data(generation.utf8) { return "ok" }
-        } else if errno != ENOENT { return "unavailable" }
+        do {
+            if try matchesGeneration(generation, in: directory) { return "ok" }
+        } catch { return "unavailable" }
         // An interrupted change may have revoked this generation while the relay was offline.
         // Re-save the pair under a fresh generation so its old sharing grant stays revoked.
         let result = save(token: token, secret: secret, in: directory)
