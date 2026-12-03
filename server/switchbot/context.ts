@@ -46,6 +46,7 @@ const messages: Record<string, string> = {
   SWITCHBOT_RATE_LIMITED: 'SwitchBot rate-limited this request. Wait before reading again.',
   SWITCHBOT_OFFLINE: 'The device is reported offline.',
   SWITCHBOT_HUB_OFFLINE: 'The hub is reported offline.',
+  SWITCHBOT_DEVICE_NOT_FOUND: 'SwitchBot could not find this device in the connected account.',
   SWITCHBOT_UNSUPPORTED: 'This device does not support the requested operation.',
   SWITCHBOT_INVALID_PARAMETER: 'The parameter does not match the supported operation.',
   SWITCHBOT_INVALID_RESPONSE: 'SwitchBot returned an unusable response.',

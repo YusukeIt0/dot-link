@@ -111,7 +111,7 @@ test('classifies provider failures without leaking bodies, headers or retrying w
   const api = new SwitchBotProvider(key, async () => { requests++; return response(); });
   const [, bulb] = await api.list();
   for (const [status, code, expected] of [
-    [200,161,'SWITCHBOT_OFFLINE'], [200,171,'SWITCHBOT_HUB_OFFLINE'], [200,160,'SWITCHBOT_UNSUPPORTED'],
+    [200,161,'SWITCHBOT_OFFLINE'], [200,171,'SWITCHBOT_HUB_OFFLINE'], [200,160,'SWITCHBOT_UNSUPPORTED'], [200,152,'SWITCHBOT_DEVICE_NOT_FOUND'],
     [401,0,'SWITCHBOT_ACCESS_OR_QUOTA'], [429,0,'SWITCHBOT_RATE_LIMITED'], [500,0,'SWITCHBOT_COMMAND_UNCERTAIN'],
   ] as const) {
     response = () => Response.json({statusCode: code, message:'private details'}, {status});
@@ -121,7 +121,7 @@ test('classifies provider failures without leaking bodies, headers or retrying w
   await assert.rejects(api.command(bulb,'turnOff'), /SWITCHBOT_COMMAND_UNCERTAIN/);
   response = () => new Response('unexpected');
   await assert.rejects(api.command(bulb,'turnOff'), /SWITCHBOT_COMMAND_UNCERTAIN/);
-  assert.equal(requests, 9);
+  assert.equal(requests, 10);
 });
 
 test('structured device-specific parameters reach the provider as validated objects', async () => {

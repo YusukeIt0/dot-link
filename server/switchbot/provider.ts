@@ -14,7 +14,7 @@ export interface SwitchBotDevice {
 }
 
 type ErrorCode = 'SWITCHBOT_ACCESS_OR_QUOTA' | 'SWITCHBOT_RATE_LIMITED' | 'SWITCHBOT_OFFLINE' |
-  'SWITCHBOT_HUB_OFFLINE' | 'SWITCHBOT_UNSUPPORTED' | 'SWITCHBOT_INVALID_PARAMETER' |
+  'SWITCHBOT_HUB_OFFLINE' | 'SWITCHBOT_DEVICE_NOT_FOUND' | 'SWITCHBOT_UNSUPPORTED' | 'SWITCHBOT_INVALID_PARAMETER' |
   'SWITCHBOT_INVALID_RESPONSE' | 'SWITCHBOT_UNAVAILABLE' | 'SWITCHBOT_COMMAND_UNCERTAIN';
 
 export class SwitchBotProviderError extends Error {
@@ -97,7 +97,8 @@ export class SwitchBotProvider {
     }
     switch (result.statusCode) {
       case 100: return result.body;
-      case 151: case 152: case 160: throw new SwitchBotProviderError('SWITCHBOT_UNSUPPORTED');
+      case 151: case 160: throw new SwitchBotProviderError('SWITCHBOT_UNSUPPORTED');
+      case 152: throw new SwitchBotProviderError('SWITCHBOT_DEVICE_NOT_FOUND');
       case 161: throw new SwitchBotProviderError('SWITCHBOT_OFFLINE');
       case 171: throw new SwitchBotProviderError('SWITCHBOT_HUB_OFFLINE');
       default: throw new SwitchBotProviderError(command ? 'SWITCHBOT_COMMAND_UNCERTAIN' : 'SWITCHBOT_UNAVAILABLE');
