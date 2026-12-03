@@ -78,23 +78,31 @@ test('paired companion controls SwitchBot reads and commands on the existing MCP
   assert.equal((await tool('get_switchbot_context', {})).data.reason, 'switchbot_access_changed');
   assert.equal(activity.length, 0);
 
-  await setting.set('observe');
+  const legacy = await phone('/api/switchbot', {
+    protocol: 1, epoch: (await phone('/api/status')).json.switchbotEpoch, enabled: true, operations: false,
+  });
+  assert.equal(legacy.code, 200);
+  assert.equal(legacy.json.switchbotEnabled, false);
+  assert.equal(legacy.json.switchbotOperations, false);
+  assert.equal((await tool('get_switchbot_context', {})).data.reason, 'switchbot_access_changed');
+  assert.equal(activity.length, 0);
+
+  setting.receive(legacy.json);
+  await setting.set(true);
   const list = await tool('get_switchbot_context', {});
   const observation = await tool('get_switchbot_context', {device_ref: list.devices[0].device_ref});
   assert.deepEqual(observation.state, {temperature: 24, humidity: 55});
-  assert.equal((await tool('operate_switchbot_device', {device_ref: list.devices[1].device_ref,
-    command: 'turnOn'})).data.reason, 'switchbot_control_disabled');
+  assert.equal(list.operations_enabled, true);
+  assert.equal(activity.some(line => line.startsWith('POST')), false);
   const decision = await tool('respond_to_context', {...observation.response_context.arguments, disposition: 'silent'});
   assert.equal(decision.disposition, 'silent');
 
-  await setting.set('operate');
-  const grant = await tool('get_switchbot_context', {});
-  const command = {device_ref: grant.devices[1].device_ref, command: 'turnOn'};
+  const command = {device_ref: list.devices[1].device_ref, command: 'turnOn'};
   assert.equal((await tool('operate_switchbot_device', command)).physical_execution, 'unverified');
   assert.equal((await tool('operate_switchbot_device', command)).status, 'accepted');
   assert.deepEqual(activity.filter(line => line.startsWith('POST')), ['POST /v1.1/devices/blind-1/commands']);
 
-  await setting.set('off');
+  await setting.set(false);
   const calls = activity.length;
   assert.equal((await tool('get_switchbot_context', {})).data.reason, 'switchbot_access_changed');
   assert.equal((await tool('operate_switchbot_device', command)).data.reason, 'switchbot_access_changed');

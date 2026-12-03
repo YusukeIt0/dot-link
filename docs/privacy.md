@@ -35,18 +35,19 @@ New shared Mac notifications include an opaque receipt for their verified Dot su
 ## Optional SwitchBot context
 
 Sharing starts off. The Mac stores the household’s SwitchBot Token and Secret
-in Keychain. The paired companion sets the sharing mode. The Mac signs requests
+in Keychain. The paired companion controls sharing. The Mac signs requests
 and connects directly to the SwitchBot cloud. SwitchBot receives the account
 credentials needed for authentication (the token and a per-request signature),
 the Mac’s outgoing IP address, the requested device identifier when applicable,
 and the command and parameters when operating a device. The signing secret
 stays on the Mac.
 
-With state sharing enabled, the existing Dot can retrieve device names, types,
-supported capabilities and permitted status fields. No separate SwitchBot
-observation history is kept by Dot Link. The device-control setting adds
-permission to send supported operations under the owner’s current or standing
-instructions. Dot interprets those instructions in its existing conversation.
+Turning SwitchBot sharing on lets the existing Dot retrieve device names,
+types, supported capabilities and permitted status fields. It also permits
+supported operations when the owner requests them, accepts a suggestion or
+gives a standing instruction. Dot interprets those instructions in its existing
+conversation. Dot Link keeps no separate history of SwitchBot observations.
+An earlier state-only grant is turned off when the Mac updates.
 Switching off stops subsequent access after the Mac acknowledges the change.
 An operation already sent can still take effect, and earlier conversations can
 retain information already shared. Replacing or removing the credentials ends

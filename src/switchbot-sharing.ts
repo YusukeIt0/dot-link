@@ -6,8 +6,6 @@ export interface SwitchBotStatus {
   switchbotOperations?: boolean;
 }
 
-export type SwitchBotMode = 'off' | 'observe' | 'operate';
-
 interface Options {
   target(): string | undefined;
   api(input: unknown): Promise<unknown>;
@@ -40,10 +38,11 @@ export class SwitchBotSharing {
     const supported = !!this.target && this.target === this.options.target() &&
       (this.options.now ?? Date.now)() - this.seenAt < 45_000 &&
       current.switchbotProtocol === 1 && typeof current.switchbotEpoch === 'string';
-    const mode: SwitchBotMode = current.switchbotEnabled ? (current.switchbotOperations ? 'operate' : 'observe') : 'off';
-    return { supported, mode, configured: current.switchbotConfigured === true, pending: this.pending, failed: this.failed };
+    const enabled = current.switchbotEnabled === true;
+    const previousReadOnly = enabled && current.switchbotOperations !== true;
+    return { supported, enabled, previousReadOnly, configured: current.switchbotConfigured === true, pending: this.pending, failed: this.failed };
   }
-  async set(mode: SwitchBotMode) {
+  async set(enabled: boolean) {
     if (this.pending) return;
     const target = this.target;
     this.failed = false;
@@ -53,7 +52,7 @@ export class SwitchBotSharing {
     try {
       const result = await this.options.api({
         protocol: 1, epoch: this.current.switchbotEpoch,
-        enabled: mode !== 'off', operations: mode === 'operate',
+        enabled, operations: enabled,
       });
       if (target === this.options.target()) this.receive(result as SwitchBotStatus);
     } catch {

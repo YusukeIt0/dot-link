@@ -2,6 +2,7 @@ import AppKit
 
 extension SetupApp {
     @objc func menuHealthcare() {
+        switchBotSettings = nil
         showingNotifications = false; showingPairing = false; showingDetails = false; showingSpeech = false; showingSpeechOutput = false
         showingHealthcare = true; messageRecord = nil; render(); showWindow()
         perform("health", input: ["action":"status"])

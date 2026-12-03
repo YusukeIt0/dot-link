@@ -78,7 +78,11 @@ export class SwitchBotContext {
       const stat = lstatSync(path, {throwIfNoEntry: false});
       if (stat) {
         if (!stat.isFile() || stat.size > 2048) throw new Error();
-        this.consent = consentSchema.parse(JSON.parse(readFileSync(path, 'utf8')));
+        const saved = consentSchema.parse(JSON.parse(readFileSync(path, 'utf8')));
+        // Earlier companions could grant observations alone. Stop that grant
+        // until the owner explicitly shares again under the combined setting.
+        if (saved.enabled && !saved.operations) this.save(stopped);
+        else this.consent = saved;
       }
     } catch { this.storageAvailable = false; }
   }
@@ -123,7 +127,7 @@ export class SwitchBotContext {
     }
   }
   private current(lease: Lease) {
-    return this.consent === lease && !this.closed && this.storageAvailable &&
+    return lease.operations && this.consent === lease && !this.closed && this.storageAvailable &&
       this.options.generation() === lease.generation && this.options.ownerAuthorized(lease.owner);
   }
   private check(lease: Lease) {
@@ -135,7 +139,7 @@ export class SwitchBotContext {
     const enabled = owns && this.consent.enabled && this.current(this.consent);
     return {switchbotProtocol: 1, switchbotEpoch: owns && this.storageAvailable && !this.closed ? this.epoch : null,
       switchbotConfigured: owns && !!this.options.generation(), switchbotEnabled: enabled,
-      switchbotOperations: enabled && this.consent.enabled && this.consent.operations};
+      switchbotOperations: enabled};
   }
   async control(raw: unknown, owner: string) {
     const p = controls.safeParse(raw);
@@ -145,10 +149,9 @@ export class SwitchBotContext {
       if (!ownerId.safeParse(owner).success || epoch !== this.status(owner).switchbotEpoch) throw unavailable();
     };
     authorize();
-    if (!enabled) {
+    // A legacy request for observations alone may only reduce access.
+    if (!enabled || !operations) {
       this.save(stopped);
-    } else if (this.consent.enabled && !operations) {
-      this.save({...this.consent, operations: false});
     } else {
       const generation = this.options.generation();
       if (!generation) throw credentialsUnavailable();
@@ -239,10 +242,10 @@ export class SwitchBotContext {
         const device_ref = randomUUID();
         this.devices.set(device_ref, {owner: lease.owner, device, lease, expires});
         return {device_ref, name: device.name, type: device.type, kind: device.kind, readable: device.readable,
-          observable_fields: device.statusFields ?? [], status_note: device.statusNote, operations: lease.operations ? device.operations : []};
+          observable_fields: device.statusFields ?? [], status_note: device.statusNote, operations: device.operations};
       });
       while (this.devices.size > 4096) this.devices.delete(this.devices.keys().next().value!);
-      return {status: 'available', source: 'SwitchBot', devices, operations_enabled: lease.operations,
+      return {status: 'available', source: 'SwitchBot', devices, operations_enabled: true,
         retrieved_at: new Date(this.now()).toISOString(), response_context: this.registerReceipt(lease)};
     } catch (error) { this.providerError(error, lease); }
   }
@@ -251,7 +254,6 @@ export class SwitchBotContext {
     if (!p.success) throw invalid();
     const {device_ref, command, parameter} = p.data;
     const lease = this.lease();
-    if (!lease.operations) throw new ToolRejection('switchbot_control_disabled', 'Device operations are off in Sharing settings.');
     const read = this.deviceRef(device_ref, lease);
     if (read.attempt) {
       if (read.attempt.command !== command || read.attempt.parameter !== parameter) {

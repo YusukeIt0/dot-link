@@ -63,7 +63,7 @@ Choose what to share in the iPhone companion's **Sharing settings**. These featu
 - **Recent places:** let Dot refer to recorded movement and places. The default history period is seven days.
 - **Weather:** get forecasts for temperature, humidity and precipitation at your shared location or a place you ask about. With Mac 0.5.0 and Even 0.4.1, turning on **Weather context** also shares nearby satellite rain estimates. If you already share forecasts only, you can include nearby rain when the companion asks or later in **Sharing settings → Weather context**.
 - **Health:** let Dot use shared Polar sleep, activity, heart rate, and recovery data to make more context-aware suggestions. Connect Polar in the Mac app's **Healthcare settings**, then turn on **Health context** in your Even companion.
-- **SwitchBot (development builds):** share the states available from your linked devices as one source of indoor context. You can also allow Dot to operate supported devices when you ask or under an instruction you have already given it. [SwitchBot setup and sharing controls](docs/setup.md#optional-switchbot-context)
+- **SwitchBot (development builds):** turn sharing on to let Dot use the states of your linked devices as one source of indoor context and operate supported devices when you ask or under an instruction you have already given it. [SwitchBot setup and sharing controls](docs/setup.md#optional-switchbot-context)
 
 See [location and history setup](docs/setup.md#location-sharing), [weather setup](docs/setup.md#optional-weather-context), and [Polar health setup](docs/setup.md#polar-health-context) for sharing controls and compatible versions.
 

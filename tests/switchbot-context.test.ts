@@ -1,7 +1,7 @@
 import test, {type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { SwitchBotContext } from '../server/switchbot/context.ts';
@@ -14,10 +14,10 @@ const meter: SwitchBotDevice = {id: 'SAMPLE-A', name: 'Hall', type: 'Meter', kin
 const curtain: SwitchBotDevice = {id: 'SAMPLE-B', name: 'Study', type: 'Curtain', kind: 'physical', readable: true,
   operations: [{command: 'turnOn', parameter: 'default'}, {command: 'turnOff', parameter: 'default'}]};
 
-function fixture(t: TestContext, request?: typeof fetch) {
+function fixture(t: TestContext, request?: typeof fetch, filename = 'consent.json') {
   const dir = mkdtempSync(join(tmpdir(), 'switchbot-context-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
-  const path = join(dir, 'consent.json');
+  const path = join(dir, filename);
   let generation: string | undefined = randomUUID(), authorized = true, revoked = false, now = 0;
   const provider = {
     list: async (): Promise<SwitchBotDevice[]> => [meter, curtain],
@@ -38,25 +38,26 @@ function fixture(t: TestContext, request?: typeof fetch) {
     return result;
   }
   return {context, control, catalog, provider, lock: () => {locked = true;}, restart: () => new SwitchBotContext(path, options),
+    seedReadOnly: () => writeFileSync(path, JSON.stringify({version: 1, enabled: true, owner, generation, operations: false})),
     recorded: () => readFileSync(path, 'utf8'), rotate: () => {generation = randomUUID();},
     expired: () => {authorized = false;}, revoke: () => {revoked = true;},
     removeKey: () => {generation = undefined;}, advance: () => {now += 5 * 60_000;}};
 }
 
-test('sharing defaults off, discovers this account, separates reads from commands, and persists consent alone', async t => {
+test('sharing defaults off, exposes only supported operations, and persists consent alone', async t => {
   const f = fixture(t);
   let lists = 0;
   f.provider.list = async () => {lists++; return [meter, curtain];};
   await assert.rejects(f.context.read({}), {reason: 'switchbot_access_changed'});
   assert.equal(lists, 0);
-  await f.control(true, false);
+  await f.control(true, true);
   const listing = await f.catalog();
   assert.equal(lists, 1);
-  assert.deepEqual(listing.devices!.map(d => [d.name, d.operations.length]), [['Hall',0], ['Study',0]]);
+  assert.deepEqual(listing.devices!.map(d => [d.name, d.operations.length]), [['Hall',0], ['Study',2]]);
   assert.doesNotMatch(JSON.stringify(listing), /SAMPLE-|synthetic-/);
   const target = listing.devices![0].device_ref;
   assert.equal((await f.context.read({device_ref: target}))?.state?.temperature, 24);
-  await assert.rejects(f.context.operate({device_ref: target, command: 'turnOn'}), {reason: 'switchbot_control_disabled'});
+  await assert.rejects(f.context.operate({device_ref: target, command: 'turnOn'}), {reason: 'switchbot_unsupported'});
   assert.equal(f.context.status(other).switchbotEpoch, null);
   assert.doesNotMatch(f.recorded(), /Study|Hall|SAMPLE-|synthetic-|temperature/);
   assert.equal(f.restart().status(owner).switchbotEnabled, true);
@@ -64,7 +65,39 @@ test('sharing defaults off, discovers this account, separates reads from command
   await assert.rejects(f.context.read({device_ref: target}), {reason: 'switchbot_reference_expired'});
   f.removeKey();
   assert.equal(f.context.status(owner).switchbotEnabled, false);
-  await assert.rejects(f.control(true, false), {reason: 'switchbot_credentials_unavailable'});
+  await assert.rejects(f.control(true, true), {reason: 'switchbot_credentials_unavailable'});
+});
+
+test('a saved read-only grant is durably stopped until the owner enables combined sharing', async t => {
+  const f = fixture(t);
+  f.seedReadOnly();
+  const updated = f.restart();
+  const settings = updated.status(owner);
+  assert.equal(settings.switchbotConfigured, true);
+  assert.equal(settings.switchbotEnabled, false);
+  assert.equal(settings.switchbotOperations, false);
+  assert.deepEqual(JSON.parse(f.recorded()), {version: 1, enabled: false});
+  await assert.rejects(updated.read({}), {reason: 'switchbot_access_changed'});
+  await assert.rejects(updated.operate({device_ref: randomUUID(), command: 'turnOn'}), {reason: 'switchbot_access_changed'});
+  assert.equal(f.restart().status(owner).switchbotEnabled, false);
+  const resumed = await updated.control({protocol: 1, epoch: settings.switchbotEpoch, enabled: true, operations: true}, owner);
+  assert.equal(resumed.switchbotEnabled, true);
+  assert.equal(resumed.switchbotOperations, true);
+  assert.equal(f.restart().status(owner).switchbotOperations, true);
+});
+
+test('a failed migration leaves the old read-only record unusable', async t => {
+  // The original filename fits on disk, but its atomic temporary filename cannot.
+  const f = fixture(t, undefined, 'c'.repeat(250));
+  f.seedReadOnly();
+  const updated = f.restart();
+  const settings = updated.status(owner);
+  assert.equal(settings.switchbotEpoch, null);
+  assert.equal(settings.switchbotEnabled, false);
+  assert.equal(settings.switchbotOperations, false);
+  await assert.rejects(updated.read({}), {reason: 'switchbot_access_changed'});
+  await assert.rejects(updated.operate({device_ref: randomUUID(), command: 'turnOn'}), {reason: 'switchbot_access_changed'});
+  assert.equal(JSON.parse(f.recorded()).operations, false);
 });
 
 test('each discovery reference permits one operation including concurrent or uncertain retries and cannot be replayed after restart', async t => {
@@ -173,7 +206,7 @@ for (const stop of ['disable', 'disable-operations', 'expire', 'rotate', 'revoke
 
 test('combined context rechecks SwitchBot before sending, binds owners and suppresses recall after revocation', async t => {
   const f = fixture(t);
-  await f.control(true, false);
+  await f.control(true, true);
   const receipt = (await f.catalog()).response_context.arguments;
   const announcement = {...receipt, disposition: 'announce', text: 'An indoor observation.', activity_id: 'fixture-instance'};
   let recalled: (() => boolean) | undefined;
@@ -205,7 +238,7 @@ test('an open settings form cannot enable a changed account, and a replacement a
   assert.equal(oldRead.recallAllowed(), false);
   assert.equal(f.context.status(owner).switchbotEnabled, false);
   assert.notEqual(f.context.status(owner).switchbotEpoch, activeEpoch);
-  await f.control(true, false, other);
+  await f.control(true, true, other);
   assert.equal(f.context.status(other).switchbotEnabled, true);
 });
 
@@ -249,7 +282,7 @@ test('a locked credential stops use of prior receipts and operation results whil
   assert.equal(read.recallAllowed(), false);
   await assert.rejects(f.context.operate(action), {reason: 'switchbot_reference_expired'});
   const result = await f.context.control({protocol: 1, epoch, enabled: true, operations: false}, owner);
-  assert.equal(result.switchbotEnabled, true);
+  assert.equal(result.switchbotEnabled, false);
   assert.equal(result.switchbotOperations, false);
   assert.equal(f.restart().status(owner).switchbotOperations, false);
   await assert.rejects(f.control(true, true), {reason: 'switchbot_credentials_unavailable'});
@@ -257,7 +290,7 @@ test('a locked credential stops use of prior receipts and operation results whil
 
 test('a successful provider read with no shareable measurements records no observations', async t => {
   const f = fixture(t);
-  await f.control(true, false);
+  await f.control(true, true);
   const listing = await f.catalog();
   Object.assign(f.provider, {status: async () => ({})});
   const result = await f.context.read({device_ref: listing.devices![0].device_ref});

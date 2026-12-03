@@ -1,5 +1,5 @@
 import { FactorHistorySettings, historySources, historyPeriods, type HistoryPeriod, type HistorySource } from './factor-history-settings.ts';
-import { SwitchBotSharing, type SwitchBotStatus, type SwitchBotMode } from './switchbot-sharing.ts';
+import { SwitchBotSharing, type SwitchBotStatus } from './switchbot-sharing.ts';
 import { HealthSharing, healthStatusKey, type HealthStatus } from './health-sharing.ts';
 import { connectionFailure, connectionFailureCaption, connectionFailureHint } from './connection-failure.ts';
 import { WeatherSharing, type WeatherStatus } from './weather-sharing.ts';
@@ -343,16 +343,16 @@ const switchbotSharing = new SwitchBotSharing({
 function renderSwitchBotStatus() {
   if (exited) return;
   const status = switchbotSharing.status();
-  const mode = el<HTMLSelectElement>('switchbot-mode');
-  mode.value = status.mode;
-  mode.disabled = !status.supported || status.pending || (!status.configured && status.mode === 'off');
+  const toggle = el<HTMLInputElement>('switchbot-share');
+  toggle.checked = status.enabled;
+  toggle.disabled = !status.supported || status.pending || (!status.configured && !status.enabled);
   el('switchbot-status').textContent = status.failed ? t('even.switchbot_failed') :
     status.pending ? t('even.health_pending') : !status.supported ? t('even.health_unavailable') :
-    !status.configured ? t('even.switchbot_setup') : '';
+    !status.configured ? t('even.switchbot_setup') :
+    status.previousReadOnly ? t('even.switchbot_previous_read_only') : '';
 }
-el<HTMLSelectElement>('switchbot-mode').onchange = event => {
-  const mode = (event.currentTarget as HTMLSelectElement).value as SwitchBotMode;
-  void switchbotSharing.set(mode);
+el<HTMLInputElement>('switchbot-share').onchange = event => {
+  void switchbotSharing.set((event.currentTarget as HTMLInputElement).checked);
 };
 renderSwitchBotStatus();
 const locationSharing = new LocationSharing({

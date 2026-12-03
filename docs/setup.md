@@ -329,20 +329,24 @@ nearby summaries to be saved for the selected period. [Weather sources and priva
 
 ## Optional SwitchBot context
 
-With a Mac and companion build that includes SwitchBot, enter your own Token and
-Secret under **Connections → SwitchBot** in the Mac app. Get them from the developer
-options in the SwitchBot app. Saving credentials leaves sharing off.
-If a credential change is interrupted, choose **Check access** in the same
-Mac settings to recover the saved credentials. Sharing stays off until you
-enable it again in the companion.
+In the Mac app, open **Connections → SwitchBot**. This screen shows whether
+credentials are saved. Enter the values from the developer options in your
+SwitchBot app in the **Token** and **Secret Key** fields, then choose **Save**.
+Saving or replacing credentials leaves sharing off. If a change is interrupted,
+choose **Check access** on the same screen to recover the saved credentials.
+Use **Back to connection** to return to the connection settings.
 [SwitchBot credential guide](https://support.switch-bot.com/hc/en-us/articles/12822710195351)
 
-In the paired companion, open **Sharing settings → SwitchBot**. Choose **Share
-device state** for observations, or **Share state and allow device control** to
-also let your Dot act on supported devices. Dot can suggest an action and wait
-for your reply, or act within instructions you gave it in advance. You can
-change those instructions in the conversation. Choose **Off** in Sharing
-settings to stop new reads and commands once the Mac confirms the change.
+In the paired companion, turn on **SwitchBot** in **Sharing settings**. This
+lets Dot read linked device names and available states, and operate supported
+devices when you ask, accept a suggestion, or give a standing instruction.
+You can change those instructions in the conversation. Turn SwitchBot off to
+stop new reads and commands once the Mac confirms the change.
+
+If an earlier build shared device state only, updating the Mac turns SwitchBot
+sharing off. Turn it on if you want to allow both reading and control. If the
+Mac still runs the earlier build, the companion shows when that previous
+state-only setting is active.
 
 Available readings and operations depend on what your account exposes. An empty
 list, a device without a status readout, and an offline device give Dot different
