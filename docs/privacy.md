@@ -32,6 +32,26 @@ If the message belongs in the existing Dot chat, the Mac briefly holds its appro
 
 New shared Mac notifications include an opaque receipt for their verified Dot subscription. Stopping sharing or replacing the recipient prevents later access to those new notifications. A G2 notification receipt records that the same paired companion returned a token from the response containing that announcement. It does not record whether the wearer looked at it. Existing saved notification and conversation history retains its original records.
 
+## Optional SwitchBot context
+
+Sharing starts off. The Mac stores the household’s SwitchBot Token and Secret
+in Keychain. The paired companion sets the sharing mode. The Mac signs requests
+and connects directly to the SwitchBot cloud. SwitchBot receives the account
+credentials needed for authentication (the token and a per-request signature),
+the Mac’s outgoing IP address, the requested device identifier when applicable,
+and the command and parameters when operating a device. The signing secret
+stays on the Mac.
+
+With state sharing enabled, the existing Dot can retrieve device names, types,
+supported capabilities and permitted status fields. No separate SwitchBot
+observation history is kept by Dot Link. The device-control setting adds
+permission to send supported operations under the owner’s current or standing
+instructions. Dot interprets those instructions in its existing conversation.
+Switching off stops subsequent access after the Mac acknowledges the change.
+An operation already sent can still take effect, and earlier conversations can
+retain information already shared. Replacing or removing the credentials ends
+the old grant.
+
 ## Optional Polar health context
 
 Health sharing starts off. In **Healthcare settings** on the Mac, each user registers

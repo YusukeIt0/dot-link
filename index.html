@@ -80,6 +80,16 @@
         <button id="health-refresh" type="button" data-i18n="even.health_refresh">Fetch profile again</button>
         <button id="health-delete" type="button" data-i18n="even.health_delete">Delete health data</button>
       </div>
+      <div class="weather-settings">
+        <label for="switchbot-mode">SwitchBot</label>
+        <select id="switchbot-mode" disabled aria-describedby="switchbot-disclosure switchbot-status">
+          <option value="off" data-i18n="even.switchbot_off">Off</option>
+          <option value="observe" data-i18n="even.switchbot_observe">Share device state</option>
+          <option value="operate" data-i18n="even.switchbot_operate">Share state and allow device control</option>
+        </select>
+        <p id="switchbot-disclosure" class="note" data-i18n="even.switchbot_disclosure">Dot can see the names and available readings of linked devices. With control enabled, Dot can operate supported devices when you ask or within instructions you gave it earlier.</p>
+        <p id="switchbot-status" class="note" role="status"></p>
+      </div>
       <details id="factor-history-panel" class="display-settings">
         <summary data-i18n="even.archive_title">History</summary>
         <div id="factor-history-controls" hidden>

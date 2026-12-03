@@ -1,4 +1,5 @@
 import { FactorHistorySettings, historySources, historyPeriods, type HistoryPeriod, type HistorySource } from './factor-history-settings.ts';
+import { SwitchBotSharing, type SwitchBotStatus, type SwitchBotMode } from './switchbot-sharing.ts';
 import { HealthSharing, healthStatusKey, type HealthStatus } from './health-sharing.ts';
 import { connectionFailure, connectionFailureCaption, connectionFailureHint } from './connection-failure.ts';
 import { WeatherSharing, type WeatherStatus } from './weather-sharing.ts';
@@ -334,6 +335,26 @@ el<HTMLInputElement>('health-share').onchange = () => { void healthSharing.contr
 el<HTMLButtonElement>('health-delete').onclick = () => { if (confirm(t('even.health_delete_confirm'))) void healthSharing.control('delete'); };
 el<HTMLButtonElement>('health-refresh').onclick = () => { void healthSharing.control('refresh'); };
 renderHealthStatus();
+const switchbotSharing = new SwitchBotSharing({
+  target: () => session.token ? String(session.version) + ':' + (session.credentials?.origin ?? location.origin) : undefined,
+  api: input => session.location('/api/switchbot', input),
+  changed: () => renderSwitchBotStatus(),
+});
+function renderSwitchBotStatus() {
+  if (exited) return;
+  const status = switchbotSharing.status();
+  const mode = el<HTMLSelectElement>('switchbot-mode');
+  mode.value = status.mode;
+  mode.disabled = !status.supported || status.pending || (!status.configured && status.mode === 'off');
+  el('switchbot-status').textContent = status.failed ? t('even.switchbot_failed') :
+    status.pending ? t('even.health_pending') : !status.supported ? t('even.health_unavailable') :
+    !status.configured ? t('even.switchbot_setup') : '';
+}
+el<HTMLSelectElement>('switchbot-mode').onchange = event => {
+  const mode = (event.currentTarget as HTMLSelectElement).value as SwitchBotMode;
+  void switchbotSharing.set(mode);
+};
+renderSwitchBotStatus();
 const locationSharing = new LocationSharing({
   historyUpload: () => historySharing.upload(),
   storage: () => localStorage,
@@ -377,7 +398,7 @@ el<HTMLInputElement>('mobility-share').onchange = () => locationSharing.setMobil
 const connectionTransitions = new ConnectionTransitions({
   session,
   stopUpdates: () => updates.stop(), cancelPlayback: () => playback.cancel(),
-  stopLocation: () => { historySharing.reset(); weatherSharing.reset(); healthSharing.reset(); archiveSettings.receive(undefined, false); locationSharing.setEnabled(false); }, clearLegacyPairing: () => pairing.forget(),
+  stopLocation: () => { historySharing.reset(); weatherSharing.reset(); healthSharing.reset(); switchbotSharing.reset(); archiveSettings.receive(undefined, false); locationSharing.setEnabled(false); }, clearLegacyPairing: () => pairing.forget(),
   resetInteraction: (pairing, newIdentity) => {
     transcriptionController?.abort(); transcriptionController = undefined;
     photoRevision++; photoSelecting = false;
@@ -518,7 +539,7 @@ function showMessage(): void {
 function currentReceipt(): string { return receiptCaption(conversation.visible); }
 function currentNewReplies(): string { return newReplyCaption(conversation.unreadCount); }
 
-interface Snapshot { revision: string; availabilityChallenge?: AvailabilityChallenge; routingDecisions?: RoutingDecision[]; status: { subscribed: boolean; clientVersion?: string; photoAttachments?: number; factorHistoryProtocol?: number; deviceName?: string; sttProvider?: unknown; sttModel?: unknown } & LocationRelayStatus & HistoryStatus & WeatherStatus & HealthStatus; messages: Message[]; }
+interface Snapshot { revision: string; availabilityChallenge?: AvailabilityChallenge; routingDecisions?: RoutingDecision[]; status: { subscribed: boolean; clientVersion?: string; photoAttachments?: number; factorHistoryProtocol?: number; deviceName?: string; sttProvider?: unknown; sttModel?: unknown } & LocationRelayStatus & HistoryStatus & WeatherStatus & HealthStatus & SwitchBotStatus; messages: Message[]; }
 function receiveUpdate(snapshot: Snapshot, initial = false, resumed = false): void {
   if (exited) return;
   connectionDiagnostics.receive(snapshot.routingDecisions);
@@ -536,7 +557,7 @@ function receiveUpdate(snapshot: Snapshot, initial = false, resumed = false): vo
       }
     ).catch(() => { /* The Mac expires unanswered checks. Ordinary updates continue. */ });
   }
-  historySharing.receive(snapshot.status); weatherSharing.receive(snapshot.status); healthSharing.receive(snapshot.status);
+  historySharing.receive(snapshot.status); weatherSharing.receive(snapshot.status); healthSharing.receive(snapshot.status); switchbotSharing.receive(snapshot.status);
   const supportedHistory = snapshot.status.factorHistoryProtocol === 1;
   const target = session.token ? session.version + ':' + (session.credentials?.origin ?? location.origin) : undefined;
   archiveSettings.receive(target, supportedHistory);
@@ -960,7 +981,7 @@ function applyLanguage(): void {
   setLanguage(next); document.documentElement.lang = next;
   renderLanguageOptions();
   renderStaticAccessibility();
-  renderLocationStatus(); renderHistoryStatus(); renderWeatherStatus(); renderHealthStatus(); renderArchiveSettings();
+  renderLocationStatus(); renderHistoryStatus(); renderWeatherStatus(); renderHealthStatus(); renderSwitchBotStatus(); renderArchiveSettings();
   for (const { element, key } of staticLabels) {
     // Runtime status/controls may have replaced the initial label.
     if (supportedLanguages.some(locale => element.textContent === message(key, locale))) element.textContent = t(key);

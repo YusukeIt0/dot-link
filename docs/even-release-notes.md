@@ -4,6 +4,10 @@ Version history describes app changes. Check Even Hub for the version currently 
 
 Even Hub accepts at most 500 characters of change notes, including the review note.
 
+## Unreleased
+
+- Added SwitchBot to Sharing settings. With a compatible Mac you can share device state and optionally let your Dot operate supported devices.
+
 ## 0.4.13
 
 - Improved delivery with Mac 0.5.15. If one network address for Dot is unreachable, your Mac automatically tries another available address.

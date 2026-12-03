@@ -15,23 +15,24 @@ const argumentsSchema = z.object({
   context_id: z.string().uuid().optional(),
   activity_id: z.string().trim().min(1).max(160).optional(),
   health_read_ids: ids.optional(), history_context_ids: ids.optional(),
-  weather_read_ids: ids.optional(), mobility_read_ids: ids.optional(), archive_read_ids: ids.optional(),
+  weather_read_ids: ids.optional(), mobility_read_ids: ids.optional(), archive_read_ids: ids.optional(), switchbot_read_ids: ids.optional(),
   disposition: z.enum(['silent', 'announce']), utterance_id: z.string().uuid().optional(),
   text: z.string().trim().min(1).max(1800).optional(),
 }).strict();
 type Input = z.infer<typeof argumentsSchema>;
 export interface ContextSources {
   locations?: LocationContext; health?: HealthContext; history?: HistoryReader; weather?: WeatherContext;
+  switchbot?: {responseContext(id: string): {owner: string; guard: () => boolean; recallAllowed: () => boolean}};
   archives?: {responseContext(id: string): {owner: string; guard: () => boolean; recallAllowed?: () => boolean} | undefined};
 }
 const idList = {type: 'array', items: {type: 'string', format: 'uuid'}, minItems: 1, maxItems: 8};
 export const contextResponseTool = {
   name: 'respond_to_context',
-  description: `Deliver one natural G2 response using the permitted context that actually contributed to your reasoning or text, including evidence that changed your recommendation without being named. Use this when combining sources; it also supports one source. Supply only used receipts: context_id for current location/geography/attached weather, health_read_ids from health reads, history_context_ids from recent-place reads, weather_read_ids from explicit weather reads, mobility_read_ids from live walking/terrain reads, and archive_read_ids from historical weather and route reads. Live current-weather and mobility receipts also require their returned context_id. Do not fetch everything or attach unused reads. All contributing guards are rechecked in one commit. Include the original utterance_id for a question answer and follow-ups; omit it only for an independent proactive announcement. Follow conversation_guidance.response from the factor read for activity decisions. On an activity retry, reuse the original activity_id. Choose silent when nothing warrants an interruption, omitting text and utterance_id; a question still deserves an answer using available evidence. Observe Polar attribution when health contributes. ${healthCheckIn} On source rejection, re-read only needed evidence and reconsider, or omit that source only after independently reconsidering the answer; never resend stale text through another route. Retry identical receipts, disposition, question and text. A conflict is not permission to change IDs. Storage does not prove physical display.`,
+  description: `Deliver one natural G2 response using the permitted context that actually contributed to your reasoning or text, including evidence that changed your recommendation without being named. Use this when combining sources; it also supports one source. Supply only used receipts: context_id for current location/geography/attached weather, health_read_ids from health reads, history_context_ids from recent-place reads, weather_read_ids from explicit weather reads, mobility_read_ids from live walking/terrain reads, archive_read_ids from historical weather and route reads, and switchbot_read_ids from SwitchBot observations or operations. Live current-weather and mobility receipts also require their returned context_id. Do not fetch everything or attach unused reads. All contributing guards are rechecked in one commit. Include the original utterance_id for a question answer and follow-ups; omit it only for an independent proactive announcement. Follow conversation_guidance.response from the factor read for activity decisions. On an activity retry, reuse the original activity_id. Choose silent when nothing warrants an interruption, omitting text and utterance_id; a question still deserves an answer using available evidence. Observe Polar attribution when health contributes. ${healthCheckIn} On source rejection, re-read only needed evidence and reconsider, or omit that source only after independently reconsidering the answer; never resend stale text through another route. Retry identical receipts, disposition, question and text. A conflict is not permission to change IDs. Storage does not prove physical display.`,
   inputSchema: {type: 'object', properties: {
     context_id: {type: 'string', format: 'uuid'}, health_read_ids: idList, history_context_ids: idList,
     activity_id: {type: 'string', minLength: 1, maxLength: 160, description: 'Stable ID of this unprompted occurrence. Copy the triggering update_id, or use the activity run ID or its name and scheduled UTC occurrence. Keep the same value on every read and retry. Omit on question answers.'},
-    weather_read_ids: idList, mobility_read_ids: idList, archive_read_ids: idList,
+    weather_read_ids: idList, mobility_read_ids: idList, archive_read_ids: idList, switchbot_read_ids: idList,
     disposition: {type: 'string', enum: ['silent', 'announce']},
     utterance_id: {type: 'string', format: 'uuid'}, text: {type: 'string', minLength: 1, maxLength: 1800},
   }, required: ['disposition'], additionalProperties: false},
@@ -58,7 +59,7 @@ export class ContextResponder {
     const parsed = argumentsSchema.safeParse(raw);
     if (!parsed.success) throw invalid();
     const p = parsed.data;
-    if (!p.context_id && !p.health_read_ids && !p.history_context_ids && !p.weather_read_ids && !p.mobility_read_ids && !p.archive_read_ids) throw invalid();
+    if (!p.context_id && !p.health_read_ids && !p.history_context_ids && !p.weather_read_ids && !p.mobility_read_ids && !p.archive_read_ids && !p.switchbot_read_ids) throw invalid();
     if (p.disposition === 'silent' ? p.text !== undefined || p.utterance_id !== undefined : p.text === undefined) throw invalid();
     if (p.activity_id && p.utterance_id) throw invalid();
     if (!p.utterance_id && !p.context_id && !p.activity_id && p.disposition === 'announce' && (p.history_context_ids || p.archive_read_ids))
@@ -108,6 +109,13 @@ export class ContextResponder {
       if (!read) throw new ToolRejection('archive_context_unknown', 'The historical read expired or its access changed. Re-read permitted evidence and reconsider.');
       guards.push(read.guard);
       recallGuards.push(read.recallAllowed ?? read.guard);
+      owners.push(() => read.owner);
+    }
+    for (const id of p.switchbot_read_ids ?? []) {
+      if (!sources.switchbot) throw unavailable('switchbot');
+      const read = sources.switchbot.responseContext(id);
+      guards.push(read.guard);
+      recallGuards.push(read.recallAllowed);
       owners.push(() => read.owner);
     }
     const weatherDecisions = new Set<string>();
@@ -171,7 +179,7 @@ export class ContextResponder {
 function responseId(p: Input) {
   return uuidFor(['dot-link:context-response:v1', p.context_id ?? null,
     p.health_read_ids ?? [], p.history_context_ids ?? [], p.weather_read_ids ?? [], p.mobility_read_ids ?? [], p.utterance_id ?? null,
-    ...(p.archive_read_ids ? [p.archive_read_ids] : []), ...(p.activity_id ? [{activity_id: p.activity_id}] : [])]);
+    ...(p.archive_read_ids ? [p.archive_read_ids] : []), ...(p.switchbot_read_ids ? [{switchbot: p.switchbot_read_ids}] : []), ...(p.activity_id ? [{activity_id: p.activity_id}] : [])]);
 }
 function uuidFor(parts: unknown[]) {
   const bytes = createHash('sha256').update(JSON.stringify(parts)).digest().subarray(0, 16);

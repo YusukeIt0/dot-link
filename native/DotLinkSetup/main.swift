@@ -365,6 +365,9 @@ final class SetupApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if appUpdater?.cancelForQuit(discardConfirmed: true) == false {
             return
         }
+        guard let runtime = plan["dataDirectory"] as? String else { return }
+        let deleted = SwitchBotCredentials().delete(in: URL(fileURLWithPath: runtime))
+        guard deleted == "ok" else { switchBotNotice("mac.switchbot_key_error"); return }
         performSpeechCredential("delete-all") { [weak self] in self?.perform("uninstall", input: ["token": token, "deleteData": "true"]) }
     }
     func label(_ text: String, size: CGFloat = 14, bold: Bool = false) -> NSTextField {
@@ -618,6 +621,11 @@ final class SetupApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let healthSettings = ActionButton(tr("mac.health_settings")) { [weak self] in self?.menuHealthcare() }
             healthSettings.controlSize = .large; healthSettings.image = NSImage(systemSymbolName: "heart", accessibilityDescription: nil); healthSettings.imagePosition = .imageLeading
             actions.addArrangedSubview(healthSettings)
+            let switchBot = ActionButton("SwitchBot") { [weak self] in self?.configureSwitchBot() }
+            switchBot.controlSize = .large
+            switchBot.image = NSImage(systemSymbolName: "house", accessibilityDescription: nil)
+            switchBot.imagePosition = .imageLeading
+            actions.addArrangedSubview(switchBot)
             // Use the current content width before wrapping long translations.
             let rows = NSStackView(); rows.orientation = .vertical; rows.alignment = .leading; rows.spacing = 10
             var row = NSStackView(); row.orientation = .horizontal; row.spacing = 12
@@ -1017,6 +1025,7 @@ final class SetupApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 }
 if CommandLine.arguments.contains("--support-status") { SupportStatus.runSavedCommand() }
 if CommandLine.arguments.dropFirst().first == "--history-archive-key" { runHistoryArchiveKeyHelper() }
+if CommandLine.arguments.contains("--switchbot-credential") { runSwitchBotCredentialHelper() }
 if CommandLine.arguments.contains("--health-credential") { runHealthCredentialHelper() }
 if CommandLine.arguments.contains("--stt-credential") { runSTTCredentialHelper() }
 if NSRunningApplication.runningApplications(withBundleIdentifier: "app.tripsurf.dotlink.mac").contains(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) { exit(0) }

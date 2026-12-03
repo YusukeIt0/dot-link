@@ -327,6 +327,29 @@ Turning location sharing off stops current-location weather. **Sharing settings
 If you previously enabled weather history, adding NOAA allows newly acquired
 nearby summaries to be saved for the selected period. [Weather sources and privacy](../public/weather-sources.html).
 
+## Optional SwitchBot context
+
+With a Mac and companion build that includes SwitchBot, enter your own Token and
+Secret under **Connections → SwitchBot** in the Mac app. Get them from the developer
+options in the SwitchBot app. Saving credentials leaves sharing off.
+[SwitchBot credential guide](https://support.switch-bot.com/hc/en-us/articles/12822710195351)
+
+In the paired companion, open **Sharing settings → SwitchBot**. Choose **Share
+device state** for observations, or **Share state and allow device control** to
+also let your Dot act on supported devices. Dot can suggest an action and wait
+for your reply, or act within instructions you gave it in advance. You can
+change those instructions in the conversation. Choose **Off** in Sharing
+settings to stop new reads and commands once the Mac confirms the change.
+
+Available readings and operations depend on what your account exposes. An empty
+list, a device without a status readout, and an offline device give Dot different
+information. A command accepted by SwitchBot may still have an unknown physical
+outcome. Direct infrared controls in particular can lack state feedback. Unknown
+models appear in the device list with no available actions. Dot Link also omits
+access-control commands, camera capture, and custom learned infrared commands.
+If the tools are missing, refresh the existing Dot Link connection and restart
+the same Dot.
+
 ## Polar health context
 
 1. Open **Healthcare settings** in the Mac app, then **Open Polar registration**.

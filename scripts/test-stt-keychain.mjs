@@ -12,7 +12,7 @@ await mkdir('.runtime/swift-module-cache', {recursive: true});
 try {
   for (const updated of [false, true]) {
     const binary = join(directory, updated ? 'updated' : 'original');
-    run('/usr/bin/xcrun', ['swiftc', '-suppress-warnings', '-module-cache-path', resolve('.runtime/swift-module-cache'), ...(updated ? ['-D', 'STT_UPDATED'] : []), 'native/DotLinkSetup/STTCredentials.swift', 'tests/stt-keychain.swift', '-o', binary]);
+    run('/usr/bin/xcrun', ['swiftc', '-suppress-warnings', '-module-cache-path', resolve('.runtime/swift-module-cache'), ...(updated ? ['-D', 'STT_UPDATED'] : []), 'native/DotLinkSetup/STTCredentials.swift', 'native/DotLinkSetup/SwitchBotCredentials.swift', 'tests/stt-keychain.swift', '-o', binary]);
     run('/usr/bin/codesign', ['--force', '--sign', '-', '--identifier', 'app.tripsurf.dotlink.stt-test', binary]);
   }
   run(join(directory, 'original'), [directory, join(directory, 'updated')]);
