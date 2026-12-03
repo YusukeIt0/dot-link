@@ -97,7 +97,7 @@ With Mac 0.5.0 and an Even companion that includes **Sharing settings → Histor
 
 <a id="make-it-yours"></a>
 
-**Seven interface languages:** English · 日本語 · 한국어 · 繁體中文 · 简体中文 · Français · Deutsch
+**Nine interface languages:** English · 日本語 · 한국어 · 繁體中文 · 简体中文 · Français · Deutsch · Italiano · Español
 
 ## Requirements
 

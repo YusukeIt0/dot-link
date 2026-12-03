@@ -12,7 +12,7 @@ import Foundation
         precondition(details.message(language: "ja").contains("再試行"))
         precondition(details.message(language: "ko").contains("다시 시도"))
         precondition(details.message(language: "ar") == details.message(language: "en"))
-        for language in ["zh-Hant", "zh-Hans", "fr", "de"] {
+        for language in ["zh-Hant", "zh-Hans", "fr", "de", "it", "es"] {
             precondition(details.message(language: language).contains("HTTPS Certificates"))
             precondition(details.message(language: language) != details.message(language: "en"))
         }

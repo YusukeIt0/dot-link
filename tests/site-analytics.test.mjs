@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { initAnalytics, pageContext, readConsent, consentKey, internalKey, consentLifetime, measurementId, ga4Contract } from '../site/analytics.mjs';
-import { languages } from '../site/languages.mjs';
+import { languages, pageUrl } from '../site/languages.mjs';
 
 const contract = JSON.parse(readFileSync(new URL('./fixtures/ga4-contract.json', import.meta.url), 'utf8'));
 
@@ -53,8 +53,8 @@ function fixture({ choice, href = production, internal = false, blocked = false 
 }
 
 test('only matching production language pages produce a sanitized context', () => {
-  for (const lang of ['en', 'ja', 'zh-Hant', 'zh-Hans', 'ko', 'ar', 'fr', 'de']) {
-    const path = `/dot-link/${lang === 'en' ? '' : `${lang}/`}`;
+  for (const [lang] of languages) {
+    const path = new URL(pageUrl(lang)).pathname;
     const ctx = pageContext(`https://yusukeit0.github.io${path}index.html?secret=x&utm_source=newsletter&utm_medium=email&utm_campaign=launch-1&utm_content=hero&gclid=secret#private`, 'https://elsewhere.test/private?q=secret', lang);
     assert.deepEqual(ctx, { site_lang: lang, page_location: `https://yusukeit0.github.io${path}`, page_referrer: 'https://elsewhere.test/', campaign_source: 'newsletter', campaign_medium: 'email', campaign_name: 'launch-1', campaign_content: 'hero' });
   }
@@ -204,7 +204,7 @@ test('each custom event carries only its contract parameters plus page context',
 
 test('unknown identifiers, unknown languages and same-language links send nothing', () => {
   const f = fixture({ choice: 'granted' });
-  f.click(null, null, 'es'); f.click(null, null, 'JA'); f.click(null, null, 'ja');
+  f.click(null, null, 'unknown'); f.click(null, null, 'JA'); f.click(null, null, 'ja');
   f.click('Install', 'hero'); f.click('install', 'Hero'); f.click('watch', 'setup '); f.click('video', 'hero');
   for (const dataset of [{}, { analytics: 'install' }, { placement: 'hero' }]) {
     const link = { dataset, getAttribute: () => null, closest: () => null };
@@ -246,7 +246,8 @@ test('page and referrer URLs keep only known official paths or an origin', () =>
   const referrerFor = referrer => pageContext(ja, referrer, 'ja').page_referrer;
   assert.equal(referrerFor(`${site}/dot-link/`), `${site}/dot-link/`);
   assert.equal(referrerFor(`${site}/dot-link/de/index.html?x=1#y`), `${site}/dot-link/de/`);
-  assert.equal(referrerFor(`${site}/dot-link/es/`), `${site}/`);
+  assert.equal(referrerFor(`${site}/dot-link/es/`), `${site}/dot-link/es/`);
+  assert.equal(referrerFor(`${site}/dot-link/unknown/`), `${site}/`);
   assert.equal(referrerFor(`${site}/other-project/private?q=1`), `${site}/`);
   assert.equal(referrerFor('http://example.test:8080/a/b?c=d#e'), 'http://example.test:8080/');
   for (const value of ['', 'not a url', 'android-app://com.example/path', 'javascript:alert(1)', 'file:///Users/me/page.html']) {

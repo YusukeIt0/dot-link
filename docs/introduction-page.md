@@ -1,6 +1,6 @@
 # Introduction page
 
-The introduction site lives in `site/`. English stays at the root URL; Japanese, Traditional Chinese, Simplified Chinese, Korean, Arabic, French and German have their own directories. Keep product claims aligned with the current README and user guide, and equivalent across locales. Link to the English README for detailed setup instead of duplicating instructions. The pages have no application runtime, external fonts, or additional package dependencies. A shared JavaScript module offers optional, consent-based Google Analytics; see the [website analytics contract and verification guide](website-analytics.md). Reading the site and following its links do not require analytics consent.
+The introduction site lives in `site/`. English stays at the root URL; Japanese, Traditional Chinese, Simplified Chinese, Korean, Arabic, French, German, Italian and Spanish have their own directories. Keep product claims aligned with the current README and user guide, and equivalent across locales. Link to the English README for detailed setup instead of duplicating instructions. The pages have no application runtime, external fonts, or additional package dependencies. A shared JavaScript module offers optional, consent-based Google Analytics; see the [website analytics contract and verification guide](website-analytics.md). Reading the site and following its links do not require analytics consent.
 
 `site/index.html` is the shared template. `site/locales/*.json` contains plain-text copy, escaped by the renderer; English is the baseline. `site/languages.mjs` is the single language and base-URL registry, read by both the build and its test. It drives URLs, reciprocal hreflang links, language navigation and the sitemap. The test also checks that locale files and registered languages match. There are no automatic language redirects. Arabic uses RTL layout; images, video and English captions are shared.
 
@@ -21,6 +21,6 @@ Publication is manual and separate from merging. For initial setup, open reposit
 
 After the page change is reviewed and merged, open **Actions → Introduction page → Run workflow**, select **main**, and run it when publication is intended. Pull requests build the page artifact but cannot deploy it. Later updates also require a manual workflow run.
 
-The expected address is `https://yusukeit0.github.io/dot-link/`. After the workflow succeeds, check the root and all seven locale URLs, assets, navigation links, and `sitemap.xml`. A local preview or passing PR check does not verify the deployed page or search-engine indexing.
+The expected address is `https://yusukeit0.github.io/dot-link/`. After the workflow succeeds, check the root and all translated page URLs, assets, navigation links, and `sitemap.xml`. A local preview or passing PR check does not verify the deployed page or search-engine indexing.
 
 The build uses an explicit file list. If a new public asset or ownership-verification file is needed, add it to `scripts/build-site.mjs` as well. Do not upload the repository root or app runtime to Pages.

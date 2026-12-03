@@ -290,7 +290,7 @@ for language in Localization.shared.languages {
         precondition(preview.actionButton.intrinsicContentSize.width <= 392)
     }
 }
-print("PASS: all seven locales fit the real native progress window")
+print("PASS: all registered locales fit the real native progress window")
 if CommandLine.arguments.contains("--preview-progress") {
     preview.render(title: "Dot Linkを更新中", message: "アップデートをダウンロード中… 35%", fraction: 0.35, working: true, actionTitle: nil, action: nil)
     preview.present(); app.run()

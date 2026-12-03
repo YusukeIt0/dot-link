@@ -7,7 +7,9 @@
       "zh-Hant": "無法完成此步驟。若重試仍無效，請複製診斷資訊。",
       "zh-Hans": "无法完成此步骤。如果重试仍无效，请复制诊断信息。",
       "fr": "Impossible de terminer cette étape. Si une nouvelle tentative ne résout rien, copiez le diagnostic.",
-      "de": "Dieser Schritt konnte nicht abgeschlossen werden. Kopieren Sie die Diagnosedaten, falls ein erneuter Versuch nicht hilft."
+      "de": "Dieser Schritt konnte nicht abgeschlossen werden. Kopieren Sie die Diagnosedaten, falls ein erneuter Versuch nicht hilft.",
+      "it": "Impossibile completare il passaggio. Riprova e, se il problema persiste, copia la diagnostica.",
+      "es": "No se ha podido completar este paso. Si el problema persiste al reintentar, copia el diagnóstico."
     },
     "SETUP_TIMEOUT": {
       "en": "This step timed out. Check the connection, then try again.",
@@ -16,7 +18,9 @@
       "zh-Hant": "此步驟逾時。請檢查連線，再試一次。",
       "zh-Hans": "此步骤超时。请检查连接，然后重试。",
       "fr": "Cette étape a dépassé le délai prévu. Vérifiez la connexion, puis réessayez.",
-      "de": "Dieser Schritt hat zu lange gedauert. Prüfen Sie die Verbindung und versuchen Sie es erneut."
+      "de": "Dieser Schritt hat zu lange gedauert. Prüfen Sie die Verbindung und versuchen Sie es erneut.",
+      "it": "Tempo scaduto per questo passaggio. Controlla la connessione, poi riprova.",
+      "es": "Se ha agotado el tiempo de espera para este paso. Comprueba la conexión y vuelve a intentarlo."
     },
     "SETUP_PERMISSION_DENIED": {
       "en": "macOS denied access to a required file or command. Copy diagnostics to identify the step.",
@@ -25,7 +29,9 @@
       "zh-Hant": "macOS 拒絕存取必要的檔案或指令。請複製診斷資訊以確認失敗步驟。",
       "zh-Hans": "macOS 拒绝访问必要的文件或命令。请复制诊断信息以确认失败步骤。",
       "fr": "macOS a refusé l’accès à un fichier ou à une commande nécessaire. Copiez le diagnostic pour identifier l’étape concernée.",
-      "de": "macOS hat den Zugriff auf eine benötigte Datei oder einen Befehl verweigert. Kopieren Sie die Diagnosedaten, um den betroffenen Schritt zu ermitteln."
+      "de": "macOS hat den Zugriff auf eine benötigte Datei oder einen Befehl verweigert. Kopieren Sie die Diagnosedaten, um den betroffenen Schritt zu ermitteln.",
+      "it": "macOS ha negato l’accesso a un file o a un comando necessario. Copia la diagnostica per identificare il passaggio.",
+      "es": "macOS ha denegado el acceso a un archivo o comando necesario. Copia el diagnóstico para identificar el paso."
     },
     "SETUP_DISK_FULL": {
       "en": "There is not enough disk space. Free up space on this Mac, then try again.",
@@ -34,7 +40,9 @@
       "zh-Hant": "磁碟空間不足。請釋出此 Mac 的空間，再試一次。",
       "zh-Hans": "磁盘空间不足。请释放此 Mac 的空间，然后重试。",
       "fr": "L’espace disque est insuffisant. Libérez de l’espace sur ce Mac, puis réessayez.",
-      "de": "Nicht genügend Speicherplatz. Geben Sie auf diesem Mac Speicherplatz frei und versuchen Sie es erneut."
+      "de": "Nicht genügend Speicherplatz. Geben Sie auf diesem Mac Speicherplatz frei und versuchen Sie es erneut.",
+      "it": "Spazio su disco insufficiente. Libera spazio sul Mac, poi riprova.",
+      "es": "No hay suficiente espacio en disco. Libera espacio en este Mac y vuelve a intentarlo."
     },
     "SETUP_COMMAND_FAILED": {
       "en": "A setup command failed. Copy diagnostics if retrying does not help.",
@@ -43,7 +51,9 @@
       "zh-Hant": "設定指令執行失敗。若重試仍無效，請複製診斷資訊。",
       "zh-Hans": "设置命令执行失败。如果重试仍无效，请复制诊断信息。",
       "fr": "Une commande de configuration a échoué. Si une nouvelle tentative ne résout rien, copiez le diagnostic.",
-      "de": "Ein Einrichtungsbefehl ist fehlgeschlagen. Kopieren Sie die Diagnosedaten, falls ein erneuter Versuch nicht hilft."
+      "de": "Ein Einrichtungsbefehl ist fehlgeschlagen. Kopieren Sie die Diagnosedaten, falls ein erneuter Versuch nicht hilft.",
+      "it": "Un comando di configurazione non è riuscito. Riprova e, se il problema persiste, copia la diagnostica.",
+      "es": "Ha fallado un comando de configuración. Si el problema persiste al reintentar, copia el diagnóstico."
     },
     "SETUP_INVALID_RESPONSE": {
       "en": "The setup helper returned an unreadable result. Copy diagnostics and check for an app update.",
@@ -52,7 +62,9 @@
       "zh-Hant": "設定輔助程式傳回無法讀取的結果。請複製診斷資訊，並檢查 App 更新。",
       "zh-Hans": "设置辅助程序返回了无法读取的结果。请复制诊断信息，并检查应用更新。",
       "fr": "L’assistant de configuration a renvoyé un résultat illisible. Copiez le diagnostic et recherchez une mise à jour de l’app.",
-      "de": "Das Einrichtungsprogramm hat ein unlesbares Ergebnis zurückgegeben. Kopieren Sie die Diagnosedaten und suchen Sie nach einem App-Update."
+      "de": "Das Einrichtungsprogramm hat ein unlesbares Ergebnis zurückgegeben. Kopieren Sie die Diagnosedaten und suchen Sie nach einem App-Update.",
+      "it": "Lo strumento di configurazione ha restituito un risultato illeggibile. Copia la diagnostica e verifica se è disponibile un aggiornamento dell’app.",
+      "es": "El asistente de configuración ha devuelto un resultado ilegible. Copia el diagnóstico y busca una actualización de la app."
     },
     "TAILSCALE_NOT_INSTALLED": {
       "en": "Install Tailscale and sign in, then try again.",
@@ -61,7 +73,9 @@
       "zh-Hant": "請安裝並登入 Tailscale，再試一次。",
       "zh-Hans": "请安装并登录 Tailscale，然后重试。",
       "fr": "Installez Tailscale et connectez-vous, puis réessayez.",
-      "de": "Installieren Sie Tailscale und melden Sie sich an. Versuchen Sie es dann erneut."
+      "de": "Installieren Sie Tailscale und melden Sie sich an. Versuchen Sie es dann erneut.",
+      "it": "Installa Tailscale e accedi, poi riprova.",
+      "es": "Instala Tailscale, inicia sesión y vuelve a intentarlo."
     },
     "TAILSCALE_LOGIN_REQUIRED": {
       "en": "Open Tailscale and sign in to the same network as your iPhone.",
@@ -70,7 +84,9 @@
       "zh-Hant": "請開啟 Tailscale，登入與 iPhone 相同的網路。",
       "zh-Hans": "请打开 Tailscale，登录与 iPhone 相同的网络。",
       "fr": "Ouvrez Tailscale et connectez-vous au même réseau que votre iPhone.",
-      "de": "Öffnen Sie Tailscale und melden Sie sich im selben Netzwerk wie Ihr iPhone an."
+      "de": "Öffnen Sie Tailscale und melden Sie sich im selben Netzwerk wie Ihr iPhone an.",
+      "it": "Apri Tailscale e accedi alla stessa rete dell’iPhone.",
+      "es": "Abre Tailscale e inicia sesión en la misma red que el iPhone."
     },
     "TAILSCALE_APPROVAL_REQUIRED": {
       "en": "Approve this Mac in the Tailscale admin console, then try again.",
@@ -79,7 +95,9 @@
       "zh-Hant": "請在 Tailscale 管理控制台核准此 Mac，再試一次。",
       "zh-Hans": "请在 Tailscale 管理控制台批准此 Mac，然后重试。",
       "fr": "Approuvez ce Mac dans la console d’administration Tailscale, puis réessayez.",
-      "de": "Genehmigen Sie diesen Mac in der Tailscale-Administrationskonsole und versuchen Sie es erneut."
+      "de": "Genehmigen Sie diesen Mac in der Tailscale-Administrationskonsole und versuchen Sie es erneut.",
+      "it": "Approva questo Mac nella console di amministrazione di Tailscale, poi riprova.",
+      "es": "Aprueba el acceso de este Mac en la consola de administración de Tailscale y vuelve a intentarlo."
     },
     "TAILSCALE_STOPPED": {
       "en": "Open Tailscale and turn the connection on.",
@@ -88,7 +106,9 @@
       "zh-Hant": "請開啟 Tailscale 並啟用連線。",
       "zh-Hans": "请打开 Tailscale 并开启连接。",
       "fr": "Ouvrez Tailscale et activez la connexion.",
-      "de": "Öffnen Sie Tailscale und aktivieren Sie die Verbindung."
+      "de": "Öffnen Sie Tailscale und aktivieren Sie die Verbindung.",
+      "it": "Apri Tailscale e attiva la connessione.",
+      "es": "Abre Tailscale y activa la conexión."
     },
     "TAILSCALE_NOT_READY": {
       "en": "Wait for Tailscale to connect, then try again.",
@@ -97,7 +117,9 @@
       "zh-Hant": "請等待 Tailscale 連線後再試一次。",
       "zh-Hans": "请等待 Tailscale 连接后再试。",
       "fr": "Attendez que Tailscale soit connecté, puis réessayez.",
-      "de": "Warten Sie, bis Tailscale verbunden ist, und versuchen Sie es erneut."
+      "de": "Warten Sie, bis Tailscale verbunden ist, und versuchen Sie es erneut.",
+      "it": "Attendi che Tailscale si connetta, poi riprova.",
+      "es": "Espera a que Tailscale se conecte y vuelve a intentarlo."
     },
     "TAILSCALE_DNS_UNAVAILABLE": {
       "en": "Check MagicDNS and HTTPS Certificates under DNS in the Tailscale admin console.",
@@ -106,7 +128,9 @@
       "zh-Hant": "請在 Tailscale 管理控制台的 DNS 中檢查 MagicDNS 和 HTTPS Certificates。",
       "zh-Hans": "请在 Tailscale 管理控制台的 DNS 中检查 MagicDNS 和 HTTPS Certificates。",
       "fr": "Vérifiez MagicDNS et HTTPS Certificates dans la rubrique DNS de la console d’administration Tailscale.",
-      "de": "Prüfen Sie MagicDNS und HTTPS Certificates unter DNS in der Tailscale-Administrationskonsole."
+      "de": "Prüfen Sie MagicDNS und HTTPS Certificates unter DNS in der Tailscale-Administrationskonsole.",
+      "it": "Verifica «MagicDNS» e «HTTPS Certificates» nella sezione DNS della console di amministrazione di Tailscale.",
+      "es": "En la consola de administración de Tailscale, abre DNS y comprueba MagicDNS y HTTPS Certificates."
     },
     "TAILSCALE_STATUS_FAILED": {
       "en": "Could not read Tailscale status. Open Tailscale and check its connection.",
@@ -115,7 +139,9 @@
       "zh-Hant": "無法讀取 Tailscale 狀態。請開啟 Tailscale 並檢查連線。",
       "zh-Hans": "无法读取 Tailscale 状态。请打开 Tailscale 并检查连接。",
       "fr": "Impossible de lire l’état de Tailscale. Ouvrez Tailscale et vérifiez sa connexion.",
-      "de": "Der Tailscale-Status konnte nicht gelesen werden. Öffnen Sie Tailscale und prüfen Sie die Verbindung."
+      "de": "Der Tailscale-Status konnte nicht gelesen werden. Öffnen Sie Tailscale und prüfen Sie die Verbindung.",
+      "it": "Impossibile leggere lo stato di Tailscale. Apri Tailscale e controlla la connessione.",
+      "es": "No se ha podido consultar el estado de Tailscale. Abre Tailscale y comprueba la conexión."
     },
     "TAILSCALE_SERVE_STATUS_FAILED": {
       "en": "Could not read Tailscale Serve settings. Check Tailscale before retrying.",
@@ -124,7 +150,9 @@
       "zh-Hant": "無法讀取 Tailscale Serve 設定。重試前請先檢查 Tailscale。",
       "zh-Hans": "无法读取 Tailscale Serve 设置。重试前请先检查 Tailscale。",
       "fr": "Impossible de lire les réglages Tailscale Serve. Vérifiez Tailscale avant de réessayer.",
-      "de": "Die Tailscale-Serve-Einstellungen konnten nicht gelesen werden. Prüfen Sie Tailscale vor einem erneuten Versuch."
+      "de": "Die Tailscale-Serve-Einstellungen konnten nicht gelesen werden. Prüfen Sie Tailscale vor einem erneuten Versuch.",
+      "it": "Impossibile leggere le impostazioni di Tailscale Serve. Controlla Tailscale prima di riprovare.",
+      "es": "No se han podido leer los ajustes de Tailscale Serve. Comprueba Tailscale antes de volver a intentarlo."
     },
     "TAILSCALE_SERVE_CONFLICT": {
       "en": "Another Tailscale Serve configuration uses this address. Review it before retrying; Dot Link has not replaced it.",
@@ -133,7 +161,9 @@
       "zh-Hant": "另一組 Tailscale Serve 設定正在使用此位址。重試前請先檢查，Dot Link 未取代該設定。",
       "zh-Hans": "另一组 Tailscale Serve 配置正在使用此地址。重试前请先检查，Dot Link 未替换该配置。",
       "fr": "Une autre configuration Tailscale Serve utilise cette adresse. Vérifiez-la avant de réessayer ; Dot Link ne l’a pas remplacée.",
-      "de": "Eine andere Tailscale-Serve-Konfiguration nutzt diese Adresse. Prüfen Sie sie vor einem erneuten Versuch. Dot Link hat sie nicht ersetzt."
+      "de": "Eine andere Tailscale-Serve-Konfiguration nutzt diese Adresse. Prüfen Sie sie vor einem erneuten Versuch. Dot Link hat sie nicht ersetzt.",
+      "it": "Un’altra configurazione di Tailscale Serve utilizza questo indirizzo. Dot Link l’ha lasciata intatta. Controllala prima di riprovare.",
+      "es": "Otra configuración de Tailscale Serve usa esta dirección. Revísala antes de volver a intentarlo. Dot Link no la ha sustituido."
     },
     "TAILSCALE_FUNNEL_ENABLED": {
       "en": "Tailscale Funnel is enabled. Review the public sharing settings before retrying; Dot Link requires a private connection.",
@@ -142,7 +172,9 @@
       "zh-Hant": "Tailscale Funnel 已開啟。重試前請檢查公開分享設定，Dot Link 需要私人連線。",
       "zh-Hans": "Tailscale Funnel 已开启。重试前请检查公开共享设置，Dot Link 需要私有连接。",
       "fr": "Tailscale Funnel est activé. Vérifiez les réglages de partage public avant de réessayer ; Dot Link nécessite une connexion privée.",
-      "de": "Tailscale Funnel ist aktiviert. Prüfen Sie die Einstellungen zur öffentlichen Freigabe, bevor Sie es erneut versuchen. Dot Link benötigt eine private Verbindung."
+      "de": "Tailscale Funnel ist aktiviert. Prüfen Sie die Einstellungen zur öffentlichen Freigabe, bevor Sie es erneut versuchen. Dot Link benötigt eine private Verbindung.",
+      "it": "Tailscale Funnel è attivo. Controlla le impostazioni di condivisione pubblica prima di riprovare. Dot Link richiede una connessione privata.",
+      "es": "Tailscale Funnel está activado. Revisa los ajustes de acceso público antes de volver a intentarlo. Dot Link necesita una conexión privada."
     },
     "TAILSCALE_SERVE_APPROVAL_REQUIRED": {
       "en": "Tailscale Serve needs approval. Use the button below to open Tailscale DNS settings, choose Enable HTTPS under HTTPS Certificates, then try Start relay again. Ask your network administrator if you cannot change this setting.",
@@ -151,7 +183,9 @@
       "zh-Hant": "Tailscale Serve 需要核准。請使用下方按鈕開啟 Tailscale DNS 設定，在 HTTPS Certificates 下選擇 Enable HTTPS，再重試「啟動轉送服務」。若無法變更此設定，請洽詢網路管理員。",
       "zh-Hans": "Tailscale Serve 需要批准。请使用下方按钮打开 Tailscale DNS 设置，在 HTTPS Certificates 下选择 Enable HTTPS，再重试“启动中继服务”。如果无法更改此设置，请联系网络管理员。",
       "fr": "Tailscale Serve doit être approuvé. Utilisez le bouton ci-dessous pour ouvrir les réglages DNS de Tailscale, choisissez Enable HTTPS sous HTTPS Certificates, puis réessayez Démarrer le relais. Si vous ne pouvez pas modifier ce réglage, contactez l’administrateur réseau.",
-      "de": "Tailscale Serve benötigt eine Genehmigung. Öffnen Sie über die Schaltfläche unten die DNS-Einstellungen von Tailscale, wählen Sie unter HTTPS Certificates die Option Enable HTTPS und versuchen Sie erneut, den Relay-Dienst zu starten. Falls Sie diese Einstellung nicht ändern können, wenden Sie sich an die Netzwerkadministration."
+      "de": "Tailscale Serve benötigt eine Genehmigung. Öffnen Sie über die Schaltfläche unten die DNS-Einstellungen von Tailscale, wählen Sie unter HTTPS Certificates die Option Enable HTTPS und versuchen Sie erneut, den Relay-Dienst zu starten. Falls Sie diese Einstellung nicht ändern können, wenden Sie sich an die Netzwerkadministration.",
+      "it": "Tailscale Serve richiede l’approvazione. Usa il pulsante qui sotto per aprire le impostazioni DNS di Tailscale, scegli «Enable HTTPS» in «HTTPS Certificates», poi riprova con «Avvia relay». Se non puoi modificare questa impostazione, contatta l’amministratore della rete.",
+      "es": "Tailscale Serve necesita aprobación. Usa el botón de abajo para abrir los ajustes de DNS de Tailscale y selecciona Enable HTTPS en HTTPS Certificates. Después, vuelve a pulsar Iniciar el servicio de enlace. Si no puedes cambiar este ajuste, consulta al administrador de la red."
     },
     "TAILSCALE_HTTPS_FAILED": {
       "en": "Could not enable Tailscale HTTPS. Check HTTPS Certificates and Serve access in Tailscale, then try again.",
@@ -160,7 +194,9 @@
       "zh-Hant": "無法啟用 Tailscale HTTPS。請檢查 Tailscale 的 HTTPS Certificates 和 Serve 存取權限，再試一次。",
       "zh-Hans": "无法启用 Tailscale HTTPS。请检查 Tailscale 的 HTTPS Certificates 和 Serve 访问权限，然后重试。",
       "fr": "Impossible d’activer Tailscale HTTPS. Vérifiez HTTPS Certificates et l’accès à Serve dans Tailscale, puis réessayez.",
-      "de": "Tailscale HTTPS konnte nicht aktiviert werden. Prüfen Sie HTTPS Certificates und den Serve-Zugriff in Tailscale und versuchen Sie es erneut."
+      "de": "Tailscale HTTPS konnte nicht aktiviert werden. Prüfen Sie HTTPS Certificates und den Serve-Zugriff in Tailscale und versuchen Sie es erneut.",
+      "it": "Impossibile attivare HTTPS per Tailscale. Verifica «HTTPS Certificates» e l’accesso a Serve in Tailscale, poi riprova.",
+      "es": "No se ha podido habilitar HTTPS en Tailscale. Comprueba HTTPS Certificates y el acceso a Serve en Tailscale y vuelve a intentarlo."
     },
     "TUNNEL_CONFIG_MISSING": {
       "en": "Save your Dot tunnel connection in setup before starting the relay.",
@@ -169,7 +205,9 @@
       "zh-Hant": "啟動轉送服務前，請先在設定中儲存 Dot Tunnel 連線。",
       "zh-Hans": "启动中继服务前，请先在设置中保存 Dot Tunnel 连接。",
       "fr": "Enregistrez la connexion au tunnel Dot dans la configuration avant de démarrer le relais.",
-      "de": "Speichern Sie zuerst die Dot-Tunnel-Verbindung in der Einrichtung, bevor Sie den Relay-Dienst starten."
+      "de": "Speichern Sie zuerst die Dot-Tunnel-Verbindung in der Einrichtung, bevor Sie den Relay-Dienst starten.",
+      "it": "Salva la connessione al tunnel di Dot durante la configurazione prima di avviare il relay.",
+      "es": "Guarda la conexión del túnel de Dot en la configuración antes de iniciar el servicio de enlace."
     },
     "SETUP_FILES_MISSING": {
       "en": "Required setup files are missing. Copy diagnostics for help; keep your saved settings.",
@@ -178,7 +216,9 @@
       "zh-Hant": "缺少必要的設定檔案。請複製診斷資訊以取得協助，並保留已儲存的設定。",
       "zh-Hans": "缺少必要的设置文件。请复制诊断信息以寻求帮助，并保留已保存的设置。",
       "fr": "Des fichiers de configuration nécessaires sont absents. Copiez le diagnostic pour obtenir de l’aide ; conservez vos réglages enregistrés.",
-      "de": "Benötigte Einrichtungsdateien fehlen. Kopieren Sie die Diagnosedaten, um Hilfe zu erhalten. Behalten Sie Ihre gespeicherten Einstellungen bei."
+      "de": "Benötigte Einrichtungsdateien fehlen. Kopieren Sie die Diagnosedaten, um Hilfe zu erhalten. Behalten Sie Ihre gespeicherten Einstellungen bei.",
+      "it": "Mancano alcuni file necessari alla configurazione. Copia la diagnostica per richiedere assistenza e conserva le impostazioni salvate.",
+      "es": "Faltan archivos necesarios para la configuración. Copia el diagnóstico para solicitar ayuda y conserva los ajustes guardados."
     },
     "TUNNEL_CLIENT_MISSING": {
       "en": "The Dot connection component is unavailable. Copy diagnostics for help; keep your saved settings.",
@@ -187,7 +227,9 @@
       "zh-Hant": "Dot 連線元件無法使用。請複製診斷資訊以取得協助，並保留已儲存的設定。",
       "zh-Hans": "Dot 连接组件不可用。请复制诊断信息以寻求帮助，并保留已保存的设置。",
       "fr": "Le composant de connexion à Dot est indisponible. Copiez le diagnostic pour obtenir de l’aide ; conservez vos réglages enregistrés.",
-      "de": "Die Dot-Verbindungskomponente ist nicht verfügbar. Kopieren Sie die Diagnosedaten, um Hilfe zu erhalten. Behalten Sie Ihre gespeicherten Einstellungen bei."
+      "de": "Die Dot-Verbindungskomponente ist nicht verfügbar. Kopieren Sie die Diagnosedaten, um Hilfe zu erhalten. Behalten Sie Ihre gespeicherten Einstellungen bei.",
+      "it": "Il componente per la connessione a Dot non è disponibile. Copia la diagnostica per richiedere assistenza e conserva le impostazioni salvate.",
+      "es": "El componente de conexión con Dot no está disponible. Copia el diagnóstico para solicitar ayuda y conserva los ajustes guardados."
     },
     "EXISTING_SERVICE_UNREADABLE": {
       "en": "Could not verify existing login services. Copy diagnostics before changing them.",
@@ -196,7 +238,9 @@
       "zh-Hant": "無法驗證現有登入服務。變更前請先複製診斷資訊。",
       "zh-Hans": "无法验证现有登录服务。更改前请先复制诊断信息。",
       "fr": "Impossible de vérifier les services existants lancés à l’ouverture de session. Copiez le diagnostic avant de les modifier.",
-      "de": "Vorhandene Anmeldedienste konnten nicht geprüft werden. Kopieren Sie die Diagnosedaten, bevor Sie Änderungen vornehmen."
+      "de": "Vorhandene Anmeldedienste konnten nicht geprüft werden. Kopieren Sie die Diagnosedaten, bevor Sie Änderungen vornehmen.",
+      "it": "Impossibile verificare i servizi di login esistenti. Copia la diagnostica prima di modificarli.",
+      "es": "No se han podido verificar los servicios de inicio de sesión existentes. Copia el diagnóstico antes de modificarlos."
     },
     "EXISTING_SERVICE_CONFLICT": {
       "en": "Another installation owns these login services. Review the existing installation before retrying.",
@@ -205,7 +249,9 @@
       "zh-Hant": "這些登入服務屬於另一個安裝版本。重試前請先檢查現有安裝。",
       "zh-Hans": "这些登录服务属于另一个安装版本。重试前请先检查现有安装。",
       "fr": "Ces services de démarrage appartiennent à une autre installation. Vérifiez l’installation existante avant de réessayer.",
-      "de": "Diese Anmeldedienste gehören zu einer anderen Installation. Prüfen Sie die vorhandene Installation, bevor Sie es erneut versuchen."
+      "de": "Diese Anmeldedienste gehören zu einer anderen Installation. Prüfen Sie die vorhandene Installation, bevor Sie es erneut versuchen.",
+      "it": "I servizi di login appartengono a un’altra installazione. Controlla l’installazione esistente prima di riprovare.",
+      "es": "Estos servicios de inicio de sesión pertenecen a otra instalación. Revisa la instalación existente antes de volver a intentarlo."
     },
     "SERVICE_REGISTRATION_FAILED": {
       "en": "Could not register a login service. Check System Settings > General > Login Items, then try again while logged in to this Mac.",
@@ -214,7 +260,9 @@
       "zh-Hant": "無法註冊登入服務。請檢查「系統設定」→「一般」→「登入項目」，並在登入此 Mac 的狀態下重試。",
       "zh-Hans": "无法注册登录服务。请检查“系统设置”→“通用”→“登录项”，并在登录此 Mac 的状态下重试。",
       "fr": "Impossible d’enregistrer un service de démarrage. Vérifiez Réglages Système → Général → Ouverture et extensions, puis réessayez en restant connecté à votre session sur ce Mac.",
-      "de": "Ein Anmeldedienst konnte nicht registriert werden. Prüfen Sie Systemeinstellungen → Allgemein → Anmeldeobjekte und versuchen Sie es erneut, während Sie an diesem Mac angemeldet sind."
+      "de": "Ein Anmeldedienst konnte nicht registriert werden. Prüfen Sie Systemeinstellungen → Allgemein → Anmeldeobjekte und versuchen Sie es erneut, während Sie an diesem Mac angemeldet sind.",
+      "it": "Impossibile registrare un servizio di login. Verifica Impostazioni di Sistema → Generali → Elementi login, poi riprova dopo aver effettuato l’accesso a questo Mac.",
+      "es": "No se ha podido registrar un servicio de inicio de sesión. Revisa Ajustes del Sistema → General → Ítems de inicio y vuelve a intentarlo con la sesión iniciada en este Mac."
     },
     "SERVICE_STOP_TIMEOUT": {
       "en": "The previous service is still stopping. Wait a moment, then try again.",
@@ -223,7 +271,9 @@
       "zh-Hant": "先前的服務仍在停止中。請稍候再試。",
       "zh-Hans": "先前的服务仍在停止中。请稍后重试。",
       "fr": "Le service précédent est encore en cours d’arrêt. Patientez un instant, puis réessayez.",
-      "de": "Der vorherige Dienst wird noch gestoppt. Warten Sie kurz und versuchen Sie es erneut."
+      "de": "Der vorherige Dienst wird noch gestoppt. Warten Sie kurz und versuchen Sie es erneut.",
+      "it": "Il servizio precedente è ancora in fase di arresto. Attendi un momento, poi riprova.",
+      "es": "El servicio anterior aún se está deteniendo. Espera un momento y vuelve a intentarlo."
     },
     "INSTALL_FIRST": {
       "en": "Complete Prepare this Mac before starting the relay.",
@@ -232,7 +282,9 @@
       "zh-Hant": "啟動轉送服務前，請先完成「準備此 Mac」。",
       "zh-Hans": "启动中继服务前，请先完成“准备此 Mac”。",
       "fr": "Terminez Préparer ce Mac avant de démarrer le relais.",
-      "de": "Schließen Sie Diesen Mac vorbereiten ab, bevor Sie den Relay-Dienst starten."
+      "de": "Schließen Sie Diesen Mac vorbereiten ab, bevor Sie den Relay-Dienst starten.",
+      "it": "Completa «Prepara questo Mac» prima di avviare il relay.",
+      "es": "Completa el paso Preparar este Mac antes de iniciar el servicio de enlace."
     },
     "MULTIPLE_INSTALLATIONS": {
       "en": "More than one installation was found. Review the existing installations before retrying.",
@@ -241,7 +293,9 @@
       "zh-Hant": "發現多個安裝版本。重試前請先檢查現有安裝。",
       "zh-Hans": "发现多个安装版本。重试前请先检查现有安装。",
       "fr": "Plusieurs installations ont été trouvées. Vérifiez les installations existantes avant de réessayer.",
-      "de": "Mehrere Installationen wurden gefunden. Prüfen Sie die vorhandenen Installationen, bevor Sie es erneut versuchen."
+      "de": "Mehrere Installationen wurden gefunden. Prüfen Sie die vorhandenen Installationen, bevor Sie es erneut versuchen.",
+      "it": "Sono state trovate più installazioni. Controllale prima di riprovare.",
+      "es": "Se han encontrado varias instalaciones. Revísalas antes de volver a intentarlo."
     },
     "INSTALL_FOLDER_OCCUPIED": {
       "en": "The setup folder is already in use. Review the existing installation before retrying.",
@@ -250,7 +304,9 @@
       "zh-Hant": "設定資料夾已被使用。重試前請先檢查現有安裝。",
       "zh-Hans": "设置文件夹已被占用。重试前请先检查现有安装。",
       "fr": "Le dossier de configuration est déjà utilisé. Vérifiez l’installation existante avant de réessayer.",
-      "de": "Der Einrichtungsordner wird bereits verwendet. Prüfen Sie die vorhandene Installation, bevor Sie es erneut versuchen."
+      "de": "Der Einrichtungsordner wird bereits verwendet. Prüfen Sie die vorhandene Installation, bevor Sie es erneut versuchen.",
+      "it": "La cartella di configurazione è già in uso. Controlla l’installazione esistente prima di riprovare.",
+      "es": "La carpeta de configuración ya está en uso. Revisa la instalación existente antes de volver a intentarlo."
     },
     "APP_BUNDLE_INVALID": {
       "en": "Could not verify the Mac app. Replace only the app with an official download; keep your Application Support data.",
@@ -259,7 +315,9 @@
       "zh-Hant": "無法驗證 Mac App。請使用官方下載檔僅替換 App，並保留 Application Support 資料。",
       "zh-Hans": "无法验证 Mac 应用。请使用官方下载文件仅替换应用，并保留 Application Support 数据。",
       "fr": "Impossible de vérifier l’app Mac. Remplacez uniquement l’app par une version téléchargée depuis la source officielle ; conservez les données Application Support.",
-      "de": "Die Mac-App konnte nicht geprüft werden. Ersetzen Sie nur die App durch einen offiziellen Download. Behalten Sie Ihre Application-Support-Daten bei."
+      "de": "Die Mac-App konnte nicht geprüft werden. Ersetzen Sie nur die App durch einen offiziellen Download. Behalten Sie Ihre Application-Support-Daten bei.",
+      "it": "Impossibile verificare l’app per Mac. Sostituisci solo l’app con una copia scaricata dal sito ufficiale e conserva i dati in Application Support.",
+      "es": "No se ha podido verificar la app para Mac. Sustituye solo la app por una copia oficial y conserva los datos de Application Support."
     },
     "APP_BUNDLE_CONFLICT": {
       "en": "Another app occupies the destination. Review the app in your Applications folder before retrying.",
@@ -268,7 +326,9 @@
       "zh-Hant": "目標位置已有另一個 App。重試前請先檢查「應用程式」資料夾中的 App。",
       "zh-Hans": "目标位置已有另一个应用。重试前请先检查“应用程序”文件夹中的应用。",
       "fr": "Une autre app occupe l’emplacement prévu. Vérifiez l’app dans votre dossier Applications avant de réessayer.",
-      "de": "Am Ziel befindet sich bereits eine andere App. Prüfen Sie die App im Programme-Ordner, bevor Sie es erneut versuchen."
+      "de": "Am Ziel befindet sich bereits eine andere App. Prüfen Sie die App im Programme-Ordner, bevor Sie es erneut versuchen.",
+      "it": "La destinazione è occupata da un’altra app. Controlla l’app nella cartella Applicazioni prima di riprovare.",
+      "es": "Otra app ocupa la ubicación de destino. Revisa la app en tu carpeta Aplicaciones antes de volver a intentarlo."
     },
     "MENU_SERVICE_CONFLICT": {
       "en": "Another login entry uses the app service. Review Login Items before retrying.",
@@ -277,7 +337,9 @@
       "zh-Hant": "另一個登入項目正在使用此 App 服務。重試前請先檢查登入項目。",
       "zh-Hans": "另一个登录项正在使用此应用服务。重试前请先检查登录项。",
       "fr": "Un autre élément d’ouverture de session utilise le service de l’app. Vérifiez les éléments d’ouverture de session avant de réessayer.",
-      "de": "Ein anderes Anmeldeobjekt nutzt den App-Dienst. Prüfen Sie die Anmeldeobjekte, bevor Sie es erneut versuchen."
+      "de": "Ein anderes Anmeldeobjekt nutzt den App-Dienst. Prüfen Sie die Anmeldeobjekte, bevor Sie es erneut versuchen.",
+      "it": "Un altro elemento di login usa il servizio dell’app. Controlla gli elementi di login prima di riprovare.",
+      "es": "Otro ítem de inicio usa el servicio de esta app. Revisa los ítems de inicio antes de volver a intentarlo."
     },
     "SERVICE_SETUP_REQUIRED": {
       "en": "Login services are incomplete. Check the status and retry Start relay.",
@@ -286,7 +348,9 @@
       "zh-Hant": "登入服務設定不完整。請檢查狀態，再重試「啟動轉送服務」。",
       "zh-Hans": "登录服务设置不完整。请检查状态，再重试“启动中继服务”。",
       "fr": "Les services de démarrage sont incomplets. Vérifiez l’état, puis réessayez Démarrer le relais.",
-      "de": "Die Anmeldedienste sind unvollständig. Prüfen Sie den Status und versuchen Sie erneut, den Relay-Dienst zu starten."
+      "de": "Die Anmeldedienste sind unvollständig. Prüfen Sie den Status und versuchen Sie erneut, den Relay-Dienst zu starten.",
+      "it": "La configurazione dei servizi di login è incompleta. Verifica lo stato e riprova con «Avvia relay».",
+      "es": "Falta configurar algunos servicios de inicio de sesión. Comprueba el estado y vuelve a pulsar Iniciar el servicio de enlace."
     },
     "UNSAFE_INSTALL_PATH": {
       "en": "Could not verify the installation location. Copy diagnostics before changing it.",
@@ -295,7 +359,9 @@
       "zh-Hant": "無法驗證安裝位置。變更前請先複製診斷資訊。",
       "zh-Hans": "无法验证安装位置。更改前请先复制诊断信息。",
       "fr": "Impossible de vérifier l’emplacement d’installation. Copiez le diagnostic avant de le modifier.",
-      "de": "Der Installationsort konnte nicht geprüft werden. Kopieren Sie die Diagnosedaten, bevor Sie ihn ändern."
+      "de": "Der Installationsort konnte nicht geprüft werden. Kopieren Sie die Diagnosedaten, bevor Sie ihn ändern.",
+      "it": "Impossibile verificare la posizione di installazione. Copia la diagnostica prima di modificarla.",
+      "es": "No se ha podido verificar la ubicación de la instalación. Copia el diagnóstico antes de cambiarla."
     },
     "LIFECYCLE_STATE_UNREADABLE": {
       "en": "Could not read the saved relay state. Copy diagnostics before changing settings.",
@@ -304,7 +370,9 @@
       "zh-Hant": "無法讀取已儲存的轉送服務狀態。變更設定前請先複製診斷資訊。",
       "zh-Hans": "无法读取已保存的中继服务状态。更改设置前请先复制诊断信息。",
       "fr": "Impossible de lire l’état enregistré du relais. Copiez le diagnostic avant de modifier les réglages.",
-      "de": "Der gespeicherte Relay-Zustand konnte nicht gelesen werden. Kopieren Sie die Diagnosedaten, bevor Sie Einstellungen ändern."
+      "de": "Der gespeicherte Relay-Zustand konnte nicht gelesen werden. Kopieren Sie die Diagnosedaten, bevor Sie Einstellungen ändern.",
+      "it": "Impossibile leggere lo stato salvato del relay. Copia la diagnostica prima di modificare le impostazioni.",
+      "es": "No se ha podido leer el estado guardado del servicio de enlace. Copia el diagnóstico antes de cambiar los ajustes."
     },
     "UPDATE_APP_INVALID": {
       "en": "Could not verify the installed Mac app. Replace only the app with an official download; keep your Application Support data.",
@@ -313,7 +381,9 @@
       "zh-Hant": "無法驗證已安裝的 Mac App。請使用官方下載檔僅替換 App，並保留 Application Support 資料。",
       "zh-Hans": "无法验证已安装的 Mac 应用。请使用官方下载文件仅替换应用，并保留 Application Support 数据。",
       "fr": "Impossible de vérifier l’app Mac installée. Remplacez uniquement l’app par une version téléchargée depuis la source officielle ; conservez les données Application Support.",
-      "de": "Die installierte Mac-App konnte nicht geprüft werden. Ersetzen Sie nur die App durch einen offiziellen Download. Behalten Sie Ihre Application-Support-Daten bei."
+      "de": "Die installierte Mac-App konnte nicht geprüft werden. Ersetzen Sie nur die App durch einen offiziellen Download. Behalten Sie Ihre Application-Support-Daten bei.",
+      "it": "Impossibile verificare l’app installata sul Mac. Sostituisci solo l’app con una copia scaricata dal sito ufficiale e conserva i dati in Application Support.",
+      "es": "No se ha podido verificar la app instalada en el Mac. Sustituye solo la app por una copia oficial y conserva los datos de Application Support."
     },
     "UPDATE_ALREADY_PREPARED": {
       "en": "A previous runtime change is unfinished. Check the app status for recovery.",
@@ -322,7 +392,9 @@
       "zh-Hant": "先前的執行環境變更尚未完成。請檢查 App 狀態以進行復原。",
       "zh-Hans": "先前的运行环境更改尚未完成。请检查应用状态以进行恢复。",
       "fr": "Un changement précédent de l’environnement d’exécution est inachevé. Vérifiez l’état de l’app pour le rétablir.",
-      "de": "Eine frühere Änderung der Laufzeitumgebung ist noch nicht abgeschlossen. Prüfen Sie den App-Status zur Wiederherstellung."
+      "de": "Eine frühere Änderung der Laufzeitumgebung ist noch nicht abgeschlossen. Prüfen Sie den App-Status zur Wiederherstellung.",
+      "it": "Una precedente modifica all’ambiente di esecuzione è incompleta. Verifica lo stato dell’app per il ripristino.",
+      "es": "No ha terminado un cambio anterior del entorno de ejecución. Comprueba el estado de la app para iniciar la recuperación."
     },
     "UPDATE_SETUP_CHANGED": {
       "en": "Setup changed during activation. Check the status before retrying.",
@@ -331,7 +403,9 @@
       "zh-Hant": "啟用過程中設定已變更。重試前請先檢查狀態。",
       "zh-Hans": "激活过程中设置已更改。重试前请先检查状态。",
       "fr": "La configuration a changé pendant l’activation. Vérifiez l’état avant de réessayer.",
-      "de": "Die Einrichtung hat sich während der Aktivierung geändert. Prüfen Sie den Status, bevor Sie es erneut versuchen."
+      "de": "Die Einrichtung hat sich während der Aktivierung geändert. Prüfen Sie den Status, bevor Sie es erneut versuchen.",
+      "it": "La configurazione è cambiata durante l’attivazione. Verifica lo stato prima di riprovare.",
+      "es": "La configuración ha cambiado durante la activación. Comprueba el estado antes de volver a intentarlo."
     },
     "UPDATE_JOURNAL_INVALID": {
       "en": "Could not verify runtime recovery data. Copy diagnostics before changing settings.",
@@ -340,7 +414,9 @@
       "zh-Hant": "無法驗證執行環境復原資料。變更設定前請先複製診斷資訊。",
       "zh-Hans": "无法验证运行环境恢复数据。更改设置前请先复制诊断信息。",
       "fr": "Impossible de vérifier les données de récupération de l’environnement d’exécution. Copiez le diagnostic avant de modifier les réglages.",
-      "de": "Die Wiederherstellungsdaten der Laufzeitumgebung konnten nicht geprüft werden. Kopieren Sie die Diagnosedaten, bevor Sie Einstellungen ändern."
+      "de": "Die Wiederherstellungsdaten der Laufzeitumgebung konnten nicht geprüft werden. Kopieren Sie die Diagnosedaten, bevor Sie Einstellungen ändern.",
+      "it": "Impossibile verificare i dati di ripristino dell’ambiente di esecuzione. Copia la diagnostica prima di modificare le impostazioni.",
+      "es": "No se han podido verificar los datos de recuperación del entorno de ejecución. Copia el diagnóstico antes de cambiar los ajustes."
     },
     "UPDATE_RECOVERY_REQUIRED": {
       "en": "The relay did not become ready after switching its runtime. Use the recovery options shown below.",
@@ -349,7 +425,9 @@
       "zh-Hant": "切換執行環境後，轉送服務未能就緒。請使用下方顯示的復原選項。",
       "zh-Hans": "切换运行环境后，中继服务未能就绪。请使用下方显示的恢复选项。",
       "fr": "Le relais n’est pas devenu opérationnel après le changement d’environnement d’exécution. Utilisez les options de récupération ci-dessous.",
-      "de": "Der Relay-Dienst wurde nach dem Wechsel der Laufzeitumgebung nicht bereit. Nutzen Sie die unten angezeigten Wiederherstellungsoptionen."
+      "de": "Der Relay-Dienst wurde nach dem Wechsel der Laufzeitumgebung nicht bereit. Nutzen Sie die unten angezeigten Wiederherstellungsoptionen.",
+      "it": "Il relay non è pronto dopo il cambio dell’ambiente di esecuzione. Usa le opzioni di ripristino qui sotto.",
+      "es": "El servicio de enlace no ha quedado listo tras cambiar el entorno de ejecución. Usa las opciones de recuperación que aparecen abajo."
     },
     "SERVICE_STILL_STOPPING": {
       "en": "A relay process is still stopping. Wait a moment, then try again.",
@@ -358,7 +436,9 @@
       "zh-Hant": "轉送服務的程序仍在停止中。請稍候再試。",
       "zh-Hans": "中继服务的进程仍在停止中。请稍后重试。",
       "fr": "Un processus du relais est encore en cours d’arrêt. Patientez un instant, puis réessayez.",
-      "de": "Ein Relay-Prozess wird noch gestoppt. Warten Sie kurz und versuchen Sie es erneut."
+      "de": "Ein Relay-Prozess wird noch gestoppt. Warten Sie kurz und versuchen Sie es erneut.",
+      "it": "È in corso l’arresto di un processo del relay. Attendi un momento, poi riprova.",
+      "es": "Aún se está deteniendo un proceso del servicio de enlace. Espera un momento y vuelve a intentarlo."
     },
     "SPEECH_MODEL_MISSING": {
       "en": "The speech model is missing. Return to Prepare this Mac to download it.",
@@ -367,7 +447,9 @@
       "zh-Hant": "缺少語音模型。請返回「準備此 Mac」下載。",
       "zh-Hans": "缺少语音模型。请返回“准备此 Mac”下载。",
       "fr": "Le modèle vocal est absent. Revenez à Préparer ce Mac pour le télécharger.",
-      "de": "Das Sprachmodell fehlt. Kehren Sie zu Diesen Mac vorbereiten zurück, um es herunterzuladen."
+      "de": "Das Sprachmodell fehlt. Kehren Sie zu Diesen Mac vorbereiten zurück, um es herunterzuladen.",
+      "it": "Modello vocale mancante. Torna a «Prepara questo Mac» per scaricarlo.",
+      "es": "Falta el modelo de voz. Vuelve a Preparar este Mac para descargarlo."
     },
     "APP_LOCATION_MISSING": {
       "en": "Dot Link is missing from ~/Applications. Quit and place an official Dot Link.app there, then open it. Keep your saved settings.",
@@ -376,7 +458,9 @@
       "zh-Hant": "~/Applications 中沒有 Dot Link。請結束 App，將官方 Dot Link.app 放入該資料夾後重新開啟。請保留已儲存的設定。",
       "zh-Hans": "~/Applications 中没有 Dot Link。请退出应用，将官方 Dot Link.app 放入该文件夹后重新打开。请保留已保存的设置。",
       "fr": "Dot Link est absent de ~/Applications. Quittez l’app, placez-y une copie officielle de Dot Link.app, puis ouvrez-la. Conservez vos réglages enregistrés.",
-      "de": "Dot Link fehlt in ~/Applications. Beenden Sie die App, legen Sie eine offizielle Kopie von Dot Link.app dort ab und öffnen Sie sie. Behalten Sie Ihre gespeicherten Einstellungen."
+      "de": "Dot Link fehlt in ~/Applications. Beenden Sie die App, legen Sie eine offizielle Kopie von Dot Link.app dort ab und öffnen Sie sie. Behalten Sie Ihre gespeicherten Einstellungen.",
+      "it": "Dot Link non è presente in ~/Applications. Esci, inserisci una copia ufficiale di Dot Link.app in questa cartella e aprila. Conserva le impostazioni salvate.",
+      "es": "Dot Link no está en ~/Applications. Sal de la app, coloca una copia oficial de Dot Link.app en esa carpeta y ábrela. Conserva los ajustes guardados."
     },
     "APP_LOCATION_REPAIR": {
       "en": "Quit Dot Link. Use a regular ~/Applications folder containing a full official copy of Dot Link.app; replace any links at these paths. Keep your saved settings, then reopen Dot Link.",
@@ -385,7 +469,9 @@
       "zh-Hant": "請結束 Dot Link，使用一般的 ~/Applications 資料夾和完整的官方 Dot Link.app 副本；如果這些路徑是連結，請替換連結。保留已儲存的設定，然後重新開啟。",
       "zh-Hans": "请退出 Dot Link，使用普通的 ~/Applications 文件夹和完整的官方 Dot Link.app 副本；如果这些路径是链接，请替换链接。保留已保存的设置，然后重新打开。",
       "fr": "Quittez Dot Link. Utilisez un dossier ~/Applications ordinaire contenant une copie complète de l’app officielle Dot Link.app ; remplacez les liens à ces emplacements. Conservez vos réglages, puis rouvrez l’app.",
-      "de": "Beenden Sie Dot Link. Verwenden Sie einen normalen Ordner ~/Applications mit einer vollständigen offiziellen Kopie von Dot Link.app; ersetzen Sie Verknüpfungen an diesen Pfaden. Behalten Sie Ihre Einstellungen und öffnen Sie die App erneut."
+      "de": "Beenden Sie Dot Link. Verwenden Sie einen normalen Ordner ~/Applications mit einer vollständigen offiziellen Kopie von Dot Link.app; ersetzen Sie Verknüpfungen an diesen Pfaden. Behalten Sie Ihre Einstellungen und öffnen Sie die App erneut.",
+      "it": "Esci da Dot Link. Usa una normale cartella ~/Applications con una copia ufficiale completa di Dot Link.app. Sostituisci eventuali collegamenti in questi percorsi. Conserva le impostazioni salvate, poi riapri Dot Link.",
+      "es": "Sal de Dot Link. Asegúrate de que ~/Applications sea una carpeta normal y contenga una copia oficial completa de Dot Link.app. Sustituye los enlaces que haya en esas rutas. Conserva los ajustes guardados y vuelve a abrir Dot Link."
     },
     "APP_LOCATION_OLDER": {
       "en": "A newer copy is open outside ~/Applications. Quit and replace only ~/Applications/Dot Link.app with this newer copy, then open it. Keep your saved settings.",
@@ -394,7 +480,9 @@
       "zh-Hant": "目前從 ~/Applications 以外的位置開啟了較新版本。請結束 App，僅將 ~/Applications/Dot Link.app 換成這個較新版本後重新開啟。請保留已儲存的設定。",
       "zh-Hans": "当前从 ~/Applications 以外的位置打开了较新版本。请退出应用，仅将 ~/Applications/Dot Link.app 替换为这个较新版本后重新打开。请保留已保存的设置。",
       "fr": "Une version plus récente est ouverte en dehors de ~/Applications. Quittez l’app, remplacez uniquement ~/Applications/Dot Link.app par cette version, puis ouvrez-la. Conservez vos réglages enregistrés.",
-      "de": "Eine neuere Version ist außerhalb von ~/Applications geöffnet. Beenden Sie die App, ersetzen Sie nur ~/Applications/Dot Link.app durch diese Version und öffnen Sie sie. Behalten Sie Ihre gespeicherten Einstellungen."
+      "de": "Eine neuere Version ist außerhalb von ~/Applications geöffnet. Beenden Sie die App, ersetzen Sie nur ~/Applications/Dot Link.app durch diese Version und öffnen Sie sie. Behalten Sie Ihre gespeicherten Einstellungen.",
+      "it": "È aperta una copia più recente fuori da ~/Applications. Esci e sostituisci solo ~/Applications/Dot Link.app con la copia più recente, poi aprila. Conserva le impostazioni salvate.",
+      "es": "Hay una copia más reciente abierta fuera de ~/Applications. Sal de la app, sustituye solo ~/Applications/Dot Link.app por esa copia más reciente y ábrela. Conserva los ajustes guardados."
     }
   },
   "stages": {
@@ -405,7 +493,9 @@
       "zh-Hant": "尋找安裝位置",
       "zh-Hans": "查找安装位置",
       "fr": "Trouver l’installation",
-      "de": "Installation suchen"
+      "de": "Installation suchen",
+      "it": "Trova installazione",
+      "es": "Buscar la instalación"
     },
     "install": {
       "en": "Install relay services",
@@ -414,7 +504,9 @@
       "zh-Hant": "安裝轉送服務",
       "zh-Hans": "安装中继服务",
       "fr": "Installer les services du relais",
-      "de": "Relay-Dienste installieren"
+      "de": "Relay-Dienste installieren",
+      "it": "Installa i servizi del relay",
+      "es": "Instalar los servicios de enlace"
     },
     "ownership": {
       "en": "Check existing login services",
@@ -423,7 +515,9 @@
       "zh-Hant": "檢查現有登入服務",
       "zh-Hans": "检查现有登录服务",
       "fr": "Vérifier les services de démarrage existants",
-      "de": "Vorhandene Anmeldedienste prüfen"
+      "de": "Vorhandene Anmeldedienste prüfen",
+      "it": "Verifica i servizi di login esistenti",
+      "es": "Comprobar los servicios de inicio de sesión existentes"
     },
     "tailscale": {
       "en": "Check Tailscale",
@@ -432,7 +526,9 @@
       "zh-Hant": "檢查 Tailscale",
       "zh-Hans": "检查 Tailscale",
       "fr": "Vérifier Tailscale",
-      "de": "Tailscale prüfen"
+      "de": "Tailscale prüfen",
+      "it": "Verifica Tailscale",
+      "es": "Comprobar Tailscale"
     },
     "prerequisites": {
       "en": "Check setup files",
@@ -441,7 +537,9 @@
       "zh-Hant": "檢查設定檔案",
       "zh-Hans": "检查设置文件",
       "fr": "Vérifier les fichiers de configuration",
-      "de": "Einrichtungsdateien prüfen"
+      "de": "Einrichtungsdateien prüfen",
+      "it": "Verifica i file di configurazione",
+      "es": "Comprobar los archivos de configuración"
     },
     "initialize": {
       "en": "Initialize relay data",
@@ -450,7 +548,9 @@
       "zh-Hant": "初始化轉送服務資料",
       "zh-Hans": "初始化中继服务数据",
       "fr": "Initialiser les données du relais",
-      "de": "Relay-Daten initialisieren"
+      "de": "Relay-Daten initialisieren",
+      "it": "Inizializza i dati del relay",
+      "es": "Inicializar los datos del servicio de enlace"
     },
     "https": {
       "en": "Enable Tailscale HTTPS",
@@ -459,7 +559,9 @@
       "zh-Hant": "啟用 Tailscale HTTPS",
       "zh-Hans": "启用 Tailscale HTTPS",
       "fr": "Activer Tailscale HTTPS",
-      "de": "Tailscale HTTPS aktivieren"
+      "de": "Tailscale HTTPS aktivieren",
+      "it": "Attiva HTTPS per Tailscale",
+      "es": "Habilitar HTTPS en Tailscale"
     },
     "config": {
       "en": "Save connection settings",
@@ -468,7 +570,9 @@
       "zh-Hant": "儲存連線設定",
       "zh-Hans": "保存连接设置",
       "fr": "Enregistrer les réglages de connexion",
-      "de": "Verbindungseinstellungen speichern"
+      "de": "Verbindungseinstellungen speichern",
+      "it": "Salva le impostazioni di connessione",
+      "es": "Guardar los ajustes de conexión"
     },
     "services": {
       "en": "Register relay login services",
@@ -477,7 +581,9 @@
       "zh-Hant": "註冊轉送服務的登入項目",
       "zh-Hans": "注册中继服务登录项",
       "fr": "Enregistrer le démarrage du relais à l’ouverture de session",
-      "de": "Relay-Dienste für die Anmeldung registrieren"
+      "de": "Relay-Dienste für die Anmeldung registrieren",
+      "it": "Registra i servizi di login del relay",
+      "es": "Registrar los servicios de enlace para el inicio de sesión"
     },
     "app-install": {
       "en": "Install Mac app",
@@ -486,7 +592,9 @@
       "zh-Hant": "安裝 Mac App",
       "zh-Hans": "安装 Mac 应用",
       "fr": "Installer l’app Mac",
-      "de": "Mac-App installieren"
+      "de": "Mac-App installieren",
+      "it": "Installa l’app per Mac",
+      "es": "Instalar la app para Mac"
     },
     "app-register": {
       "en": "Register Mac app at login",
@@ -495,7 +603,9 @@
       "zh-Hant": "設定 Mac App 登入時啟動",
       "zh-Hans": "设置 Mac 应用登录时启动",
       "fr": "Enregistrer l’ouverture de l’app Mac à la connexion",
-      "de": "Mac-App für den Start bei der Anmeldung registrieren"
+      "de": "Mac-App für den Start bei der Anmeldung registrieren",
+      "it": "Registra l’avvio dell’app al login sul Mac",
+      "es": "Registrar la app para que se abra al iniciar sesión"
     },
     "runtime-prepare": {
       "en": "Prepare relay runtime",
@@ -504,7 +614,9 @@
       "zh-Hant": "準備轉送服務執行環境",
       "zh-Hans": "准备中继服务运行环境",
       "fr": "Préparer l’environnement d’exécution du relais",
-      "de": "Relay-Laufzeitumgebung vorbereiten"
+      "de": "Relay-Laufzeitumgebung vorbereiten",
+      "it": "Prepara l’ambiente di esecuzione del relay",
+      "es": "Preparar el entorno de ejecución del servicio de enlace"
     },
     "runtime-finish": {
       "en": "Switch relay runtime",
@@ -513,7 +625,9 @@
       "zh-Hant": "切換轉送服務執行環境",
       "zh-Hans": "切换中继服务运行环境",
       "fr": "Changer l’environnement d’exécution du relais",
-      "de": "Relay-Laufzeitumgebung wechseln"
+      "de": "Relay-Laufzeitumgebung wechseln",
+      "it": "Cambia l’ambiente di esecuzione del relay",
+      "es": "Cambiar el entorno de ejecución del servicio de enlace"
     },
     "health": {
       "en": "Check relay connection",
@@ -522,7 +636,9 @@
       "zh-Hant": "檢查轉送服務連線",
       "zh-Hans": "检查中继服务连接",
       "fr": "Vérifier la connexion au relais",
-      "de": "Relay-Verbindung prüfen"
+      "de": "Relay-Verbindung prüfen",
+      "it": "Verifica la connessione al relay",
+      "es": "Comprobar la conexión del servicio de enlace"
     },
     "pairing": {
       "en": "Create pairing code",
@@ -531,7 +647,9 @@
       "zh-Hant": "建立配對碼",
       "zh-Hans": "创建配对码",
       "fr": "Créer un code de jumelage",
-      "de": "Kopplungscode erstellen"
+      "de": "Kopplungscode erstellen",
+      "it": "Crea codice di abbinamento",
+      "es": "Crear código de enlace"
     }
   }
 }

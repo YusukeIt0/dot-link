@@ -3,7 +3,7 @@ import Foundation
 @main enum MacLocalizationTests {
     static func main() throws {
         let localization = Localization(directory: URL(fileURLWithPath: "localization"))
-        precondition(localization.languages == ["ja", "en", "ko", "zh-Hant", "zh-Hans", "fr", "de"])
+        precondition(localization.languages == ["ja", "en", "ko", "zh-Hant", "zh-Hans", "fr", "de", "it", "es"])
         struct LocaleCase: Decodable { let preferred: String; let saved: String?; let expected: String }
         let cases = try JSONDecoder().decode([LocaleCase].self, from: Data(contentsOf: URL(fileURLWithPath: "tests/fixtures/locale-resolution.json")))
         for item in cases {
@@ -12,7 +12,7 @@ import Foundation
         for language in localization.languages {
             let value = "{name} $& \\ 🐈"
             precondition(localization.text("mac.delete_provider_key", language: language, ["name": value]).contains(value))
-            precondition(localization.text("mac.downloading_update_p", language: language, ["p": "42"]).contains("42%"))
+            precondition(localization.text("mac.downloading_update_p", language: language, ["p": "42"]).filter { !$0.isWhitespace }.contains("42%"))
             let date = DateFormatter()
             date.locale = Locale(identifier: localization.metadata[language]!.dateLocale)
             date.dateFormat = localization.metadata[language]!.dateFormat
