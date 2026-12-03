@@ -340,7 +340,14 @@ cancellation. An unavailable detector fails the request without falling through
 to a provider. A no-speech result returns an empty transcript, which the existing
 Even flow treats as idle without sending text or draft photos.
 
-The detector receives a peak-normalized copy (target 0.9, amplification capped at 128×); STT receives the unmodified WAV. The cap prevents near-zero quantization noise from being amplified to full scale.
+The detector first scans a peak-normalized copy of the recording (target 0.9,
+gain capped at 128×). If this finds no speech and the recording contains a
+nonzero sample and at least three 32 ms frames, the worker resets the detector
+and feeds it 64 ms of silence followed by up to the first 320 ms of the recording.
+This second pass accepts the recording only if Silero detects speech and three
+consecutive voiced frames show changes in both pitch and timbre. The selected
+transcriber receives the entire original WAV at its original volume and timing.
+
 Presence detection uses the same 0.5 probability threshold as wake detection but
 a 64 ms minimum speech interval to accommodate short acknowledgements. Wake
 endpointing retains its existing 300 ms minimum and 1.2-second silence interval.
@@ -349,12 +356,12 @@ ending an automatically captured utterance. The old whole-recording RMS cutoff
 is removed because silence surrounding a quiet phrase can lower its average.
 
 Run `node --test tests/speech-presence.test.ts tests/display-lifecycle.test.mjs`
-and the HTTP suite. The offline regression corpus contains short and sentence
-samples from two synthetic voices in each of the nine interface languages (36
-required speech samples at original, 10% and 1% amplitude). Two additional
-Italian and Spanish “No.” samples can be missed when speech begins at the start
-of the recording. The corpus retains the original WAVs as TODO cases and
-requires both to pass with a 250 ms initial pause. See [#527](https://github.com/YusukeIt0/dot-link/issues/527).
+and the HTTP suite. The offline corpus covers 38 recordings from two synthetic
+voices in each of nine languages, tested at original, 10% and 1% amplitude.
+It includes two “No.” recordings in Italian and Spanish that the detector in
+Mac 0.5.18 could miss when speech began immediately. Both original WAVs must
+reach the selected transcriber unchanged. The corpus also checks both words
+with a 250 ms initial pause. See [#527](https://github.com/YusukeIt0/dot-link/issues/527).
 Noise fixtures contain no microphone recordings. These checks do not establish
 accuracy across all voices, accents, background sounds or G2 microphone levels.
 Speech detection also cannot distinguish the wearer from another speaker or
