@@ -9,7 +9,11 @@ extension SetupApp {
         let saved = metadata["count"] == "1"
         let alert = NSAlert()
         alert.messageText = "SwitchBot"
-        alert.informativeText = tr(saved ? "mac.switchbot_replace" : "mac.switchbot_setup")
+        if saved && !FileManager.default.fileExists(atPath: directory.appendingPathComponent("switchbot-generation").path) {
+            alert.informativeText = tr("mac.switchbot_save_interrupted")
+        } else {
+            alert.informativeText = tr(saved ? "mac.switchbot_replace" : "mac.switchbot_setup")
+        }
         let fields = NSStackView()
         fields.orientation = .vertical; fields.alignment = .leading; fields.spacing = 8
         let token = NSSecureTextField(), secret = NSSecureTextField()
@@ -48,11 +52,16 @@ extension SetupApp {
             result = credentials.delete(in: directory)
             success = "mac.key_deleted"
         case NSApplication.ModalResponse(rawValue: NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + 3):
-            result = credentials.authorize()
+            result = credentials.authorize(in: directory)
             success = "mac.access_to_the_saved_key_succeeded"
         default: return
         }
-        switchBotNotice(result == "ok" ? success : "mac.switchbot_key_error")
+        switch result {
+        case "ok": switchBotNotice(success)
+        case "recovered": switchBotNotice("mac.switchbot_recovered")
+        case "interrupted": switchBotNotice("mac.switchbot_save_interrupted")
+        default: switchBotNotice("mac.switchbot_key_error")
+        }
     }
 
     func switchBotNotice(_ key: String) {

@@ -20,10 +20,8 @@ struct SwitchBotCredentials {
     }
 
     func metadata() -> [String: String] { storage.perform("metadata", provider: "login") }
-    func authorize() -> String { storage.perform("authorize", interactive: true, provider: "login")["status"] ?? "unavailable" }
-
-    func read() -> [String: String] {
-        let result = storage.perform("read", provider: "login")
+    func read(interactive: Bool = false) -> [String: String] {
+        let result = storage.perform("read", interactive: interactive, provider: "login")
         guard result["status"] == "ok" else { return ["status": result["status"] ?? "unavailable"] }
         guard let encoded = result["key"], let data = Data(base64Encoded: encoded),
               let pair = try? JSONDecoder().decode(SwitchBotLogin.self, from: data),
@@ -38,19 +36,34 @@ struct SwitchBotCredentials {
         if unlink(path) != 0 && errno != ENOENT { throw POSIXError(.EIO) }
     }
 
+    func authorize(in directory: URL) -> String {
+        let login = read(interactive: true)
+        guard let token = login["token"], let secret = login["secret"], let generation = login["generation"]
+        else { return login["status"] ?? "unavailable" }
+        let fd = open(directory.appendingPathComponent("switchbot-generation").path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        if fd >= 0 {
+            let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+            var info = stat()
+            guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return "unavailable" }
+            if info.st_size == 36, (try? handle.read(upToCount: 37)) == Data(generation.utf8) { return "ok" }
+        } else if errno != ENOENT { return "unavailable" }
+        // An interrupted change may have revoked this generation while the relay was offline.
+        // Re-save the pair under a fresh generation so its old sharing grant stays revoked.
+        let result = save(token: token, secret: secret, in: directory)
+        return result == "ok" ? "recovered" : result
+    }
+
     func save(token: String, secret: String, in directory: URL) -> String {
         guard SwitchBotLogin.validField(token), SwitchBotLogin.validField(secret) else { return "invalid" }
         let pair = SwitchBotLogin(token: token, secret: secret, generation: UUID().uuidString.lowercased())
+        guard let encoded = try? JSONEncoder().encode(pair).base64EncodedString(), encoded.utf8.count <= 4096 else { return "invalid" }
+        // Absence of the marker revokes old grants before the Keychain is touched.
+        do { try clearGeneration(in: directory) } catch { return "unavailable" }
+        guard storage.perform("save", key: encoded, interactive: true, provider: "login")["status"] == "ok" else { return "interrupted" }
         do {
-            let encoded = try JSONEncoder().encode(pair).base64EncodedString()
-            guard encoded.utf8.count <= 4096 else { return "invalid" }
-            // Absence of the marker revokes old grants before the Keychain is touched.
-            try clearGeneration(in: directory)
-            let result = storage.perform("save", key: encoded, interactive: true, provider: "login")
-            guard result["status"] == "ok" else { return result["status"] ?? "unavailable" }
             try Data(pair.generation.utf8).write(to: directory.appendingPathComponent("switchbot-generation"), options: .atomic)
             return "ok"
-        } catch { return "unavailable" }
+        } catch { return "interrupted" }
     }
 
     func delete(in directory: URL) -> String {

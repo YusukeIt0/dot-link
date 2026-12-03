@@ -296,6 +296,8 @@
   "mac.switchbot_replace": "憑證已儲存。更換憑證後，SwitchBot 共享會停止，直到你重新啟用。",
   "mac.switchbot_find_keys": "尋找 Token 和 Secret Key",
   "mac.switchbot_saved": "憑證已儲存。你可以在 Even 搭配 App 的共享設定中與 Dot 共享 SwitchBot。",
+  "mac.switchbot_save_interrupted": "憑證設定尚未完成，SwitchBot 共享已關閉。請在 SwitchBot 設定中選擇「檢查存取權限」以使用已儲存的憑證，或重新輸入 Token 和 Secret Key。",
+  "mac.switchbot_recovered": "現在可以再次使用已儲存的憑證。若要重新共享 SwitchBot，請開啟 Even 搭配 App 中的共享設定。",
   "mac.switchbot_remove": "刪除 SwitchBot 憑證並停止共享？",
   "mac.switchbot_uninstall_failed": "無法刪除 SwitchBot 憑證，已停止解除安裝。請再試一次解除安裝 Dot Link。",
   "mac.switchbot_key_error": "請檢查兩項輸入內容與 Mac 鑰匙圈的存取權限，然後再試一次。",

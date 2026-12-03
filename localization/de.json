@@ -296,6 +296,8 @@
   "mac.switchbot_replace": "Die Zugangsdaten sind gespeichert. Wenn du sie ersetzt, musst du die SwitchBot-Freigabe erneut aktivieren.",
   "mac.switchbot_find_keys": "Token und Secret Key finden",
   "mac.switchbot_saved": "Zugangsdaten gespeichert. In den Freigabeeinstellungen der Even-Begleit-App kannst du SwitchBot für Dot freigeben.",
+  "mac.switchbot_save_interrupted": "Die Einrichtung der Zugangsdaten ist unvollständig und die SwitchBot-Freigabe ist aus. Wähle in den SwitchBot-Einstellungen „Zugriff prüfen“, um die gespeicherten Zugangsdaten zu verwenden, oder gib Token und Secret Key erneut ein.",
+  "mac.switchbot_recovered": "Der Zugriff auf die gespeicherten Zugangsdaten wurde wiederhergestellt. Öffne die Freigabeeinstellungen in der Even-Begleit-App, um SwitchBot erneut freizugeben.",
   "mac.switchbot_remove": "SwitchBot-Zugangsdaten löschen und die Freigabe beenden?",
   "mac.switchbot_uninstall_failed": "Die Deinstallation wurde angehalten, weil die SwitchBot-Zugangsdaten nicht gelöscht werden konnten. Versuchen Sie erneut, Dot Link zu deinstallieren.",
   "mac.switchbot_key_error": "Prüfe beide Eingaben und den Zugriff auf den Mac-Schlüsselbund und versuche es erneut.",

@@ -296,6 +296,8 @@
   "mac.switchbot_replace": "Credentials are saved. Replacing them turns off SwitchBot sharing until you enable it again.",
   "mac.switchbot_find_keys": "Find the Token and Secret Key",
   "mac.switchbot_saved": "Credentials saved. In the Even companion, open Sharing settings to share SwitchBot with Dot.",
+  "mac.switchbot_save_interrupted": "Credential setup is incomplete and SwitchBot sharing is off. In SwitchBot settings, choose Check access to use saved credentials, or enter the Token and Secret Key again.",
+  "mac.switchbot_recovered": "Access to the saved credentials was restored. To share SwitchBot again, open Sharing settings in the Even companion.",
   "mac.switchbot_remove": "Delete the SwitchBot credentials and stop sharing?",
   "mac.switchbot_uninstall_failed": "Uninstall stopped because the SwitchBot credentials could not be removed. Try uninstalling Dot Link again.",
   "mac.switchbot_key_error": "Check both fields and access to your Mac keychain, then try again.",

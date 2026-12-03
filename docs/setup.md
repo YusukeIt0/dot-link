@@ -332,6 +332,9 @@ nearby summaries to be saved for the selected period. [Weather sources and priva
 With a Mac and companion build that includes SwitchBot, enter your own Token and
 Secret under **Connections → SwitchBot** in the Mac app. Get them from the developer
 options in the SwitchBot app. Saving credentials leaves sharing off.
+If a credential change is interrupted, choose **Check access** in the same
+Mac settings to recover the saved credentials. Sharing stays off until you
+enable it again in the companion.
 [SwitchBot credential guide](https://support.switch-bot.com/hc/en-us/articles/12822710195351)
 
 In the paired companion, open **Sharing settings → SwitchBot**. Choose **Share

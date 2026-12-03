@@ -296,6 +296,8 @@
   "mac.switchbot_replace": "認証情報は保存済みです。入れ替えると、再度有効にするまでSwitchBotの共有が停止します。",
   "mac.switchbot_find_keys": "TokenとSecret Keyの確認方法",
   "mac.switchbot_saved": "認証情報を保存しました。Evenのコンパニオンにある共有設定から、SwitchBotをDotに共有できます。",
+  "mac.switchbot_save_interrupted": "認証情報の設定が完了していないため、SwitchBotの共有はオフです。SwitchBotの設定で「アクセスを確認」を選ぶと、保存済みの認証情報を使えます。TokenとSecret Keyを入力し直すこともできます。",
+  "mac.switchbot_recovered": "保存済みの認証情報を再び使えるようになりました。SwitchBotの共有を再開するには、Evenのコンパニオンで共有設定を開いてください。",
   "mac.switchbot_remove": "SwitchBotの認証情報を削除して共有を停止しますか？",
   "mac.switchbot_uninstall_failed": "SwitchBotの認証情報を削除できなかったため、アンインストールを中止しました。もう一度Dot Linkのアンインストールを実行してください。",
   "mac.switchbot_key_error": "入力した2つの値とMacのキーチェーンへのアクセス権を確認して、もう一度お試しください。",
