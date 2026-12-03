@@ -32,6 +32,30 @@ If the message belongs in the existing Dot chat, the Mac briefly holds its appro
 
 New shared Mac notifications include an opaque receipt for their verified Dot subscription. Stopping sharing or replacing the recipient prevents later access to those new notifications. A G2 notification receipt records that the same paired companion returned a token from the response containing that announcement. It does not record whether the wearer looked at it. Existing saved notification and conversation history retains its original records.
 
+## Optional SwitchBot context
+
+Sharing starts off. The Mac stores the household’s SwitchBot Token and Secret
+in Keychain. The paired companion controls sharing. The Mac signs requests
+and connects directly to the SwitchBot cloud. SwitchBot receives the account
+credentials needed for authentication (the token and a per-request signature),
+the Mac’s outgoing IP address, the requested device identifier when applicable,
+and the command and parameters when operating a device. The signing secret
+stays on the Mac. With saved credentials, the Mac checks the connection by
+requesting the device list when the SwitchBot settings page opens, credentials
+are saved or **Check access** is selected. This check can run while sharing is
+off. It neither sends the list to Dot nor changes the companion’s sharing setting.
+
+Turning SwitchBot sharing on lets the existing Dot retrieve device names,
+types, supported capabilities and permitted status fields. It also permits
+supported operations when the owner requests them, accepts a suggestion or
+gives a standing instruction. Dot interprets those instructions in its existing
+conversation. Dot Link keeps no separate history of SwitchBot observations.
+An earlier state-only grant is turned off when the Mac updates.
+Switching off stops subsequent access after the Mac acknowledges the change.
+An operation already sent can still take effect, and earlier conversations can
+retain information already shared. Replacing or removing the credentials ends
+the old grant.
+
 ## Optional Polar health context
 
 Health sharing starts off. In **Healthcare settings** on the Mac, each user registers

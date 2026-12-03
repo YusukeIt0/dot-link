@@ -27,7 +27,10 @@ final class STTCredentials {
             guard status == errSecSuccess else { return result(status) }
         }
         guard let selected else { return ["status": "unavailable"] }
-        SecKeychainSetUserInteractionAllowed(interactive)
+        var previousInteraction: DarwinBoolean = true
+        guard SecKeychainGetUserInteractionAllowed(&previousInteraction) == errSecSuccess,
+              SecKeychainSetUserInteractionAllowed(interactive) == errSecSuccess else { return ["status": "unavailable"] }
+        defer { SecKeychainSetUserInteractionAllowed(previousInteraction.boolValue) }
         if !interactive {
             var state: SecKeychainStatus = 0
             let status = SecKeychainGetStatus(selected, &state)

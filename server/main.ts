@@ -1,3 +1,5 @@
+import { SwitchBotContext } from './switchbot/context.ts';
+import { switchBotCredentials, switchBotGeneration } from './switchbot/credentials.ts';
 import { HealthContext } from './health/context.ts';
 import { healthKeychain } from './health/vault.ts';
 import { fileURLToPath } from 'node:url';
@@ -107,6 +109,18 @@ const health = new HealthContext(resolve('.runtime/health/state.enc'), {
   ownerRevoked: owner => owner !== legacyLocationOwner && pairing.subjectStatus(owner) === 'revoked',
   announce: bridge.sendMessage.bind(bridge), sender: new WebhookSender(safePost(hosts)),hosts,
 });
+let switchbot: SwitchBotContext | undefined;
+if (appExecutable) {
+  try {
+    const runtime = resolve('.runtime');
+    switchbot = new SwitchBotContext(resolve(runtime, 'switchbot-consent.json'), {
+      credentials: switchBotCredentials(appExecutable),
+      generation: () => switchBotGeneration(runtime),
+      ownerAuthorized: owner => pairing.authorizedSubject(owner),
+      ownerRevoked: owner => pairing.subjectStatus(owner) === 'revoked',
+    });
+  } catch { console.error('SwitchBot sharing unavailable; ordinary conversation remains available'); }
+}
 const activation: SharingActivation[] = [];
 try {activation.push(new SharingActivation(health.activationStore,bridge,health,Date.now,'health'));}
 catch {console.error('Health activation unavailable; ordinary conversation remains available');}
@@ -116,7 +130,7 @@ if (notifications) {
   try { activation.push(new SharingActivation(resolve('.runtime/notification-sharing-activation.json'), bridge, notifications, Date.now, 'notification')); }
   catch { console.error('Notification activation unavailable; ordinary conversation remains available'); }
 }
-const server = bridgeServer(bridge, tokens, notifications, locations, history, weather, activation, health, archives, availability);
+const server = bridgeServer(bridge, tokens, notifications, locations, history, weather, activation, health, archives, availability, switchbot);
 server.requestTimeout = 15_000;
 server.headersTimeout = 10_000;
 server.listen(port, '127.0.0.1', () => console.log(`Private Dot bridge listening on 127.0.0.1:${port}; Dot connection not verified`));

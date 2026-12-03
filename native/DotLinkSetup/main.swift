@@ -47,6 +47,12 @@ final class SetupApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     var showingSpeech = false
     var showingSpeechOutput = false
     var showingHealthcare = false
+    var switchBotSettings: SwitchBotSettings? {
+        willSet {
+            switchBotSettings?.stopChecking()
+            switchBotSettings?.clearFields()
+        }
+    }
     var healthState: [String: Any] = [:]
     var healthClientField: NSTextField?
     var healthSecretField: NSSecureTextField?
@@ -215,18 +221,28 @@ final class SetupApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
     @objc func menuCheckUpdate() { appUpdater?.check() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
-    func windowShouldClose(_ sender: NSWindow) -> Bool { sender.orderOut(nil); return false }
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        switchBotSettings?.stopChecking()
+        switchBotSettings?.clearFields()
+        sender.orderOut(nil)
+        return false
+    }
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         guard window != nil else { return true }
         showWindow(); return false
     }
-    @objc func showWindow() { window.makeKeyAndOrderFront(nil); NSApp.activate(ignoringOtherApps: true) }
+    @objc func showWindow() {
+        if !window.isVisible { switchBotSettings?.verifyConnection(using: payload) }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
     @objc func showHome() {
+        switchBotSettings = nil
         showingNotifications = false; showingPairing = false; showingDetails = false; showingSpeech = false; showingSpeechOutput = false; showingHealthcare = false; pairingCode = nil; pairingExpiry = 0
         render(); showWindow(); inspect()
     }
-    @objc func menuPair() { showingDetails = false; showingSpeech = false; showingSpeechOutput = false; showingHealthcare = false; showingNotifications = false; showingPairing = true; render(); showWindow(); inspect() }
-    @objc func menuNotifications() { showingSpeech = false; showingSpeechOutput = false; showingHealthcare = false; showingNotifications = true; render(); showWindow() }
+    @objc func menuPair() { switchBotSettings = nil; showingDetails = false; showingSpeech = false; showingSpeechOutput = false; showingHealthcare = false; showingNotifications = false; showingPairing = true; render(); showWindow(); inspect() }
+    @objc func menuNotifications() { switchBotSettings = nil; showingSpeech = false; showingSpeechOutput = false; showingHealthcare = false; showingNotifications = true; render(); showWindow() }
     @objc func menuNotificationPause() { notifications?.togglePause() }
     func connectNotifications() {
         guard notifications == nil, let directory = state["directory"] as? String, state["installed"] as? Bool == true else { return }
@@ -365,6 +381,11 @@ final class SetupApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if appUpdater?.cancelForQuit(discardConfirmed: true) == false {
             return
         }
+        guard let runtime = plan["dataDirectory"] as? String,
+              SwitchBotCredentials().delete(in: URL(fileURLWithPath: runtime)) == "ok" else {
+            switchBotNotice("mac.switchbot_uninstall_failed")
+            return
+        }
         performSpeechCredential("delete-all") { [weak self] in self?.perform("uninstall", input: ["token": token, "deleteData": "true"]) }
     }
     func label(_ text: String, size: CGFloat = 14, bold: Bool = false) -> NSTextField {
@@ -389,6 +410,13 @@ final class SetupApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         v.contentTintColor = color; v.imageScaling = .scaleProportionallyDown
         v.widthAnchor.constraint(equalToConstant: size + 8).isActive = true; v.heightAnchor.constraint(equalToConstant: size + 8).isActive = true
         return v
+    }
+    func connectionStatusRow(icon: NSImageView, text: NSTextField) -> NSStackView {
+        let row = NSStackView(views: [icon, text])
+        row.orientation = .horizontal
+        row.alignment = .centerY
+        row.spacing = 4
+        return row
     }
     func statusCard(_ name: String, symbol icon: String, detail: String, status: String, statusIcon: String, color: NSColor, help: String) {
         let content = NSStackView(); content.orientation = .horizontal; content.alignment = .centerY; content.spacing = 14
@@ -474,7 +502,7 @@ final class SetupApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let topSpace = NSView(); topSpace.setContentHuggingPriority(.defaultLow, for: .horizontal); top.addArrangedSubview(topSpace)
         let languages = NSPopUpButton(); languages.addItems(withTitles: Localization.shared.languages.map { Localization.shared.metadata[$0]!.name }); languages.selectItem(at: Localization.shared.languages.firstIndex(of: language) ?? 0); languages.target = self; languages.action = #selector(changeLanguage(_:)); languages.isEnabled = !busy; languages.setAccessibilityLabel(tr("mac.language")); top.addArrangedSubview(languages); stack.addArrangedSubview(top)
         top.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -64).isActive = true
-        if let failure = quitFailure, !busy, !showingDetails, !showingSpeech, !showingSpeechOutput, !showingNotifications, !showingPairing {
+        if let failure = quitFailure, !busy, !showingDetails, !showingSpeech, !showingSpeechOutput, !showingNotifications, !showingPairing, switchBotSettings == nil {
             add(tr("mac.quit_still_open"), size: 23, bold: true)
             add(tr(failure.helperStarted ? "mac.quit_stop_failed" : "mac.quit_helper_not_started"))
             if failure.restoreApp && !QuitFailurePresentation.helperFilesAvailable(at: payload) {
@@ -492,6 +520,7 @@ final class SetupApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if showingHealthcare { renderHealthcare(); return }
         if showingSpeech { renderSpeech(); return }
         if showingSpeechOutput { renderSpeechOutput(); return }
+        if let settings = switchBotSettings { renderSwitchBot(settings); return }
         if showingDetails && !busy {
             add(tr("mac.advanced_settings"), size: 23, bold: true)
             button(tr("mac.back")) { [weak self] in self?.showHome() }
@@ -618,6 +647,11 @@ final class SetupApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             let healthSettings = ActionButton(tr("mac.health_settings")) { [weak self] in self?.menuHealthcare() }
             healthSettings.controlSize = .large; healthSettings.image = NSImage(systemSymbolName: "heart", accessibilityDescription: nil); healthSettings.imagePosition = .imageLeading
             actions.addArrangedSubview(healthSettings)
+            let switchBot = ActionButton("SwitchBot") { [weak self] in self?.configureSwitchBot() }
+            switchBot.controlSize = .large
+            switchBot.image = NSImage(systemSymbolName: "house", accessibilityDescription: nil)
+            switchBot.imagePosition = .imageLeading
+            actions.addArrangedSubview(switchBot)
             // Use the current content width before wrapping long translations.
             let rows = NSStackView(); rows.orientation = .vertical; rows.alignment = .leading; rows.spacing = 10
             var row = NSStackView(); row.orientation = .horizontal; row.spacing = 12
@@ -684,7 +718,7 @@ final class SetupApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             triedStartupTunnelRecovery = false
             return
         }
-        guard !busy, !quitting, quitFailure == nil, !showingDetails, !showingHealthcare,
+        guard !busy, !quitting, quitFailure == nil, !showingDetails, !showingHealthcare, switchBotSettings == nil,
               !showingSpeech, !showingSpeechOutput, !showingPairing, !showingNotifications,
               !yes("lifecycleStopped"), appUpdater?.blocksActions != true,
               Date() >= connectionCheckAt else { return }
@@ -970,7 +1004,7 @@ final class SetupApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if currentAction == "shutdown" {
                 quitFailure = QuitFailurePresentation(code: code, helperStarted: value["helperStarted"] as? Bool != false,
                     restoreApp: !QuitFailurePresentation.helperFilesAvailable(at: payload))
-                showingDetails = false; showingSpeech = false; showingSpeechOutput = false; showingHealthcare = false; showingNotifications = false; showingPairing = false
+                switchBotSettings = nil; showingDetails = false; showingSpeech = false; showingSpeechOutput = false; showingHealthcare = false; showingNotifications = false; showingPairing = false
                 render(); showWindow(); return
             }
             if currentAction == "update-recover" && code == StartupDiscoveryReport.code {
@@ -983,7 +1017,7 @@ final class SetupApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             if currentAction == "app-locate" || ["APP_LOCATION_MISSING", "APP_LOCATION_REPAIR", "APP_LOCATION_OLDER"].contains(code) {
                 appLocationReady = false; state = ["step": "appLocation"]
-                showingDetails = false; showingSpeech = false; showingSpeechOutput = false; showingHealthcare = false; showingNotifications = false; showingPairing = false
+                switchBotSettings = nil; showingDetails = false; showingSpeech = false; showingSpeechOutput = false; showingHealthcare = false; showingNotifications = false; showingPairing = false
                 let locationCode = ["APP_LOCATION_MISSING", "APP_LOCATION_OLDER"].contains(code) ? code : "APP_LOCATION_REPAIR"
                 messageRecord = LocalizedMessage("setup.codes." + locationCode)
                 updateMenu(); render(); showWindow(); return
@@ -1017,6 +1051,7 @@ final class SetupApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
 }
 if CommandLine.arguments.contains("--support-status") { SupportStatus.runSavedCommand() }
 if CommandLine.arguments.dropFirst().first == "--history-archive-key" { runHistoryArchiveKeyHelper() }
+if CommandLine.arguments.contains("--switchbot-credential") { runSwitchBotCredentialHelper() }
 if CommandLine.arguments.contains("--health-credential") { runHealthCredentialHelper() }
 if CommandLine.arguments.contains("--stt-credential") { runSTTCredentialHelper() }
 if NSRunningApplication.runningApplications(withBundleIdentifier: "app.tripsurf.dotlink.mac").contains(where: { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier }) { exit(0) }

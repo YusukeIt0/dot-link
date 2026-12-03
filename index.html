@@ -80,6 +80,11 @@
         <button id="health-refresh" type="button" data-i18n="even.health_refresh">Fetch profile again</button>
         <button id="health-delete" type="button" data-i18n="even.health_delete">Delete health data</button>
       </div>
+      <div class="weather-settings">
+        <label class="display-checkbox"><input id="switchbot-share" type="checkbox" disabled aria-describedby="switchbot-disclosure switchbot-status"> <span>SwitchBot</span></label>
+        <p id="switchbot-disclosure" class="note" data-i18n="even.switchbot_disclosure">Dot can read the names and available states of linked devices and operate supported devices when you ask or under instructions you gave earlier.</p>
+        <p id="switchbot-status" class="note" role="status"></p>
+      </div>
       <details id="factor-history-panel" class="display-settings">
         <summary data-i18n="even.archive_title">History</summary>
         <div id="factor-history-controls" hidden>

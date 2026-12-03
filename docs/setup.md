@@ -327,6 +327,45 @@ Turning location sharing off stops current-location weather. **Sharing settings
 If you previously enabled weather history, adding NOAA allows newly acquired
 nearby summaries to be saved for the selected period. [Weather sources and privacy](../public/weather-sources.html).
 
+## Optional SwitchBot context
+
+SwitchBot’s OpenAPI is for personal use with your own account. For a commercial
+application or large-scale deployment, contact SwitchBot first. [SwitchBot’s API usage policy and contact information](https://github.com/OpenWonderLabs/SwitchBotAPI#introduction)
+
+In the Mac app, open **Connections → SwitchBot**. Enter the values from the
+developer options in your SwitchBot app in the **Token** and **Secret Key**
+fields, then choose **Save**. Saving or replacing credentials leaves sharing
+off. With credentials saved, the Mac requests the device list directly from
+SwitchBot when you open this page, save credentials or choose **Check access**.
+The page shows **Not connected** before setup, **Connected** after a successful
+check, and **Couldn’t verify the connection** if the Mac cannot confirm access.
+The check does not share the list with Dot or change the Even companion’s
+sharing setting.
+If a credential change is interrupted, choose **Check access** to recover the
+saved credentials.
+Use **Back to connection** to return to the connection settings.
+[SwitchBot credential guide](https://support.switch-bot.com/hc/en-us/articles/12822710195351)
+
+In the paired companion, turn on **SwitchBot** in **Sharing settings**. This
+lets Dot read linked device names and available states, and operate supported
+devices when you ask, accept a suggestion, or give a standing instruction.
+You can change those instructions in the conversation. Turn SwitchBot off to
+stop new reads and commands once the Mac confirms the change.
+
+If an earlier build shared device state only, updating the Mac turns SwitchBot
+sharing off. Turn it on if you want to allow both reading and control. If the
+Mac still runs the earlier build, the companion shows when that previous
+state-only setting is active.
+
+Available readings and operations depend on what your account exposes. An empty
+list, a device without a status readout, and an offline device give Dot different
+information. A command accepted by SwitchBot may still have an unknown physical
+outcome. Direct infrared controls in particular can lack state feedback. Unknown
+models appear in the device list with no available actions. Dot Link also omits
+access-control commands, camera capture, and custom learned infrared commands.
+If the tools are missing, refresh the existing Dot Link connection and restart
+the same Dot.
+
 ## Polar health context
 
 1. Open **Healthcare settings** in the Mac app, then **Open Polar registration**.

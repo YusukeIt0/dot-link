@@ -102,12 +102,14 @@ test('legacy uninstall removes known data and models while preserving source and
  await writeFile(join(f.runtime,'mcp-authorization-header'),'fixture header');
  await writeFile(join(f.runtime,'stt.json'),JSON.stringify({version:1,provider:'soniox'}));
  await writeFile(join(f.runtime,'stt-endpoints.json'),JSON.stringify({version:1,microsoft:'https://fixture.cognitiveservices.azure.com'}));
+ for (const name of ['switchbot-generation','switchbot-consent.json']) await writeFile(join(f.runtime,name),'fixture');
  await mkdir(join(f.runtime,'geography'));await writeFile(join(f.runtime,'geography','fixture'),'public map bytes');
  await mkdir(join(f.runtime,'bridge-state.json.photos'));await writeFile(join(f.runtime,'bridge-state.json.photos','fixture'),'photo');
  const p=await uninstallPlan(f.directory,f.app,f);
  assert.ok(p.removes.includes(join(f.runtime,'bridge-state.json')));
  assert.ok(p.removes.includes(join(f.runtime,'bridge-state.json.photos')));
  assert.ok(p.removes.includes(join(f.runtime,'geography')));
+ for (const name of ['switchbot-generation','switchbot-consent.json']) assert.ok(p.removes.includes(join(f.runtime,name)));
  const r=await uninstallApp(f.directory,f.app,{...f,token:p.token});
  assert.equal(r.uninstalled,true);assert.equal(r.deleteData,true);assert.equal(r.savedData,undefined);
  for(const path of [f.app,join(f.runtime,'models'),join(f.runtime,'bridge-state.json'),join(f.runtime,'device-key'),join(f.runtime,'mcp-authorization-header'),join(f.runtime,'stt.json'),join(f.runtime,'stt-endpoints.json'),f.plists.bridge,f.plists['setup-ui']])assert.equal(await exists(path),false,path);

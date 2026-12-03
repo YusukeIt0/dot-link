@@ -1,4 +1,6 @@
 import { sttSelection, saveSTTSelection, sttMicrosoftEndpoint, saveSTTMicrosoftEndpoint } from '../server/stt-settings.ts';
+import { validSwitchBotCredentialField } from '../server/switchbot/credentials.ts';
+import { SwitchBotProvider } from '../server/switchbot/provider.ts';
 import { readFile, writeFile, mkdir, open, rename, chmod, stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { join, resolve } from 'node:path';
@@ -23,14 +25,32 @@ const appBundle = resolve(payload, '../../..');
 const discoveryTimeout = new Error('STARTUP_DISCOVERY_TIMEOUT');
 const emit = (value, flushed) => process.stdout.write(JSON.stringify(value) + '\n', flushed);
 let activationDirectory;
-let inputText = '';
-for await (const chunk of process.stdin) {
-  inputText += chunk;
-  if (inputText.length > 20000) throw new Error('INPUT_TOO_LARGE');
-  if (inputText.includes('\n')) { inputText = inputText.slice(0, inputText.indexOf('\n')); break; }
+async function readInput() {
+  let text = '';
+  for await (const chunk of process.stdin) {
+    text += chunk;
+    if (text.length > 20000) throw new Error('INPUT_TOO_LARGE');
+    if (text.includes('\n')) { text = text.slice(0, text.indexOf('\n')); break; }
+  }
+  return JSON.parse(text || '{}');
 }
 let input = {};
-try { input = JSON.parse(inputText || '{}'); } catch { emit({ kind: 'error', code: 'INVALID_INPUT' }); process.exit(1); }
+try { input = await readInput(); }
+catch (error) {
+  if (action !== 'switchbot-check') {
+    if (!(error instanceof SyntaxError)) throw error;
+    emit({kind: 'error', code: 'INVALID_INPUT'}); process.exit(1);
+  }
+}
+
+async function checkSwitchBot(pair) {
+  if (!validSwitchBotCredentialField(pair?.token) || !validSwitchBotCredentialField(pair?.secret) ||
+      Object.keys(pair).length !== 2) return 'unavailable';
+  try {
+    await new SwitchBotProvider(pair).list();
+    return 'connected';
+  } catch { return 'unavailable'; }
+}
 
 // Only discovery is read-only. An update journal may require real service or
 // file changes, so recovery itself must never race this deadline.
@@ -129,7 +149,7 @@ async function saveTunnel() {
   await run(process.execPath, [join(found.directory, 'server/init.ts')], { cwd: found.directory });
   const keyFile = join(found.directory, '.runtime/tunnel-api-key');
   await writeFile(keyFile, secret, { mode: 0o600, flag: 'wx' });
-  input.secret = ''; inputText = '';
+  input.secret = '';
   try { await run(process.execPath, [join(found.directory, 'scripts/prepare-tunnel.mjs'), id], { cwd: found.directory }); }
   catch { throw new Error('TUNNEL_SAVE_FAILED'); }
   return inspect();
@@ -137,7 +157,8 @@ async function saveTunnel() {
 
 try {
   let result;
-  if (action === 'app-locate') {
+  if (action === 'switchbot-check') result = {switchbotConnection: await checkSwitchBot(input)};
+  else if (action === 'app-locate') {
     const previousFailure = await consumeHandoffFailure();
     if (input.handoffFailed === 'true' || (previousFailure && !await isManagedApp(appBundle))) throw new Error(previousFailure ?? 'APP_LOCATION_REPAIR');
     const location = await ensureAppLocation(appBundle);
