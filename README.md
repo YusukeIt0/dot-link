@@ -109,6 +109,7 @@ With Mac 0.5.0 and an Even companion that includes **Sharing settings → Histor
 Optional:
 
 - **[Polar](https://www.polar.com/en) device** synced with Polar Flow, for [health context](docs/setup.md#polar-health-context). Tested with [Polar Loop](https://www.polar.com/en/loop).
+- **[SwitchBot](https://www.switch-bot.com/) devices** linked to your SwitchBot account, for [home context](docs/setup.md#optional-switchbot-context).
 
 ## Agent-ready Software Design
 
