@@ -4,9 +4,11 @@ Version history describes app changes. Check Even Hub for the version currently 
 
 Even Hub accepts at most 500 characters of change notes, including the review note.
 
-## Unreleased
+## 0.4.14
 
 - Added SwitchBot to Sharing settings. With a compatible Mac you can share device state and optionally let your Dot operate supported devices.
+
+Review note: The `location` permission is used for optional phone location sharing via the Even SDK (`startAppLocationUpdates()` and `getAppLocation()`).
 
 ## 0.4.13
 
