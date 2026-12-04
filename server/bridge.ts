@@ -236,10 +236,11 @@ export class Bridge {
     const createdAt = Date.parse(item.createdAt), age = this.now() - createdAt;
     if (age >= 0 && age < 5 * 60_000) return {owner:item.device_owner, createdAt};
   }
-  authenticatedDesignationTurn(id:string) {
+  authenticatedDesignationTurn(id:string,latestOnly=false) {
     const question=this.currentDesignationQuestion(id,true);
     const item=this.state.messages.find(row=>row.id===id);
     if (!question || !item || this.closed || !this.liveTurns.get(id)?.paired()) return;
+    if(latestOnly && this.state.messages.filter(row=>row.device_owner===question.owner && row.recipient===item.recipient).at(-1)?.id!==id) return;
     return {...question,text:item.text};
   }
 
