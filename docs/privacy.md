@@ -73,6 +73,13 @@ Earlier messages already delivered remain governed by the conversation and
 service where you received them. Saving or changing an assignment sends no
 device command.
 
+When you explicitly give an ongoing instruction about a designated device, the
+running Mac relay can keep temporary evidence of the original paired turn and
+comparison hashes for the exact action, purpose, conditions and instruction. This evidence can outlive a five-minute
+device reference. A later turn from you ends its use because that turn may
+change your instruction. Closing the relay, changing the device assignment,
+ending the pairing or turning off sharing also ends its use.
+
 ## Optional Polar health context
 
 Health sharing starts off. In **Healthcare settings** on the Mac, each user registers

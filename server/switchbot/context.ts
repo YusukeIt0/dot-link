@@ -1,10 +1,11 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { z } from 'zod';
 import { ChangeSignal } from '../changes.ts';
 import { ToolRejection } from '../tool-response.ts';
 import { SwitchBotProvider, SwitchBotProviderError, type SwitchBotCredentials, type SwitchBotDevice } from './provider.ts';
+import { commandParameter, deviceProfile } from './catalog.ts';
 import { operationArguments, readArguments, type SwitchBotOperationIntent } from './tools.ts';
 
 const ownerId = z.string().regex(/^[a-f0-9]{64}$/);
@@ -29,8 +30,10 @@ export const validateSwitchBotBinding = (value:unknown) => binding.parse(value);
 type Receipt = {owner: string; expires: number; lease: Lease; sourceGuard?: () => boolean};
 type DeviceRead = Receipt & {
   device: SwitchBotDevice;
+  designationVersion?: string;
   attempt?: {command: string; parameter?: string; intent?: string; result: Promise<OperationResult>};
 };
+export type HomeOperationGuard = (() => boolean) & {singleUse?: boolean};
 type OperationResult = {
   status: 'accepted'; physical_execution: 'unverified';
   response_context: {tool: string; arguments: {switchbot_read_ids: string[]}; expires_no_later_than: string};
@@ -75,6 +78,8 @@ export class SwitchBotContext {
   private controller = new AbortController();
   private devices = new Map<string, DeviceRead>();
   private reads = new Map<string, Receipt>();
+  // A new device reference cannot repeat a one-off, pending or uncertain command.
+  private scopedAttempts = new Map<string, {deviceRef: string; active: () => boolean; state: 'pending'|'accepted'|'uncertain'}>();
   private boundDevices = new Map<string, Pick<SwitchBotDevice,'kind'|'type'>>();
 
   constructor(path: string, options: Options) {
@@ -182,6 +187,7 @@ export class SwitchBotContext {
   }
   close() {
     this.closed = true;
+    this.scopedAttempts.clear();
     this.invalidate();
   }
   private lease() {
@@ -242,9 +248,9 @@ export class SwitchBotContext {
       return evidence === 'state' ? selected.device.readable : selected.device.operations.length > 0;
     } catch { return false; }
   }
-  private describe(device: SwitchBotDevice, lease: Lease, sourceGuard?: () => boolean) {
+  private describe(device: SwitchBotDevice, lease: Lease, sourceGuard?: () => boolean, designationVersion?: string) {
     const device_ref = randomUUID();
-    this.devices.set(device_ref, {owner:lease.owner, device, lease, expires:this.now()+ttl, sourceGuard});
+    this.devices.set(device_ref, {owner:lease.owner, device, lease, expires:this.now()+ttl, sourceGuard, designationVersion});
     while (this.devices.size > 4096) this.devices.delete(this.devices.keys().next().value!);
     return {device_ref, name:device.name, type:device.type, kind:device.kind, readable:device.readable,
       observable_fields:device.statusFields ?? [], status_note:device.statusNote, operations:device.operations};
@@ -321,7 +327,7 @@ export class SwitchBotContext {
     if (!device) throw stale();
     return device;
   }
-  async resolveDesignations(owner: string, requests: readonly {target: SwitchBotBinding; versionGuard: () => boolean}[]) {
+  async resolveDesignations(owner: string, requests: readonly {target: SwitchBotBinding; versionGuard: () => boolean; designationVersion?: string}[]) {
     const lease = this.lease();
     if (requests.length > 8 || requests.some(({target,versionGuard}) =>
       this.bindingStatus(owner,target) !== 'active' || !versionGuard())) throw stale();
@@ -330,13 +336,13 @@ export class SwitchBotContext {
       const client = await this.client(lease);
       this.check(lease);
       const inventory = await this.inventory(client,lease);
-      return requests.map(({target,versionGuard}) => {
+      return requests.map(({target,versionGuard,designationVersion}) => {
         if (!versionGuard()) throw stale();
         const device=this.match(inventory,target);
         if (!device) return undefined;
         const stillPresent = this.track(device);
         const guard = () => stillPresent() && versionGuard();
-        return {...this.describe(device,lease,guard),response_context:this.registerReceipt(lease,guard)};
+        return {...this.describe(device,lease,guard,designationVersion),response_context:this.registerReceipt(lease,guard)};
       });
     } catch (error) { this.providerError(error,lease); }
   }
@@ -367,19 +373,35 @@ export class SwitchBotContext {
         retrieved_at: new Date(this.now()).toISOString(), response_context: this.registerReceipt(lease)};
     } catch (error) { this.providerError(error, lease); }
   }
-  async operate(raw: unknown, authority?:(owner:string,intent:SwitchBotOperationIntent)=>()=>boolean) {
+  /** An internal comparison key. It is never a public device ID or an operation permit. */
+  operationScope(id: string, command: string, parameter = 'default') {
+    const lease = this.lease();
+    const selected = this.deviceRef(id,lease);
+    const {device, designationVersion} = selected;
+    const profile = deviceProfile(device.type,device.kind);
+    if (!designationVersion || !selected.sourceGuard || !profile?.commands ||
+        !Object.hasOwn(profile.commands,command) || !device.operations.some(item=>item.command===command) ||
+        commandParameter(profile.commands[command],parameter)===undefined) return;
+    const identity=JSON.stringify([lease.owner, lease.generation, lease.grant, designationVersion,
+      device.id, device.kind, device.type, command, parameter]);
+    return {owner: lease.owner, key: createHash('sha256').update(identity).digest('base64url')};
+  }
+
+  async operate(raw: unknown, authority?:(owner:string,intent:SwitchBotOperationIntent,scope?:string)=>HomeOperationGuard) {
     const p = operationArguments.safeParse(raw);
     if (!p.success) throw invalid();
     const {device_ref, command, parameter,operation_intent} = p.data;
     const lease = this.lease();
     const read = this.deviceRef(device_ref, lease);
-    const acceptIntent = operation_intent && authority ? authority(lease.owner,operation_intent) : undefined;
+    const retained = operation_intent && 'instruction_ref' in operation_intent ? operation_intent.instruction_ref : undefined;
+    const scope = operation_intent && read.designationVersion ? this.operationScope(device_ref,command,parameter)?.key : undefined;
+    const acceptIntent = operation_intent && authority ? authority(lease.owner,operation_intent,scope) : undefined;
     const checkIntent = () => {
       if ((read.sourceGuard || operation_intent) && !acceptIntent?.())
         throw new ToolRejection('switchbot_operation_intent_unavailable','This Home operation needs a current applicable owner request or standing instruction.');
     };
     checkIntent();
-    const intentId = operation_intent && JSON.stringify([operation_intent.kind,operation_intent.utterance_id]);
+    const intentId = operation_intent && JSON.stringify([operation_intent.kind,operation_intent.utterance_id,retained]);
     if (read.attempt) {
       if (read.attempt.command !== command || read.attempt.parameter !== parameter || read.attempt.intent !== intentId) {
         throw new ToolRejection('switchbot_operation_conflict', 'This reference already identifies a different operation.');
@@ -392,7 +414,29 @@ export class SwitchBotContext {
     if (!read.device.operations.some(item => item.command === command)) {
       throw new ToolRejection('switchbot_unsupported', messages.SWITCHBOT_UNSUPPORTED);
     }
+    const attemptId = retained ?? (operation_intent?.kind==='current_request' && scope
+      ? JSON.stringify([operation_intent.utterance_id,scope]) : undefined);
+    if (attemptId && acceptIntent) {
+      for (const [id, attempt] of this.scopedAttempts) if (!attempt.active()) this.scopedAttempts.delete(id);
+      const prior=this.scopedAttempts.get(attemptId);
+      if (prior?.state==='accepted') throw new ToolRejection('switchbot_operation_consumed','This one-time operation was already accepted.');
+      if (prior) throw new ToolRejection('switchbot_command_uncertain','The prior operation is pending or uncertain. Keep its original reference.');
+      if (this.scopedAttempts.size>=96) throw unavailable();
+      this.scopedAttempts.set(attemptId,{deviceRef:device_ref,active:acceptIntent,state:'pending'});
+    }
     const result = this.dispatch(lease, device_ref, read.device, command, parameter, checkIntent);
+    if (attemptId) {
+      const settle=(outcome:'accepted'|'uncertain'|'failed')=>{
+        const attempt=this.scopedAttempts.get(attemptId);
+        if (attempt?.deviceRef!==device_ref) return;
+        if (outcome==='uncertain' || (outcome==='accepted' && (acceptIntent?.singleUse || operation_intent?.kind==='current_request'))) {
+          attempt.state=outcome;
+        } else this.scopedAttempts.delete(attemptId);
+      };
+      void result.then(()=>settle('accepted'),error=>{
+        settle(error instanceof ToolRejection && error.reason==='switchbot_command_uncertain' ? 'uncertain' : 'failed');
+      });
+    }
     read.attempt = {command, parameter, intent:intentId, result};
     return result;
   }

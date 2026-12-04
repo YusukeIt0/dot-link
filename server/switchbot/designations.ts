@@ -81,7 +81,7 @@ export class HomeDesignations {
     const entries=state.entries.filter(entry=>(normalized(entry.label).includes(term) || normalized(entry.description).includes(term)) &&
       this.source.bindingStatus(owner,entry.target.device)==='active');
     if(entries.length>8) return {status:'partial',matches:[],guidance:'Narrow the room or purpose to distinguish the matches.'};
-    const requests=entries.map(entry=>({target:entry.target.device, versionGuard:()=>
+    const requests=entries.map(entry=>({target:entry.target.device, designationVersion:entry.version, versionGuard:()=>
       scope() && this.versionCurrent(owner,entry) && this.source.bindingStatus(owner,entry.target.device)==='active'}));
     let devices:Awaited<ReturnType<SwitchBotContext['resolveDesignations']>>=[];
     try { if (requests.length) devices=await this.source.resolveDesignations(owner,requests); }

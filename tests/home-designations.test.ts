@@ -11,14 +11,22 @@ import {HomeDesignationConversation} from '../server/switchbot/designation-conve
 import type {SwitchBotDevice} from '../server/switchbot/provider.ts';
 
 const alice='a'.repeat(64), bob='b'.repeat(64);
-async function fixture(t:TestContext) {
+async function fixture(t:TestContext,withOperations=false) {
   const dir=mkdtempSync(join(tmpdir(),'dotlink-home-')),generation=randomUUID(),key=randomBytes(32);
   const meter:SwitchBotDevice={id:'fixture-north',name:'Hall',type:'Meter',kind:'physical',readable:true,operations:[]};
-  let now=1000,lists=0,observations=0,devices=[meter,{...meter,id:'fixture-south',name:'Garden'}];
+  const first:SwitchBotDevice=withOperations?{...meter,type:'Curtain',operations:[{command:'turnOn',parameter:'default'},{command:'turnOff',parameter:'default'}]}:meter;
+  let now=1000,lists=0,observations=0,devices=[first,{...first,id:'fixture-south',name:'Garden'}];
+  const commands:string[]=[];
+  let uncertain=false;
   const source=new SwitchBotContext(join(dir,'consent'),{now:()=>now,ownerAuthorized:id=>id===alice,
     generation:()=>generation, credentials:async()=>({token:'synthetic',secret:'synthetic',generation}),
     provider:()=>({list:async()=>{lists++;return devices;},status:async d=>{observations++;return {temperature:d.id===meter.id?30:21};},
-      command:async()=>assert.fail('Saving a designation must not operate a device')})});
+      command:async(device,command,_parameter,beforeSend)=>{
+        assert.ok(withOperations,'Saving a designation must not operate a device');
+        beforeSend?.();
+        commands.push(device.id+' '+command);
+        if(uncertain) throw Error('Synthetic unknown result');
+      }})});
   const sharing=async(enabled:boolean)=>source.control({protocol:1,epoch:source.status(alice).switchbotEpoch,enabled,operations:enabled},alice);
   await sharing(true);
   const keys={async create(){return {wrapped:'synthetic',key:Buffer.from(key)};},async open(){return Buffer.from(key);}};
@@ -27,7 +35,15 @@ async function fixture(t:TestContext) {
   const turns=new Map<string,{owner:string;createdAt:number;text:string}>(), order:string[]=[];
   let display:{id:string;offer:string}|undefined;
   const bridge={
-    authenticatedDesignationTurn:(id:string,latestOnly=false)=>latestOnly && order.at(-1)!==id?undefined:turns.get(id),
+    authenticatedDesignationTurn:(id:string,latestOnly=false)=>{
+      const turn=turns.get(id);
+      return !turn || now-turn.createdAt>=300_000 || (latestOnly && order.at(-1)!==id)?undefined:turn;
+    },
+    retainHomeOperationTurn:(id:string,ownerText:string)=>{
+      const turn=turns.get(id),count=order.length;
+      if(!turn || turn.text!==ownerText || order.at(-1)!==id || now-turn.createdAt>=300_000) return;
+      return {owner:turn.owner,current:()=>count===order.length && turns.has(id)};
+    },
     currentDesignationQuestion:(id:string)=>turns.get(id),
     matchesDesignationReply:({owner,questionId,offer,answerId,answerText}:{owner:string;questionId:string;offer:string;answerId:string;answerText:string})=>
       display?.id===questionId && display.offer===offer && order.at(-2)===questionId && order.at(-1)===answerId &&
@@ -39,7 +55,7 @@ async function fixture(t:TestContext) {
   const refs=catalog.devices!.map(d=>d.device_ref);
   const save=(i:number,name:string)=>({action:'save',room:name,description:'Confirmed position of the sensor',device_ref:refs[i]});
   t.after(()=>{home.close();source.close();key.fill(0);rmSync(dir,{force:true,recursive:true});});
-  return {chat,source,home,store,dir,refs,save,utter,turns,sharing,lookup:(query:string)=>chat.lookup({query}),
+  return {chat,source,home,store,dir,refs,save,utter,turns,sharing,commands,uncertain:()=>{uncertain=true;},advance:(ms:number)=>{now+=ms;},lookup:(query:string)=>chat.lookup({query}),
     show:(id:string,offer:string)=>{display={id,offer};},rename:()=>{devices=devices.map(d=>({...d,name:'Meter'})).reverse();},
     remove:()=>{devices=[];},sample:()=>({lists,observations})};
 }
@@ -204,4 +220,55 @@ test('reaffirming the same room, purpose and device on a fresh turn preserves it
   assert.deepEqual(await f.store.state(alice),before);
   assert.equal((await f.lookup('Study')).matches.length,1);
   assert.equal(receipt.guard(),true);
+});
+
+test('a retained paired instruction outlives the selected ref only for the original operation, assignment and purpose',async t=>{
+  const f=await fixture(t,true);
+  for (const [i,room] of ['Study','Hall'].entries()) {
+    await f.chat.propose({...f.utter('Remember the blind for the '+room),...f.save(i,room),intent:'explicit_instruction'});
+  }
+  const newRef=async(room:string)=>(await f.lookup(room)).matches[0].device!.device_ref;
+  const old=await newRef('Study');
+  const turn=f.utter('Each morning, open the study blind if I am working there.');
+  const fields={device_ref:old,command:'turnOn',purpose:'Each morning when the owner works there',repeat:'as_instructed',utterance_id:turn.utterance_id,owner_text:turn.instruction_text};
+  const retained=f.chat.retainOperation(fields,f.source);
+  assert.deepEqual(f.chat.retainOperation(fields,f.source),retained);
+  assert.throws(()=>f.chat.retainOperation({...fields,purpose:'Another condition'},f.source));
+  assert.deepEqual(f.commands,[]);
+  const direct={kind:'current_request',utterance_id:fields.utterance_id,owner_text:fields.owner_text};
+  await assert.rejects(f.source.operate({device_ref:old,command:'turnOn',operation_intent:direct},f.chat.operationGuard.bind(f.chat)),{reason:'switchbot_operation_intent_unavailable'});
+  f.advance(301_000);
+  const fresh=await newRef('Study'), other=await newRef('Hall');
+  const intent={kind:'standing_instruction' as const,utterance_id:fields.utterance_id,owner_text:fields.owner_text,
+    purpose:fields.purpose,instruction_ref:retained.instruction_ref};
+  const operate=(ref:string,command:string,i= intent)=>f.source.operate({device_ref:ref,command,operation_intent:i},f.chat.operationGuard.bind(f.chat));
+  await assert.rejects(operate(old,'turnOn'));
+  await assert.rejects(operate(other,'turnOn'));
+  await assert.rejects(operate(fresh,'turnOff'));
+  await assert.rejects(operate(fresh,'turnOn',{...intent,purpose:'Every afternoon'}));
+  assert.throws(()=>f.chat.retainOperation({...fields,device_ref:fresh},f.source));
+  const [one,retry]=await Promise.all([operate(fresh,'turnOn'),operate(fresh,'turnOn')]);
+  assert.deepEqual(one,retry); assert.deepEqual(f.commands,['fixture-north turnOn']);
+  assert.equal(one.physical_execution,'unverified');
+  f.uncertain();
+  const next=await newRef('Study');
+  await assert.rejects(operate(next,'turnOn'),{reason:'switchbot_command_uncertain'});
+  await assert.rejects(operate(next,'turnOn'),{reason:'switchbot_command_uncertain'});
+  await assert.rejects(operate(await newRef('Study'),'turnOn'),{reason:'switchbot_command_uncertain'});
+  assert.deepEqual(f.commands,['fixture-north turnOn','fixture-north turnOn']);
+  f.utter('Stop following this instruction.');
+  await assert.rejects(operate(await newRef('Study'),'turnOn'),{reason:'switchbot_operation_intent_unavailable'});
+});
+
+test('a one-time operation cannot become a standing instruction after using the original turn',async t=>{
+  const f=await fixture(t,true);
+  await f.chat.propose({...f.utter('Remember the blind in the study.'),...f.save(0,'Study'),intent:'explicit_instruction'});
+  const device_ref=(await f.lookup('Study')).matches[0].device!.device_ref;
+  const turn=f.utter('Open the study blind this one time.');
+  const original={utterance_id:turn.utterance_id,owner_text:turn.instruction_text};
+  await f.source.operate({device_ref,command:'turnOn',operation_intent:{kind:'current_request',...original}},f.chat.operationGuard.bind(f.chat));
+  const fresh=(await f.lookup('Study')).matches[0].device!.device_ref;
+  await assert.rejects(f.source.operate({device_ref:fresh,command:'turnOn',operation_intent:{kind:'current_request',...original}},f.chat.operationGuard.bind(f.chat)),{reason:'switchbot_operation_consumed'});
+  assert.throws(()=>f.chat.retainOperation({device_ref,command:'turnOn',purpose:'Every day',...original},f.source));
+  assert.deepEqual(f.commands,['fixture-north turnOn']);
 });

@@ -404,7 +404,7 @@ test('a changed instruction stops only the bound command before its network disp
   const started=new Promise<void>(r=>{start=r}),gate=new Promise<void>(r=>{release=r});
   const provider=f.provider as {command:(device:SwitchBotDevice,command:string,parameter?:string,beforeSend?:()=>void)=>Promise<void>};
   provider.command=async(_device,_command,_parameter,beforeSend)=>{start();await gate;beforeSend!();posted++;};
-  const intent={kind:'standing_instruction',utterance_id:randomUUID(),owner_text:'While I am here, open only the study curtain when I ask.'};
+  const intent={kind:'current_request',utterance_id:randomUUID(),owner_text:'Open the study curtain now.'};
   const operation=f.context.operate({device_ref:bound.device_ref,command:'turnOn',operation_intent:intent},()=>()=>current);
   await started;current=false;release();
   await assert.rejects(operation,{reason:'switchbot_operation_intent_unavailable'});

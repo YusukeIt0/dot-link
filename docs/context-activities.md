@@ -241,9 +241,22 @@ An operation on a designated device needs its own applicable owner instruction.
 Keep the original device reference, command, parameter and operation intent
 across retries. The source rechecks the active designation version, current
 provider inventory and the authenticated instruction before sending.
-If the current host cannot establish that instruction, a saved designation
-alone cannot authorize dispatch. Report the provider's response and, when
-available, any subsequent observation as separate facts.
+When the paired owner gives a standing instruction for a specific designated
+device, call `retain_home_operation_instruction` during that turn. Include
+the exact action, parameter and purpose, including its timing and conditions.
+A future action is single-use unless the owner explicitly asks for it to recur.
+This records evidence in the running relay without sending a command.
+When the condition arises later, check the owner's original condition and
+use a fresh selected device reference and the original instruction reference.
+This can outlive the five-minute device reference while the original paired
+turn remains current. A new turn can contain a withdrawal, so it ends that
+proof even if someone later deletes the new turn. A fresh explicit instruction
+can establish the next scope. Losing the active pairing or conversation,
+deleting the original, restarting the relay, or changing the designation or
+grant also prevents reuse. A one-time request cannot be extended by replay.
+Leave an uncertain result alone. A new device reference cannot retry it.
+Report the provider's response and, when available, any subsequent observation
+as separate facts.
 
 ## Shared decision-factor contract
 
