@@ -210,6 +210,46 @@ test('a natural reply authorizes only its own offer; one explicit private fallba
   assert.deepEqual(f.reads,[]);assert.deepEqual(f.commands,[]);
 });
 
+test('a natural confirmation keeps its original Home proposal when two meters have the same name',async t=>{
+  for(const chosen of [0,1]) {
+    const f=await household(t);
+    for(const meter of f.sensors) meter.name='Thermometer';
+    const {devices}=await f.tool('get_switchbot_context');
+    assert.deepEqual(devices.map((item:{name:string})=>item.name),['Thermometer','Thermometer']);
+    const question=await f.ask('Could this be the studio meter?');
+    const offer='Should I remember this thermometer for the studio?';
+    const propose=(index:number)=>f.tool('propose_home_designation',{...question,action:'save',intent:'ask',offer,
+      room:'Studio',description:'The meter I selected.',device_ref:devices[index].device_ref});
+    const inventory=f.holdInventory();
+    const preparing=propose(chosen);
+    await inventory.entered;
+    const simultaneous=Promise.all([propose(0),propose(1)]);
+    try {
+      const visible=await f.phone('/api/updates');
+      assert.equal(visible.value.homeApproval,undefined);
+    } finally { inventory.release(); }
+    const [original,candidates]=await Promise.all([preparing,simultaneous]);
+    assert.equal(original.status,'awaiting_owner_confirmation');
+    assert.equal(candidates[chosen].proposal,original.proposal);
+    assert.ok(candidates[1-chosen].data?.reason);
+    assert.equal((await propose(chosen)).proposal,original.proposal);
+    const before=await f.tool('get_saved_home_devices',{query:'Studio',utterance_id:question.utterance_id});
+    assert.deepEqual(before.matches,[]);
+
+    await f.reply(question.utterance_id,offer);
+    const answer=await f.ask('Yes, use that one next time.',question.utterance_id);
+    const saved=await f.tool('respond_to_home_designation',{proposal:original.proposal,answer_id:answer.utterance_id,
+      answer_text:answer.instruction_text,decision:'accept'});
+    assert.equal(saved.status,'saved');
+    const after=await f.tool('get_saved_home_devices',{query:'Studio',utterance_id:answer.utterance_id});
+    assert.equal(after.matches.length,1);
+    const observation=await f.tool('get_switchbot_context',{device_ref:after.matches[0].device.device_ref});
+    assert.equal(observation.state.temperature,f.sensors[chosen].temperature);
+    assert.deepEqual(f.reads,[f.sensors[chosen].id]);
+    assert.deepEqual(f.commands,[]);
+  }
+});
+
 test('a saved Home device needs a current operation instruction at dispatch and preserves the retry identity',async t=>{
   const f=await household(t,true);
   const initial=(await f.tool('get_switchbot_context')).devices.find((d:{name:string})=>d.name==='Window blind');
