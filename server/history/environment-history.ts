@@ -15,7 +15,7 @@ type Window = {start: number; end: number};
 type Selection = Reference & {source: Source; fields: readonly string[]; window: Window; query: ArchiveQuery; destinationKey?: string};
 type Cursor = Selection & {query: ArchiveQuery & {cursor: string}};
 type Version = {id: string; digest: string};
-type Receipt = Reference & {evidenceExpiry: number; versions?: Version[]};
+type Receipt = Reference & {evidenceExpiry: number; selections?: string[]; versions?: Version[]};
 type PlanReference = Reference & {version: Version; receiptId: string};
 type Destination = {owner: string; point: WeatherPoint; key: string};
 type ForecastWindow = {start_at: string; end_at: string; known_at: string};
@@ -103,6 +103,11 @@ export class EnvironmentHistory {
       readSelectedHistory: input => this.read(source, input),
       responseGuard: id => () => this.receipts.get(id)?.lease.source === source && !!this.responseContext(id),
     } satisfies SelectedHistoryReader;
+  }
+
+  materializedRead(id: string, source: Source, kind: string) {
+    const receipt = this.receipts.get(id);
+    return receipt?.lease.source === source && !!receipt.selections?.includes(kind) && !!this.responseContext(id);
   }
 
   responseContext(id: string) {
@@ -291,7 +296,21 @@ export class EnvironmentHistory {
       position = batch.nextCursor ?? undefined;
       if (entries.length || !position) break;
     }
-    const ref = {lease, issuedAt: selection.issuedAt, expires, evidenceExpiry,
+    const selections = new Set<string>();
+    for (const entry of entries) {
+      const row = entry as {
+        kind?: string; forecast?: unknown[]; satellite_precipitation?: {areas?: unknown[]};
+        plan?: {candidates?: unknown[]}; geometry?: {value?: string}; steps?: {values?: unknown[]};
+        terrain_status?: string; terrain?: object; terrain_details?: object;
+      };
+      if (row.kind === 'model_forecast' && row.forecast?.length) selections.add(row.kind);
+      if (row.kind === 'satellite_precipitation_rate_estimate' && row.satellite_precipitation?.areas?.length) selections.add(row.kind);
+      if (row.plan?.candidates?.length || row.geometry?.value || row.steps?.values?.length) selections.add('plan');
+      if ((row.terrain || row.terrain_details) && ['available', 'partial', 'endpoint_models_only'].includes(row.terrain_status ?? '')) {
+        selections.add('terrain');
+      }
+    }
+    const ref = {lease, issuedAt: selection.issuedAt, expires, evidenceExpiry, selections: [...selections],
       ...(destination || versions.length ? {versions} : {})};
     if (!this.allowed(ref)) throw changed();
     const now = this.now();

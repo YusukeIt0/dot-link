@@ -4,7 +4,7 @@ import { switchbotTool, switchbotOperationTool } from './switchbot/tools.ts';
 import { HealthContext, healthEvent, healthTool, healthResponseTool } from './health/context.ts';
 import { decisionFactorResponse, isDecisionFactorTool, type DecisionFactorTool } from './context-guidance.ts';
 import { discoverRelationships, relationshipTool, type RelationshipMapping } from './relationships/discovery.ts';
-import { forecastRelationships, locationRelationships } from './relationships/registration.ts';
+import { forecastRelationships, geographicRelationship, healthRelationships, locationRelationships, mobilityRelationships, observedForecastRelationships, retainedGeographyRelationships, selectiveHistoryRelationships, weatherSelections } from './relationships/registration.ts';
 import { PlaceAssociations, savedPlacesTool, proposePlaceTool, placeTraversal } from './relationships/place-associations.ts';
 import { archiveTraversal } from './relationships/archive-traversal.ts';
 import { readRelatedContext, traversalTool, type TraversalProvider } from './relationships/traversal.ts';
@@ -104,19 +104,20 @@ export const decisionFactorReaders = [
   registerDecisionFactor(savedPlacesTool, ({places}) => places && (args => places.lookup(args)), undefined,
     ({places}, id) => places?.responseContext(id), ({places}) => places && placeTraversal),
   registerDecisionFactor(switchbotTool, ({switchbot}) => switchbot && (args => switchbot.read(args))),
-  registerDecisionFactor(healthTool, ({health}) => health && (args => health.read(args))),
-  registerDecisionFactor(weatherContextTool, ({weather}) => weather && (args => weather.read(args)), forecastRelationships),
+  registerDecisionFactor(healthTool, ({health}) => health && (args => health.read(args)), healthRelationships),
+  registerDecisionFactor(weatherContextTool, ({weather, history}) => weather && (args => weather.read(args, history)),
+    [...forecastRelationships, ...observedForecastRelationships, ...weatherSelections]),
   registerDecisionFactor(locationContextTool, ({locations, bridge}) => locations && (args =>
-    locations.read(args, () => bridge.recentAnnouncements({}, true).messages.map(message => message.text))), locationRelationships),
-  registerDecisionFactor(mobilityContextTool, ({locations}) => locations && (args => locations.readMobility(args))),
-  registerDecisionFactor(locationHistoryTool, ({history}) => history && (args => history.read(args))),
+    locations.read(args, () => bridge.recentAnnouncements({}, true).messages.map(message => message.text))), [...locationRelationships, geographicRelationship]),
+  registerDecisionFactor(mobilityContextTool, ({locations}) => locations && (args => locations.readMobility(args)), mobilityRelationships),
+  registerDecisionFactor(locationHistoryTool, ({history}) => history && (args => history.read(args)), [retainedGeographyRelationships[0]]),
   registerDecisionFactor(factorHistoryTool, ({history, health, archives}) => {
     const location = supportsSelectedHistory(history) ? history : undefined;
     const polar = health?.readSelectedHistory ? health : undefined;
     if (location || polar || archives) return args => readFactorHistory(args, {
       location, polar, weather: archives?.reader('weather'), mobility: archives?.reader('mobility'),
     });
-  }, undefined, undefined, ({archives}) => archives && archiveTraversal),
+  }, selectiveHistoryRelationships, undefined, ({archives}) => archives && archiveTraversal),
 ] as const satisfies readonly FactorRegistration[];
 
 export async function rpc(bridge: Bridge, raw: unknown, notifications?: NotificationInbox, locations?: LocationContext, history?: HistoryReader, weather?: WeatherContext, activation?: SharingActivation | SharingActivation[], health?: HealthContext, archives?: EnvironmentHistory, switchbot?: SwitchBotContext, factors: readonly FactorRegistration[] = decisionFactorReaders, places?: PlaceAssociations): Promise<unknown> {
