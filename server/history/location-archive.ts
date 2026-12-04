@@ -18,7 +18,7 @@ type ObservationClock = {measured_at: string; recording_epoch: number};
 type Position = {measured: number; id: string};
 type State = {active: Active; start: number; end: number; fields: LocationHistoryField[]; limit: number; issued: number; expires: number;
   high: number; highId?: string; protectedDone: boolean; protectedCursor?: string; after?: Position};
-type Selected = ReturnType<typeof selectedLocationFields>;
+type Selected = ReturnType<typeof selectedLocationFields> & {point_ref?:string};
 const invalid = () => new ToolRejection('invalid_arguments', 'Choose a bounded period and supported location fields.');
 const changed = () => new ToolRejection('history_cursor_expired', 'This location history page is no longer authorized. Use a new bounded query if useful.');
 const ttl = 5 * 60_000;
@@ -172,6 +172,7 @@ export class LocationArchive {
         issued: time, expires: time + ttl, protectedDone:false};
     }
     const entries: Selected[] = [];
+    const protectedPoints = new Set<string>();
     const clocks: ObservationClock[] = [];
     let evidenceExpiry = Infinity;
     let pressure = false, unsupported = 0;
@@ -187,6 +188,7 @@ export class LocationArchive {
         const item = payload(record, active.erased);
         if (!item) { unsupported++; continue; }
         clocks.push({measured_at:item.fix.measured_at, recording_epoch:item.epoch});
+        if (state.fields.includes('position')) protectedPoints.add(item.fix.id);
         entries.push(selectedLocationFields(item.fix, state.fields, () => mapLocationEvidence(item.geography)));
         evidenceExpiry = Math.min(evidenceExpiry, record.expiresAtMs);
       }
@@ -235,7 +237,11 @@ export class LocationArchive {
         archive_write_error_this_grant_since_restart:this.writeFault === active.lease.stamp,
         order:'protected_window_then_remaining_recent_observations', interpretation:'Each entry is one retained phone observation. Gaps do not establish inactivity.'},
       entries, next_cursor:next};
-    return {result, grantAllowed, expires:state.expires, evidenceExpiry};
+    const readProtectedPoint = (id:string) => {
+      const [record] = active.authority.recordsById(active.lease,[id]);
+      return record && payload(record,active.erased)?.fix;
+    };
+    return {result, grantAllowed, expires:state.expires, evidenceExpiry, protectedPoints, readProtectedPoint};
   }
 
   clear() { this.pages.clear(); this.geography.clear(); }
