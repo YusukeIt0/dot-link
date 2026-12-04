@@ -360,6 +360,8 @@ if (mode === 'intake') {
   mkdirSync('.review', {recursive: true});
   writeFileSync('.review/input.json', input);
   if (integration) {
+    // Only this fixed schema fragment reaches the Action argument.
+    output('integration_requirement','"integration_coverage",');
     integration.attachments.forEach((content,i)=>writeFileSync(`.review/prior-layer-${i+1}.diff`,content));
   }
   writeFileSync('.review/changes.diff', diff);

@@ -648,6 +648,10 @@ test('opt-in integration reassesses a real merge using only a currently authenti
     failDiff:true,responses,childComments});
   const intake=f.run('intake');success(intake);assert.equal(intake.outputs.accepted,'true');
   const prepared=f.run('prepare',{REVIEW_CONTEXT:'1'});success(prepared);assert.equal(prepared.outputs.ready,'true');
+  const schemaTemplate=workflow.match(/--json-schema '([^'\n]+)'/)[1];
+  const schemaFor=output=>JSON.parse(schemaTemplate.replace('${{ steps.prepare.outputs.integration_requirement }}',output??''));
+  assert.ok(schemaFor(prepared.outputs.integration_requirement).required.includes('integration_coverage'));
+  assert.ok(!schemaFor(childInput.outputs.integration_requirement).required.includes('integration_coverage'));
   const context=JSON.parse(readFileSync(join(f.dir,'.review/context.json'),'utf8'));
   assert.deepEqual(context.integration.coverage.segments.map(row=>row.pr),[24]);
   assert.match(readFileSync(join(f.dir,'.review/changes.diff'),'utf8'),/\+consume the reader/);
