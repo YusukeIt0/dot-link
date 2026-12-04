@@ -318,8 +318,9 @@ export class LocationHistoryStore {
       const active = this.archive.active(owner);
       if (active) {
         const page = this.archive.read(input, owner, active, this.consent.capacityOmitted);
+        const {protectedPoints, readProtectedPoint} = page;
         return this.presentPage(page.result,page.expires,page.evidenceExpiry,page.grantAllowed,
-          id => page.protectedPoints.has(id) ? page.readProtectedPoint(id) : this.recentPoint(id));
+          id => protectedPoints.has(id) ? readProtectedPoint(id) : this.recentPoint(id));
       }
     } catch (error) {
       if (error instanceof ToolRejection || 'cursor' in input) throw error;

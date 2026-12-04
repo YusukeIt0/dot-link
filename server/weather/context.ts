@@ -254,9 +254,10 @@ export class WeatherContext {
       if (history?.historyOwner?.() !== this.consent.owner) throw unavailable();
       const point = history?.observedPoint?.(input.point_ref);
       if (!point || !this.permitsOwner(point.owner)) throw unavailable();
+      const {owner, guard: pointAllowed, recallAllowed, expires} = point;
       const guard = () => {
         this.guard(epoch);
-        if (this.consent.owner !== point.owner || !point.guard()) throw unavailable();
+        if (this.consent.owner !== owner || !pointAllowed()) throw unavailable();
       };
       const signal = AbortSignal.timeout(Math.max(1, Math.min(22_000, point.expires - this.now())));
       // An observed phone fix stays in its owning source. The weather provider
@@ -264,7 +265,7 @@ export class WeatherContext {
       const evidence = await this.query(weatherQueryPoint(point), signal, guard);
       guard();
       return {mode:input.mode,point_ref:input.point_ref,observation:{source:'phone_location',measured_at:point.measured_at,
-        latitude:point.latitude,longitude:point.longitude,accuracy_m:point.accuracy},evidence,satellite_precipitation:undefined,...this.receipt(evidence,guard,undefined,undefined,point)};
+        latitude:point.latitude,longitude:point.longitude,accuracy_m:point.accuracy},evidence,satellite_precipitation:undefined,...this.receipt(evidence,guard,undefined,undefined,{expires,recallAllowed})};
     }
     const access = input.mode === 'current' ? this.locations.weatherAccess(this.consent.owner!) : undefined;
     if (input.mode === 'current' && !access) throw new ToolRejection('location_unavailable', 'Current location is off, disconnected or stale. Continue the conversation without assuming a location; specified weather requires an explicitly requested known place.');
