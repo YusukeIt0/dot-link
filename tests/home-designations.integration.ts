@@ -1,0 +1,233 @@
+import assert from 'node:assert/strict';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { once } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { request, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test, {type TestContext} from 'node:test';
+import { Bridge } from '../server/bridge.ts';
+import { deviceServer } from '../server/device.ts';
+import { DeliveryRouting } from '../server/delivery-routing.ts';
+import { G2DeliveryAvailability } from '../server/g2-availability.ts';
+import { bridgeServer } from '../server/http.ts';
+import { PairingAuthority } from '../server/pairing-authority.ts';
+import { AssertionStore } from '../server/relationships/assertion-store.ts';
+import { SwitchBotContext } from '../server/switchbot/context.ts';
+import { HomeDesignations, validateHomeTarget } from '../server/switchbot/designations.ts';
+import { HomeDesignationConversation } from '../server/switchbot/designation-conversation.ts';
+import { SwitchBotProvider } from '../server/switchbot/provider.ts';
+import { WebhookSender } from '../server/webhook.ts';
+import { homeApprovalCard } from '../src/home-approval.ts';
+
+const appOrigin = 'http://127.0.0.1:56101', relayOrigin = 'https://home.example.ts.net';
+const confirmPath = '/api/home-designations/confirm';
+
+async function household(t:TestContext, includeBlind=false) {
+  const dir=mkdtempSync(join(tmpdir(),'home-designation-'));
+  const servers:Server[]=[];
+  const listen=async(server:Server)=>{
+    servers.push(server);server.listen(0,'127.0.0.1');await once(server,'listening');
+    return 'http://127.0.0.1:'+(server.address() as AddressInfo).port;
+  };
+  const device=randomBytes(32).toString('hex'), mcp=randomBytes(32).toString('hex');
+  const secret=randomBytes(32), generation=randomUUID();
+  const pairing=new PairingAuthority(join(dir,'pairs'));
+  const pair=()=>{
+    const session=pairing.exchange(pairing.issue(relayOrigin).code,appOrigin)!;
+    const owner=pairing.recoverRuntime(session.resumeToken!,appOrigin,{action:'claim',id:randomUUID(),expectedGeneration:0});
+    assert.equal(owner.kind,'resumed');return owner.credentials.token;
+  };
+  const token=pair();
+  const availability=new G2DeliveryAvailability((owner,runtime)=>pairing.currentRuntime(owner,runtime),undefined,2000,4000,10);
+  const routing=new DeliveryRouting(join(dir,'routing'),availability,owner=>pairing.authorizedSubject(owner));
+  const sender=new WebhookSender(async(_url,body)=>{
+    const event=JSON.parse(body);
+    return {status:200,body:event.type==='verification'?JSON.stringify({challenge:event.challenge}):'{}'};
+  });
+  const bridge=new Bridge(join(dir,'bridge'),sender,['callback.example.test'],undefined,{routing});
+  const sensors=[{id:'meter-a',name:'Blue tag',temperature:30},{id:'meter-b',name:'Red tag',temperature:21}];
+  const reads:string[]=[], commands:string[]=[];
+  let waitForInventory: (()=>Promise<void>) | undefined;
+  const home=new SwitchBotContext(join(dir,'switchbot-consent.json'),{ownerAuthorized:id=>pairing.authorizedSubject(id),
+    generation:()=>generation, credentials:async()=>({token:'synthetic',secret:'synthetic',generation}),
+    provider:keys=>new SwitchBotProvider(keys,async(url,init)=>{
+      const path=new URL(String(url)).pathname.split('/');
+      const id=path.at(-2)!;
+      if(path.at(-1)==='status'){
+        reads.push(id);
+        const meter=sensors.find(item=>item.id===id);assert(meter);
+        return Response.json({statusCode:100,body:{temperature:meter.temperature}});
+      }
+      if(init?.method==='POST'){commands.push(id);return Response.json({statusCode:100,body:{}});}
+      const barrier=waitForInventory;waitForInventory=undefined;
+      await barrier?.();
+      const deviceList=sensors.map(item=>({deviceId:item.id,deviceName:item.name,deviceType:'Meter'}));
+      if(includeBlind) deviceList.push({deviceId:'blind',deviceName:'Window blind',deviceType:'Curtain'});
+      return Response.json({statusCode:100,body:{deviceList,infraredRemoteList:[]}});
+    })});
+  const store=new AssertionStore(dir,{async create(){return {wrapped:'test',key:Buffer.from(secret)};},
+    async open(value){assert.equal(value,'test');return Buffer.from(secret);}},
+    {namespace:'home',validate:validateHomeTarget,ownerStatus:owner=>pairing.subjectStatus(owner)});
+  const designations=new HomeDesignations(store,home);
+  t.after(async()=>{
+    for(const server of servers.reverse()) { server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve())); }
+    designations.close();rmSync(dir,{recursive:true,force:true});
+  });
+  const conversation=new HomeDesignationConversation(designations,bridge,owner=>pairing.isSoleAuthorizedSubject(owner));
+  const relay=await listen(bridgeServer(bridge,{device,mcp},undefined,undefined,undefined,undefined,undefined,undefined,undefined,
+    availability,home,undefined,undefined,conversation));
+  const gateway=await listen(deviceServer({token:device,origin:relayOrigin,pairing,directory:dir,bridgeURL:relay,transcribe:async()=>''}));
+  const rpc=async(method:string,params:unknown)=>{
+    const res=await fetch(relay+'/mcp',{method:'POST',headers:{Authorization:'Bearer '+mcp,'Content-Type':'application/json'},
+      body:JSON.stringify({jsonrpc:'2.0',method,id:1,params})});
+    assert.equal(res.status,200);return res.json();
+  };
+  const tool=async(name:string,args:unknown={})=>{
+    const result=await rpc('tools/call',{name,arguments:args});
+    return result.error??result.result.structuredContent;
+  };
+  const phone=(path:string,input?:unknown,credential=token):Promise<{code:number;value:any}>=>new Promise((resolve,reject)=>{
+    const req=request(gateway+path,{method:input===undefined?'GET':'POST',headers:{Host:'home.example.ts.net',Origin:appOrigin,
+      Authorization:'Bearer '+credential,'Content-Type':'application/json'}},res=>{
+      const parts:Buffer[]=[];res.on('data',b=>parts.push(b));res.on('error',reject);
+      res.on('end',()=>resolve({code:res.statusCode!,value:JSON.parse(Buffer.concat(parts).toString())}));
+    });
+    req.on('error',reject);req.end(input===undefined?undefined:JSON.stringify(input));
+  });
+  const event=await rpc('events/subscribe',{name:'utterance.created',arguments:{session_id:'personal-g2'},
+    delivery:{mode:'webhook',url:'https://callback.example.test/events',secret:'whsec_'+randomBytes(32).toString('base64')}});
+  assert.ok(event.result);
+  const share=async(enabled:boolean)=>{
+    const status=await phone('/api/status'); assert.equal(status.code,200,JSON.stringify(status.value));
+    assert.equal(typeof status.value.switchbotEpoch,'string');
+    const sharing=await phone('/api/switchbot',{protocol:1,epoch:status.value.switchbotEpoch,enabled,operations:enabled});
+    assert.equal(sharing.code,200,JSON.stringify(sharing.value));
+  };
+  await share(true);
+  const ask=async(text:string,reply_to?:string)=>{
+    const id=randomUUID();assert.equal((await phone('/api/utterances',{id,text,reply_to})).code,200);
+    return {utterance_id:id,instruction_text:text};
+  };
+  const reply=async(id:string,text:string)=>{
+    await phone('/api/updates');
+    let signal!:()=>void;
+    const challenged=new Promise<void>(resolve=>{signal=resolve;});
+    const off=availability.changes.subscribe(signal);
+    const sent=tool('reply_to_g2',{utterance_id:id,text});
+    try {
+      await Promise.race([challenged,sent.then(()=>{throw Error('No availability challenge');})]);
+      const challenge=(await phone('/api/updates')).value.availabilityChallenge;
+      assert.ok(challenge);assert.equal((await phone('/api/g2-availability',{id:challenge.id,state:'available'})).code,200);
+      assert.equal((await sent).delivered_to_bridge,true);
+    } finally {off();}
+  };
+  const holdInventory=()=>{
+    let notify!:()=>void, release!:()=>void;
+    const entered=new Promise<void>(resolve=>{notify=resolve;});
+    const done=new Promise<void>(resolve=>{release=resolve;});
+    waitForInventory=async()=>{notify();await done;};
+    return {entered,release};
+  };
+  return {sensors,reads,commands,rpc,tool,phone,ask,reply,share,pair,legacy:device,holdInventory};
+}
+
+test('oppositely assigned households select different meters with identical current names using real public MCP',async t=>{
+  for(const redInBedroom of [false,true]) {
+    const f=await household(t);
+    const advertised=(await f.rpc('tools/list',{})).result.tools.map((x:{name:string})=>x.name);
+    for(const name of ['get_saved_home_devices','get_switchbot_context','operate_switchbot_device','propose_home_designation','respond_to_home_designation']) assert(advertised.includes(name));
+    const inventory=await f.tool('get_switchbot_context');
+    for(const item of inventory.devices) {
+      const room=(item.name==='Red tag')===redInBedroom?'Bedroom':'Study';
+      const instruction=await f.ask('Remember the '+item.name+' meter as the meter in the '+room+'.');
+      const saved=await f.tool('propose_home_designation',{...instruction,intent:'explicit_instruction',action:'save',room,
+        description:'Use this meter for future room temperature questions.',device_ref:item.device_ref});
+      assert.equal(saved.status,'saved');assert.equal((await f.phone('/api/updates')).value.homeApproval,undefined);
+    }
+    f.sensors.forEach(meter=>{meter.name='Thermometer';}); f.sensors.reverse();
+    const question=await f.ask('What is the bedroom temperature?');
+    const query={query:'Bedroom',utterance_id:question.utterance_id};
+    const bedroom=await f.tool('get_saved_home_devices',query);
+    assert.equal(bedroom.status,'available');assert.equal(bedroom.matches.length,1);assert.deepEqual(f.reads,[]);
+    const match=bedroom.matches[0];
+    assert.equal(match.room,'Bedroom');assert.equal(match.device.name,'Thermometer');
+    assert.equal(match.device_name_at_confirmation,redInBedroom?'Red tag':'Blue tag');
+    const observation=await f.tool('get_switchbot_context',{device_ref:match.device.device_ref});
+    assert.equal(observation.state.temperature,redInBedroom?21:30);
+    assert.deepEqual(f.reads,[redInBedroom?'meter-b':'meter-a']); assert.deepEqual(f.commands,[]);
+    const action=await f.tool('respond_to_context',{...match.response_context.arguments,...observation.response_context.arguments,
+      disposition:'silent'});
+    assert.equal(action.disposition,'silent');
+    const ordinary=(await f.tool('get_switchbot_context')).devices;
+    assert.equal(ordinary.length,2);assert(ordinary.every((item:{name:string})=>item.name==='Thermometer'));
+    assert.deepEqual(f.commands,[]);
+  }
+});
+
+test('a natural reply authorizes only its own offer; one explicit private fallback is optional',async t=>{
+  const f=await household(t);
+  const [meter]=(await f.tool('get_switchbot_context')).devices;
+  const fields={room:'Studio',description:'Temperature in the studio.',device_ref:meter.device_ref,action:'save'};
+  const suggestion=await f.ask('Could that be the studio meter?');
+  const offer='Should I remember the blue-tagged meter for future studio questions?';
+  const proposal=await f.tool('propose_home_designation',{...fields,...suggestion,intent:'ask',offer});
+  assert.equal(proposal.status,'awaiting_owner_confirmation');
+  assert.equal((await f.phone('/api/updates')).value.homeApproval,undefined);
+  assert.ok((await f.tool('respond_to_home_designation',{proposal:proposal.proposal,answer_id:randomUUID(),answer_text:'Yes',decision:'accept'})).data?.reason);
+  await f.reply(suggestion.utterance_id,offer);
+  const answer=await f.ask('Yes, remember that one.',suggestion.utterance_id);
+  assert.equal((await f.tool('respond_to_home_designation',{proposal:proposal.proposal,answer_id:answer.utterance_id,
+    answer_text:answer.instruction_text,decision:'accept'})).status,'saved');
+  const lookup=await f.tool('get_saved_home_devices',{query:'Studio',utterance_id:answer.utterance_id});
+  const selected=lookup.matches[0];
+  assert.ok(selected); assert.deepEqual(f.commands,[]);
+  const request=await f.ask('I want to remove the studio assignment.');
+  const fallback=await f.tool('propose_home_designation',{...request,intent:'paired_fallback',action:'forget',designation_ref:selected.designation_ref});
+  assert.equal(fallback.status,'awaiting_owner_confirmation');
+  const shown=(await f.phone('/api/updates')).value.homeApproval;
+  const card=homeApprovalCard(shown);assert.ok(card);assert.match(card.prompt(),/Studio/);
+  const cmd={action:'approve',revision:card.revision,proposal:card.id};
+  assert.equal((await f.phone(confirmPath,cmd,f.legacy)).code,401);
+  const other=f.pair();assert.equal((await f.phone('/api/updates',undefined,other)).value.homeApproval,undefined);
+  assert.notEqual((await f.phone(confirmPath,cmd,other)).code,200);
+  assert.equal((await f.phone(confirmPath,cmd)).value.status,'forgotten');
+  assert.equal((await f.phone('/api/updates')).value.homeApproval,undefined);
+  assert.notEqual((await f.phone(confirmPath,cmd)).code,200);
+  assert.deepEqual((await f.tool('get_saved_home_devices',{query:'Studio',utterance_id:request.utterance_id})).matches,[]);
+  assert.deepEqual(f.reads,[]);assert.deepEqual(f.commands,[]);
+});
+
+test('a saved Home device needs a current operation instruction at dispatch and preserves the retry identity',async t=>{
+  const f=await household(t,true);
+  const initial=(await f.tool('get_switchbot_context')).devices.find((d:{name:string})=>d.name==='Window blind');
+  const assign=await f.ask('Remember the window blind for my office.');
+  const saved=await f.tool('propose_home_designation',{...assign,intent:'explicit_instruction',action:'save',room:'Office',
+    description:'The blind above my desk.',device_ref:initial.device_ref});
+  assert.equal(saved.status,'saved');assert.deepEqual(f.commands,[]);
+  const open=await f.ask('Open my office blind now.');
+  const lookup=async(id:string)=>(await f.tool('get_saved_home_devices',{query:'Office',utterance_id:id})).matches[0];
+  const choice=await lookup(open.utterance_id);
+  const operation={command:'turnOn',device_ref:choice.device.device_ref};
+  assert.ok((await f.tool('operate_switchbot_device',operation)).data?.reason);
+  const permission={kind:'current_request',utterance_id:open.utterance_id,owner_text:open.instruction_text};
+  const execute=()=>f.tool('operate_switchbot_device',{...operation,operation_intent:permission});
+  const [first,retry]=await Promise.all([execute(),execute()]);
+  assert.equal(first.status,'accepted');assert.deepEqual(first,retry);
+  assert.equal(first.physical_execution,'unverified');
+  assert.deepEqual(f.commands,['blind']);
+  const repeat=await f.ask('Open the office blind again.');
+  const newer=await lookup(repeat.utterance_id);
+  const pause=f.holdInventory();
+  const pending=f.tool('operate_switchbot_device',{command:'turnOn',device_ref:newer.device.device_ref,
+    operation_intent:{kind:'current_request',utterance_id:repeat.utterance_id,owner_text:repeat.instruction_text}});
+  try {
+    await pause.entered;
+    const forget=await f.ask('Forget the office blind assignment.');
+    const result=await f.tool('propose_home_designation',{...forget,action:'forget',intent:'explicit_instruction',designation_ref:newer.designation_ref});
+    assert.equal(result.status,'forgotten');
+  } finally {pause.release();}
+  assert.ok((await pending).data?.reason);
+  assert.deepEqual(f.commands,['blind']);
+});
