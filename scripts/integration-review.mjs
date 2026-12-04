@@ -23,7 +23,18 @@ export function integrationInputs({main, base, head, branch}, readReceipt, git =
     }
   }
   function sharedAncestor(a,b) {
-    const value = git(['merge-base','--all',a,b]).trim();
+    let value;
+    try {
+      value = git(['merge-base','--all',a,b]).trim();
+    } catch (error) {
+      // Exit 1 is Git's no-common-ancestor result. A valid SHA outside the
+      // shallow fetch is a missing object. Preserve other Git failures.
+      if (error.status===1 || (error.status===128 &&
+          /not a valid (?:commit|object) name|bad object/i.test(String(error.stderr)))) {
+        limit('No common ancestor in the bounded history. Update the stack on current main.');
+      }
+      throw error;
+    }
     if (!sha(value)) limit('A unique integrated merge base is required');
     return value;
   }

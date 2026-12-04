@@ -107,3 +107,20 @@ test('context overflow names whether the evidence or appended integration metada
   assert.equal(reviewContextLimit({evidence:'x'.repeat(60_000),integration:{small:true}}),'evidence');
   assert.equal(reviewContextLimit({evidence:'x'.repeat(60_000)}),'evidence');
 });
+
+test('a common ancestor outside the shallow fetch is an input limit and Git failures remain errors',t=>{
+  const f=fixture(t);
+  const directory=mkdtempSync(join(tmpdir(),'dot-stack-shallow-'));
+  const remote=join(directory,'checkout');
+  t.after(()=>rmSync(directory,{recursive:true,force:true}));
+  const shallow=args=>execFileSync('git',args,{cwd:remote,encoding:'utf8',stdio:['ignore','pipe','pipe']});
+  // File transport honors the depth restriction. Both endpoint tips are
+  // present but their common history is outside the fetched range.
+  f.git(['clone','-q','--depth=1','--no-single-branch','file://'+f.git(['rev-parse','--show-toplevel']).trim(),remote]);
+  const options={main:f.main,base:f.b,head:f.head,branch:f.branch};
+  assert.throws(()=>integrationInputs(options,f.read,shallow),RangeError);
+  const missing='e'.repeat(40);
+  assert.throws(()=>integrationInputs({...options,base:missing},f.read,shallow),RangeError);
+  const failure=Object.assign(new Error('Cannot read repository'),{status:128,stderr:'fatal: unable to read repository'});
+  assert.throws(()=>integrationInputs(options,f.read,()=>{throw failure;}),e=>e===failure);
+});
