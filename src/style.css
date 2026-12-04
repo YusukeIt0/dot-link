@@ -91,6 +91,8 @@ main:has(#display-settings[open]) { padding-bottom: calc(160px + env(safe-area-i
 /* Phone conversation controls only; shared HUD and settings keep their styles. */
 #conversation-controls .conversation-navigation { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 -4px 20px; }
 #conversation-controls .conversation-history { display: flex; align-items: center; border: 1px solid #343737; border-radius: 26px; padding: 0 3px; }
+#conversation-controls #conversation-delete { margin-inline-start: auto; }
+#conversation-delete-status:empty { display: none; }
 #conversation-position { min-width: 44px; text-align: center; color: #a1a7a3; font-size: 12px; font-variant-numeric: tabular-nums; }
 #conversation-controls .conversation-icon { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 44px; width: 44px; height: 44px; margin: 0; padding: 0; border: 0; border-radius: 50%; background: transparent; color: #ebeee9; }
 #conversation-controls .conversation-icon:disabled { opacity: .3; }

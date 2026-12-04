@@ -82,6 +82,9 @@ const photos: PhotoAttachment[] = [];
 let photoRevision = 0;
 let photoSelecting = false;
 let photosSupported = false;
+let conversationDeleteSupported = false;
+let deletingConversation = false;
+let deletionNotice: 'pending' | 'deleted' | 'failed' | undefined;
 const transcript = el<HTMLTextAreaElement>('transcript');
 const resizeTranscript = installTranscriptSize(transcript, document.querySelector<HTMLElement>('main')!);
 const pairingInput = el<HTMLTextAreaElement>('pair-code');
@@ -400,7 +403,11 @@ el<HTMLInputElement>('location-share').onchange = () => locationSharing.setEnabl
 el<HTMLInputElement>('mobility-share').onchange = () => locationSharing.setMobilityEnabled(el<HTMLInputElement>('mobility-share').checked);
 const connectionTransitions = new ConnectionTransitions({
   session,
-  stopUpdates: () => { updates.stop(); places.receive(undefined); }, cancelPlayback: () => playback.cancel(),
+  stopUpdates: () => {
+    updates.stop(); places.receive(undefined);
+    conversationDeleteSupported = false; deletingConversation = false; deletionNotice = undefined;
+  },
+  cancelPlayback: () => playback.cancel(),
   stopLocation: () => { historySharing.reset(); weatherSharing.reset(); healthSharing.reset(); switchbotSharing.reset(); archiveSettings.receive(undefined, false); locationSharing.setEnabled(false); }, clearLegacyPairing: () => pairing.forget(),
   resetInteraction: (pairing, newIdentity) => {
     transcriptionController?.abort(); transcriptionController = undefined;
@@ -531,18 +538,37 @@ function reportTiming(id: string): void {
 function showMessage(): void {
   const message = conversation.selectedForDisplay();
   if (!message) return;
-  const current = () => conversation.find(message.id) ?? message;
+  const id = message.id;
+  const current = () => conversation.find(id);
   display(() => {
     const item = current();
+    if (!item) return '';
     return item.reply || item.photosExpired || item.status === 'chat_handoff' || item.status === 'failed' ? `${conversation.position(item.id)}/${conversation.count}` :
       t('even.waiting_for_name', { name: wakeNamePreferences.assistantName });
-  }, () => conversationText(current(), Date.now(), wakeNamePreferences.assistantName), message.id,
-    () => conversationHudText(current(), Date.now(), wakeNamePreferences.assistantName));
+  }, () => { const item = current(); return item ? conversationText(item, Date.now(), wakeNamePreferences.assistantName) : ''; }, id,
+    () => { const item = current(); return item ? conversationHudText(item, Date.now(), wakeNamePreferences.assistantName) : ''; });
+}
+function reconcileRemovedRows(change: ReturnType<ConversationState['receive']>): void {
+  for (const id of change.removedIds ?? []) {
+    progress.stopWaiting(id);
+    if (id === pendingId) {
+      if (pendingText === draftIdentity(transcript.value.trim(), photos)) {
+        transcript.value = ''; resizeTranscript(); clearPhotos();
+      }
+      clearPendingSend();
+      if (progress.phase === 'sending') progress.setPhase('idle');
+    }
+  }
+  playback.reconcile();
+  if (change.removedVisible) {
+    if (conversation.selected) showMessage();
+    else display(() => t('even.g2_connected'), idleVoicePrompt);
+  }
 }
 function currentReceipt(): string { return receiptCaption(conversation.visible); }
 function currentNewReplies(): string { return newReplyCaption(conversation.unreadCount); }
 
-interface Snapshot { revision: string; availabilityChallenge?: AvailabilityChallenge; routingDecisions?: RoutingDecision[]; status: { subscribed: boolean; clientVersion?: string; photoAttachments?: number; factorHistoryProtocol?: number; placeAssociationProtocol?: number; deviceName?: string; sttProvider?: unknown; sttModel?: unknown } & LocationRelayStatus & HistoryStatus & WeatherStatus & HealthStatus & SwitchBotStatus; messages: Message[]; }
+interface Snapshot { revision: string; availabilityChallenge?: AvailabilityChallenge; routingDecisions?: RoutingDecision[]; status: { subscribed: boolean; clientVersion?: string; photoAttachments?: number; factorHistoryProtocol?: number; placeAssociationProtocol?: number; conversationDeleteProtocol?: number; deviceName?: string; sttProvider?: unknown; sttModel?: unknown } & LocationRelayStatus & HistoryStatus & WeatherStatus & HealthStatus & SwitchBotStatus; messages: Message[]; }
 function receiveUpdate(snapshot: Snapshot, initial = false, resumed = false): void {
   if (exited) return;
   connectionDiagnostics.receive(snapshot.routingDecisions);
@@ -564,6 +590,7 @@ function receiveUpdate(snapshot: Snapshot, initial = false, resumed = false): vo
   const supportedHistory = snapshot.status.factorHistoryProtocol === 1;
   const target = session.token ? session.version + ':' + (session.credentials?.origin ?? location.origin) : undefined;
   archiveSettings.receive(target, supportedHistory);
+  conversationDeleteSupported = snapshot.status.conversationDeleteProtocol === 1 && !!session.credentials;
   places.receive(snapshot.status.placeAssociationProtocol === 1 && session.credentials ? target : undefined);
   const archive = archiveSettings.status();
   if (archivePanel.open && supportedHistory && (resumed || (!archive.settings && !archive.failed)))
@@ -580,6 +607,7 @@ function receiveUpdate(snapshot: Snapshot, initial = false, resumed = false): vo
   progress.connection = 'online'; progress.dotConnected = subscribed === true; attachLocation();
   if (snapshot.status.deviceName) { hostName = snapshot.status.deviceName; namedHost = true; }
   const update = conversation.receive(snapshot.messages, initial, message => locationSharing.acceptsAnnouncement(message));
+  reconcileRemovedRows(update);
   if (pendingId && !busy && progress.phase === 'error') settleDraft(conversation.find(pendingId));
   for (const message of snapshot.messages) {
     // A stored answer completes the request even when consent/freshness blocks
@@ -592,7 +620,11 @@ function receiveUpdate(snapshot: Snapshot, initial = false, resumed = false): vo
     const spokenText = withoutMessageUrls(message.reply ?? '');
     if (tts && spokenText && 'speechSynthesis' in window) {
       const speech = new SpeechSynthesisUtterance(spokenText); speech.lang = speechLocale();
-      playback.speak(speech);
+      const id = message.id;
+      playback.speak(speech, () => {
+        const current = conversation.find(id);
+        return !!current && !current.historical_only && locationSharing.acceptsAnnouncement(current);
+      });
     }
   }
   if (update.waiting) progress.restoreWaiting(update.waiting.id, update.waiting.createdAt, Date.now());
@@ -693,6 +725,41 @@ function setReadAloud(enabled: boolean): void {
 el('tts').onclick = () => setReadAloud(!tts);
 el('previous').onclick = () => { standby?.activity(); conversation.navigate(-1); showMessage(); };
 el('next').onclick = () => { standby?.activity(); conversation.navigate(1); showMessage(); };
+el('conversation-delete').onclick = async () => {
+  const row = conversation.visible;
+  const ref = row?.delete_ref;
+  const version = session.version;
+  if (!row || !ref || deletingConversation || !canDeleteVisible()) return;
+  const snippet = (row.text || row.reply || t('even.photos_count', {count: row.photoCount ?? 0})).slice(0, 120);
+  const prompt = ref.startsWith('question:') ? 'even.conversation_delete_question' : 'even.conversation_delete_message';
+  if (!confirm(message(prompt, getLanguage(), {item: snippet})) || !session.isCurrent(version) ||
+      conversation.visibleId !== row.id || conversation.visible?.delete_ref !== ref || deletingConversation || !canDeleteVisible()) return;
+  deletingConversation = true; deletionNotice = 'pending'; renderPhoneStatus();
+  try {
+    const result = await api<{deleted: boolean}>('/api/conversations/delete', 'POST', JSON.stringify({delete_ref: ref}));
+    if (!session.isCurrent(version) || exited) return;
+    if (result?.deleted !== true) throw new Error('Deletion not confirmed');
+    reconcileRemovedRows(conversation.removeConfirmed(ref));
+    deletionNotice = 'deleted';
+  } catch {
+    if (!session.isCurrent(version) || exited) return;
+    deletionNotice = 'failed';
+  } finally {
+    if (session.isCurrent(version) && !exited) {
+      deletingConversation = false;
+      // Replace even an earlier in-flight snapshot. An interrupted acknowledgement
+      // may follow a committed delete, so reconcile with a fresh Mac read.
+      updates.start();
+      renderPhoneStatus();
+    }
+  }
+};
+function canDeleteVisible() {
+  const row = conversation.visible;
+  return typeof row?.delete_ref === 'string' && row.id === conversation.selected?.id && row.kind !== 'notification' &&
+    (row.delete_ref.startsWith('question:') || row.delete_ref.startsWith('message:')) &&
+    conversationDeleteSupported && !exited && progress.connection === 'online';
+}
 let pendingId: string | undefined;
 let pendingText: string | undefined;
 function draftIdentity(text: string, attachments: PhotoAttachment[]): string {
@@ -774,6 +841,7 @@ sendButton.onclick = async () => {
   busy = true; sendButton.disabled = true;
   updateRuntime(false);
   const version = session.version;
+  let submittedId: string | undefined;
   try {
     if (definitelyUnsent(conversation.find(pendingId))) clearPendingSend();
     if (pendingText !== identity) {
@@ -782,14 +850,16 @@ sendButton.onclick = async () => {
       pendingId = preparedId; pendingText = identity; audioTraceId = undefined;
     }
     if (version !== session.version || exited) return;
-    progress.begin(pendingId!, 'sending'); updateRuntime();
-    timing.mark(pendingId!, 'utterance_sent');
-    const message = await api<Message>('/api/utterances', 'POST', JSON.stringify({id:pendingId,text, ...(attachments.length ? {photos: attachments} : {})}));
-    timing.mark(pendingId!, 'utterance_accepted');
-    reportTiming(pendingId!);
+    submittedId = pendingId!;
+    progress.begin(submittedId, 'sending'); updateRuntime();
+    timing.mark(submittedId, 'utterance_sent');
+    const message = await api<Message>('/api/utterances', 'POST', JSON.stringify({id:submittedId,text, ...(attachments.length ? {photos: attachments} : {})}));
+    if (pendingId !== submittedId) return;
+    timing.mark(submittedId, 'utterance_accepted');
+    reportTiming(submittedId);
     if (!settleDraft(message) && !settleDraft(conversation.find(pendingId))) showSendProblem(t('even.delivery_not_confirmed'));
   } catch (error) {
-    if (version !== session.version || exited) return;
+    if (version !== session.version || exited || (submittedId && pendingId !== submittedId)) return;
     if (!settleDraft(conversation.find(pendingId))) {
       showSendProblem(error instanceof LocalizedRequestError ? error.message : t('even.delivery_not_confirmed'));
     }
@@ -910,6 +980,7 @@ function renderPhoneLabels(): void {
   phoneLabel('transcript', t('even.message_to_dot'));
   phoneLabel('previous', t('even.previous_conversation'));
   phoneLabel('next', t('even.next_conversation'));
+  phoneLabel('conversation-delete', t('even.conversation_delete'));
   phoneLabel('discard', t('even.discard_recording'));
   phoneLabel('send', t('even.send_to_dot'));
   phoneLabel('camera', t('even.take_photo'));
@@ -924,6 +995,13 @@ function renderReadAloudControl(): void {
   phoneLabel('tts', `${t('even.read_aloud')} ${tts ? 'ON' : 'OFF'}`);
 }
 function renderPhoneStatus(): void {
+  const remove = el<HTMLButtonElement>('conversation-delete');
+  remove.hidden = !canDeleteVisible();
+  remove.disabled = deletingConversation;
+  const outcome = el('conversation-delete-status');
+  const notice = deletionNotice === 'pending' ? t('even.conversation_deleting') :
+    deletionNotice === 'failed' ? t('even.conversation_delete_failed') : deletionNotice === 'deleted' ? t('even.conversation_deleted') : '';
+  if (outcome.textContent !== notice) outcome.textContent = notice;
   const selected = conversation.selected;
   const position = `${selected ? conversation.position(selected.id) : 0} / ${conversation.count}`;
   const counter = el('conversation-position');
