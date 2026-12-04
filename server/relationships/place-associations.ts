@@ -4,6 +4,7 @@ import {decisionFactorTool} from '../context-guidance.ts';
 import type {EnvironmentHistory} from '../history/environment-history.ts';
 import type {FactorSources} from '../http.ts';
 import {ToolRejection} from '../tool-response.ts';
+import {placeIntentSchema} from './place-conversation.ts';
 import {AssertionStore, type AssertionChange, type AssertionEntry} from './assertion-store.ts';
 import type {TraversalProvider} from './traversal.ts';
 
@@ -35,7 +36,7 @@ const pointText = (p: {latitude:number; longitude:number}) => [p.latitude,p.long
 const purposeKey = (name:string) => name.normalize('NFKC').toLowerCase();
 type Entry = AssertionEntry<PlaceTarget>;
 type Question = {owner:string; createdAt:number};
-type Proposal = {owner:string; utterance:string; sourceRef:string; revision:string; label:string; description:string; endpoint:PlaceTarget['endpoint']; detail:string; point:string; expiresAt:number; guard:()=>boolean};
+type Proposal = {conversation?:boolean; owner:string; utterance:string; sourceRef:string; revision:string; label:string; description:string; endpoint:PlaceTarget['endpoint']; detail:string; point:string; expiresAt:number; guard:()=>boolean};
 type Path = {point:{latitude:number; longitude:number}; entries:Entry[]; planGuard?:()=>boolean; archiveId?:string};
 type Handle = {pointTag:(point:Path['point'])=>string; owner:string; subject:string; expiresAt:number; versions:string; guard:()=>boolean; recall:()=>boolean};
 const textProp = {type:'string'};
@@ -50,11 +51,11 @@ export const savedPlacesTool = decisionFactorTool({
 
 export const proposePlaceTool = {
   name:'propose_place_association',
-  description:'Prepare an expiring suggestion for owner review on the paired companion, only for a new designation or correction the person has just requested. Supply the current paired question. A one-time choice or a reopened transcript is never a reason to propose saving. Label the precise purpose and describe the target. Use a selected plan reference for a plan-dependent designation, a selected saved place for a link, or coordinates for a place the owner independently specified. Never convert an inferred or source-dependent point into an independent assertion. The owner must confirm in the companion. This call does not save a relationship.',
-  inputSchema:{type:'object', properties:{utterance_id:uuidProp,label:textProp,description:textProp,target:{
+  description:"When remembering, correcting or forgetting a place matters, prepare the whole change in conversation. Use intent.operation=forget and the selected ground’s designation_ref to forget it. Use the current paired utterance_id. A clear standalone instruction may be applied directly. Otherwise supply the exact natural question you will ask in intent.kind=offer, then use resolve_place_reply with the person's next answer. Identify the purpose and target, and both old and new targets for a correction; use the old ground's designation_ref. No routine suggestion for a one-time choice, declined offer, inferred habit or reopened transcript. A forgotten relationship requires a fresh designation. A selected plan stays plan-dependent, a saved-place link uses its reference, and independent coordinates require an independently specified point. In a host chat without a verified owner turn, continue the conversation without claiming to save.",
+  inputSchema:{type:'object', properties:{utterance_id:uuidProp,intent:placeIntentSchema,label:textProp,description:textProp,target:{
     oneOf:[{type:'object',properties:{kind:{const:'point'},latitude:{type:'number'},longitude:{type:'number'}},required:['kind','latitude','longitude'],additionalProperties:false},
       ...[['plan','plan_ref'],['place','place_ref']].map(([kind,field])=>({type:'object',properties:{kind:{const:kind},[field]:uuidProp},required:['kind',field],additionalProperties:false}))]}},
-    required:['utterance_id','label','description','target'],additionalProperties:false},
+    anyOf:[{required:['label','description','target']},{required:['intent'],properties:{intent:{required:['operation'],properties:{operation:{const:'forget'}}}}}],additionalProperties:false},
   annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:false},
 };
 
@@ -71,6 +72,7 @@ export class PlaceAssociations {
   private readonly now:()=>number;
   private readonly soleOwner:(owner:string)=>boolean;
   private readonly proposals=new Map<string,Proposal>();
+  private readonly entryRefs=new Map<string,{owner:string;id:string;version:string;expiresAt:number;guard:()=>boolean}>();
   private readonly handles=new Map<string,Handle>();
   private readonly reads=new Map<string,Handle>();
 
@@ -214,7 +216,9 @@ export class PlaceAssociations {
       const grounds=paths.map(({entries:chain, point})=>{
         const e=chain[0], display=this.presentation(owner,e,entries);
         if (!display) throw denied();
-        return {purpose:display.label,description:display.description,kind:e.target.endpoint.kind,
+        const selected=this.handles.get(place_ref)!;
+        const designation_ref=remember(this.entryRefs,{owner,id:e.id,version:e.version,expiresAt:selected.expiresAt,guard:selected.guard},this.now(),192);
+        return {purpose:display.label,description:display.description,designation_ref,kind:e.target.endpoint.kind,
           provenance:'owner_confirmation',confirmed_at:new Date(e.confirmedAt).toISOString(),requested_point:point,point_tag:pointTag(point),
           via:chain.map(link=>({kind:link.target.endpoint.kind,confirmed_at:new Date(link.confirmedAt).toISOString()}))};
       });
@@ -227,7 +231,34 @@ export class PlaceAssociations {
       ...(incomplete?{coverage:'partial'}:{})};
   }
 
+  async selectedDesignation(owner:string,ref:string){
+    const selected=this.entryRefs.get(ref);
+    if(!selected || selected.owner!==owner || !selected.guard()) return;
+    const state=await this.store.state(owner), entries=state.entries;
+    const entry=entries.find(e=>e.id===selected.id && e.version===selected.version);
+    const display=entry && this.presentation(owner,entry,entries);
+    if(!entry || !display) return;
+    const current=()=>this.entryRefs.get(ref)===selected && selected.guard();
+    return {id:selected.id,version:selected.version,revision:state.revision,kind:entry.target.endpoint.kind,...display,current};
+  }
+
   async propose(raw:unknown) {
+    const card=await this.prepare(raw,false);
+    return {status:'awaiting_owner_confirmation',expires_at:new Date(card.expiresAt).toISOString()};
+  }
+
+  prepareForConversation(raw:unknown) { return this.prepare(raw,true); }
+
+  discardConversation(owner:string,id:string) {
+    const p=this.proposals.get(id);
+    if(p?.conversation && p.owner===owner) this.proposals.delete(id);
+  }
+  conversationCard(owner:string,id:string) {
+    const p=this.proposals.get(id);
+    if(p?.owner!==owner || !p.conversation || this.now()>=p.expiresAt || !p.guard()) return;
+    return {id,revision:p.revision,label:p.label,description:p.description,detail:p.detail,kind:p.endpoint.kind,expiresAt:p.expiresAt};
+  }
+  private async prepare(raw:unknown,conversation:boolean) {
     const p=suggestion.safeParse(raw);
     if(!p.success) throw bad();
     const {utterance_id,label,description,target}=p.data;
@@ -236,11 +267,11 @@ export class PlaceAssociations {
     const {owner}=q;
     const state=await this.store.state(owner);
     const sourceRef=target.kind==='point'?pointText(target):target.kind==='plan'?target.plan_ref:target.place_ref;
-    for(const item of this.proposals.values()) {
-      if(item.owner===owner && item.utterance===utterance_id && item.label===label && item.description===description &&
+    for(const [id,item] of this.proposals) {
+      if(item.conversation===conversation && item.owner===owner && item.utterance===utterance_id && item.label===label && item.description===description &&
           item.endpoint.kind===target.kind && item.sourceRef===sourceRef && item.revision===state.revision &&
           item.expiresAt>this.now() && item.guard()) {
-        return {status:'awaiting_owner_confirmation',expires_at:new Date(item.expiresAt).toISOString()};
+        return {id,expiresAt:item.expiresAt};
       }
     }
     // An identical card carried through an unrelated forget can still be
@@ -266,10 +297,9 @@ export class PlaceAssociations {
     if(!guard()) throw denied();
     const expiresAt=Math.min(q.createdAt+ttl,this.now()+ttl);
     if(expiresAt<=this.now()) throw denied();
-    const proposal={owner,utterance:utterance_id,sourceRef,revision:state.revision,label,description,endpoint,detail,point,expiresAt,guard};
+    const proposal={conversation,owner,utterance:utterance_id,sourceRef,revision:state.revision,label,description,endpoint,detail,point,expiresAt,guard};
     for(const [id,item] of this.proposals) if(item.owner===owner && item.utterance===utterance_id && purposeKey(item.label)===purposeKey(label)) this.proposals.delete(id);
-    remember(this.proposals,proposal,this.now(),24);
-    return {status:'awaiting_owner_confirmation',expires_at:new Date(expiresAt).toISOString()};
+    return {id:remember(this.proposals,proposal,this.now(),24),expiresAt};
   }
 
   async settings(owner:string) {
@@ -289,13 +319,13 @@ export class PlaceAssociations {
       if(p.expiresAt<=this.now() || !p.guard()){this.proposals.delete(id);continue;}
       // A concurrent change can finish its store write before it advances the
       // independent cards. A settings refresh cannot discard those cards.
-      if(p.revision!==state.revision) continue;
+      if(p.revision!==state.revision || p.conversation) continue;
       proposals.push({id,label:p.label,description:p.description,kind:p.endpoint.kind,detail:p.detail,expiresAt:p.expiresAt});
     }
     return {protocol:1,revision:state.revision,entries,proposals};
   }
 
-  async control(owner:string,raw:unknown,paired:()=>boolean) {
+  async control(owner:string,raw:unknown,paired:()=>boolean,fromConversation=false) {
     const c=command.parse(raw);
     if(c.action==='forget'){
       const before=await this.store.state(owner);
@@ -307,7 +337,7 @@ export class PlaceAssociations {
         p=>!!display && purposeKey(p.label)!==purpose && p.point!==display.point);
     }else{
       const p=this.proposals.get(c.proposal);
-      if(!p || p.owner!==owner || p.revision!==c.revision) throw denied();
+      if(!p || !!p.conversation!==fromConversation || p.owner!==owner || p.revision!==c.revision) throw denied();
       const allowed=()=>paired() && this.proposals.get(c.proposal)===p && this.now()<p.expiresAt && p.guard();
       if(!allowed()) throw denied();
       const entries=(await this.store.state(owner)).entries;
@@ -375,9 +405,9 @@ export class PlaceAssociations {
       if(!dead) break;
       state=await this.change(owner,state.revision,{action:'retire',id:dead.id,version:dead.version});
     }
-    for(const map of [this.proposals,this.handles,this.reads]) for(const [key,value] of map) if(value.expiresAt<=this.now()) map.delete(key);
+    for(const map of [this.proposals,this.handles,this.reads,this.entryRefs]) for(const [key,value] of map) if(value.expiresAt<=this.now()) map.delete(key);
   }
-  close(){this.proposals.clear();this.handles.clear();this.reads.clear();this.store.close();}
+  close(){this.entryRefs.clear();this.proposals.clear();this.handles.clear();this.reads.clear();this.store.close();}
 }
 
 export const placeTraversal:TraversalProvider<FactorSources>={

@@ -238,9 +238,9 @@ Reading history makes no new provider request. [Storage, access and deletion](pr
 
 ## Remember a place for a particular purpose
 
-You can ask about a place once without saving it. On a paired companion and Mac that offer **Sharing settings → Places for Dot**, ask through the companion or glasses to remember a specific designation. For example, “Next time we meet at the exhibition, use the north entrance.” Open **Places for Dot** and review the suggestion, its purpose and the location or dated plan. Confirm only the designation you mean. A suggestion expires after five minutes.
+Talk to Dot as usual. A question about today’s meeting place needs no setup. If Dot asks, “Use the south entrance next time?” and you reply, “Yes, same place next time,” that reply can save the designation. You can also tell Dot to change the meeting entrance or forget it. A correction applies to the specified entrance. The other places you use keep their own meanings.
 
-Use **Save as a new place** for a distinct purpose. To change an existing designation, select it and choose **Replace with this suggestion**. Choose **Keep both for the same purpose** only when both sources actually apply. The same name can describe different entrances. You can inspect or forget each designation separately.
+On a compatible paired companion, Dot Link can match your reply to the question you were answering. If you want to see the proposed change first, its details can appear in the conversation with one action. You can also inspect saved places under **Sharing settings → Places for Dot**. A chat without a verified link to the paired participant can still use the place for that conversation. Its messages alone cannot change the Mac’s saved designations.
 
 An independently specified point stays until you change or forget it or remove its owner pairing. A designated plan depends on access to the original plan. A link to a saved place follows your corrections to that place. Forgetting a designation stops future local use and leaves past replies available to read. A fresh designation and confirmation are required to remember it again. Your Mac cannot erase a conversation or memory already held by the external Dot.
 
