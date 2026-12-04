@@ -198,6 +198,33 @@ standing instructions. Only `operate_switchbot_device` sends a
 command. An accepted request and a later observed device state are separate
 results. No physical action follows automatically from receiving an event.
 
+Use `get_saved_home_devices` when the owner refers to a room or a device they
+previously designated. Search for the relevant room or purpose. A match gives
+the owner's confirmed assignment, date and version-bound response context.
+An unavailable device can still have a confirmed assignment. Its current
+reading is unknown. If several match, identify which one the owner means.
+For an available device, use its current `device_ref` with
+`get_switchbot_context` to retrieve measurements only from the selected
+device. Include the assignment and observation receipts that informed the
+answer. A sensor reading cannot establish who is in the room.
+
+For a clear ongoing assignment, correction or forget request in the current
+authenticated typed or spoken turn, use `propose_home_designation` with the
+owner's original words. If future use is unclear, prepare a short confirmation,
+deliver the returned offer in the conversation, and use
+`respond_to_home_designation` with the actual next answer. A one-off use
+needs no proposal. Only an explicit fallback in the authenticated companion
+conversation can present a separate confirmation. A declined designation
+needs a fresh owner request.
+
+An operation on a designated device needs its own applicable owner instruction.
+Keep the original device reference, command, parameter and operation intent
+across retries. The source rechecks the active designation version, current
+provider inventory and the authenticated instruction before sending.
+If the current host cannot establish that instruction, a saved designation
+alone cannot authorize dispatch. Report the provider's response and, when
+available, any subsequent observation as separate facts.
+
 ## Shared decision-factor contract
 
 Start from the human decision: external environment, personal state, intent and

@@ -56,6 +56,23 @@ An operation already sent can still take effect, and earlier conversations can
 retain information already shared. Replacing or removing the credentials ends
 the old grant.
 
+If you explicitly remember a Home device for a room, the Mac encrypts your
+room label, description, device name at confirmation and provider-specific
+device identity in the Home source's local store. Dot receives a short-lived
+device reference. Each lookup checks the same paired owner, account and
+uninterrupted sharing grant. Two devices with identical display names keep
+separate identities. The assignment records where you told Dot the device
+belonged. A new reading describes the sensor, and does not locate any person
+or pet.
+
+Correcting a designation immediately invalidates evidence for its old version.
+Forgetting one removes that assignment from future lookup. Ending its source
+grant blocks reuse immediately and local maintenance retires the encrypted
+entry. The new grant after sharing is turned on requires a new owner designation.
+Earlier messages already delivered remain governed by the conversation and
+service where you received them. Saving or changing an assignment sends no
+device command.
+
 ## Optional Polar health context
 
 Health sharing starts off. In **Healthcare settings** on the Mac, each user registers

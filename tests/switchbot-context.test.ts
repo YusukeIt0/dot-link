@@ -379,16 +379,34 @@ test('a saved operation checks the current designation at dispatch and preserves
   const ready=new Promise<void>(done=>{started=done;});
   const provider=f.provider as {command:(device:SwitchBotDevice,command:string,parameter?:string,beforeSend?:()=>void)=>Promise<void>};
   provider.command=async (_device,_command,_parameter,beforeSend)=>{started();await gate;beforeSend!();posted++;};
-  const args={device_ref:bound.device_ref,command:'turnOn'};
-  const first=f.context.operate(args);
+  const request={kind:'current_request',utterance_id:randomUUID(),owner_text:'Open the study curtain.'};
+  const args={device_ref:bound.device_ref,command:'turnOn',operation_intent:request};
+  const authority=()=>()=>true;
+  await assert.rejects(f.context.operate({device_ref:bound.device_ref,command:'turnOn'},authority),{reason:'switchbot_operation_intent_unavailable'});
+  const first=f.context.operate(args,authority);
   await ready;
-  const retry=f.context.operate(args);
+  const retry=f.context.operate(args,authority);
   valid=false;release();
   await assert.rejects(first,{reason:'switchbot_reference_expired'});
   await assert.rejects(retry,{reason:'switchbot_reference_expired'});
   assert.equal(posted,0);
   const next=await f.context.resolveDesignation(owner,target.binding,()=>true);
   provider.command=async (_device,_command,_parameter,beforeSend)=>{beforeSend!();posted++;throw new Error('Synthetic lost acknowledgement');};
-  for(let i=0;i<2;i++) await assert.rejects(f.context.operate({device_ref:next.device_ref,command:'turnOn'}),{reason:'switchbot_command_uncertain'});
+  for(let i=0;i<2;i++) await assert.rejects(f.context.operate({...args,device_ref:next.device_ref},authority),{reason:'switchbot_command_uncertain'});
   assert.equal(posted,1);
+});
+
+test('a changed instruction stops only the bound command before its network dispatch',async t=>{
+  const f=fixture(t); await f.control(true,true);
+  const stable=await f.context.bindDesignation(owner,(await f.catalog()).devices![1].device_ref);
+  const bound=await f.context.resolveDesignation(owner,stable.binding,()=>true);
+  let current=true,posted=0,start!:()=>void,release!:()=>void;
+  const started=new Promise<void>(r=>{start=r}),gate=new Promise<void>(r=>{release=r});
+  const provider=f.provider as {command:(device:SwitchBotDevice,command:string,parameter?:string,beforeSend?:()=>void)=>Promise<void>};
+  provider.command=async(_device,_command,_parameter,beforeSend)=>{start();await gate;beforeSend!();posted++;};
+  const intent={kind:'standing_instruction',utterance_id:randomUUID(),owner_text:'While I am here, open only the study curtain when I ask.'};
+  const operation=f.context.operate({device_ref:bound.device_ref,command:'turnOn',operation_intent:intent},()=>()=>current);
+  await started;current=false;release();
+  await assert.rejects(operation,{reason:'switchbot_operation_intent_unavailable'});
+  assert.equal(posted,0);
 });

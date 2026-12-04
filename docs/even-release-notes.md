@@ -6,6 +6,8 @@ Even Hub accepts at most 500 characters of change notes, including the review no
 
 ## Pending release
 
+- Tell Dot which linked Home device to use for a room. You can ask for a reading, correct the room after a move, or forget the assignment in the paired conversation.
+
 - Delete a selected conversation from your Mac in the paired companion. Saved places and your ChatGPT conversation are managed separately.
 
 - Added **Places for Dot** to review, correct or forget a place you asked Dot to remember on a compatible Mac.

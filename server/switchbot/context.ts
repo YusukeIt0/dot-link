@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { ChangeSignal } from '../changes.ts';
 import { ToolRejection } from '../tool-response.ts';
 import { SwitchBotProvider, SwitchBotProviderError, type SwitchBotCredentials, type SwitchBotDevice } from './provider.ts';
-import { operationArguments, readArguments } from './tools.ts';
+import { operationArguments, readArguments, type SwitchBotOperationIntent } from './tools.ts';
 
 const ownerId = z.string().regex(/^[a-f0-9]{64}$/);
 const consentSchema = z.discriminatedUnion('enabled', [
@@ -29,7 +29,7 @@ export const validateSwitchBotBinding = (value:unknown) => binding.parse(value);
 type Receipt = {owner: string; expires: number; lease: Lease; sourceGuard?: () => boolean};
 type DeviceRead = Receipt & {
   device: SwitchBotDevice;
-  attempt?: {command: string; parameter?: string; result: Promise<OperationResult>};
+  attempt?: {command: string; parameter?: string; intent?: string; result: Promise<OperationResult>};
 };
 type OperationResult = {
   status: 'accepted'; physical_execution: 'unverified';
@@ -138,7 +138,7 @@ export class SwitchBotContext {
   }
   private current(lease: Lease) {
     return lease.operations && this.consent === lease && !this.closed && this.storageAvailable &&
-      this.options.generation() === lease.generation && this.options.ownerAuthorized(lease.owner);
+      this.options.generation() === lease.generation && this.options.ownerAuthorized(lease.owner) && !this.options.ownerRevoked?.(lease.owner);
   }
   private check(lease: Lease) {
     if (!this.current(lease)) throw unavailable();
@@ -359,29 +359,36 @@ export class SwitchBotContext {
         retrieved_at: new Date(this.now()).toISOString(), response_context: this.registerReceipt(lease)};
     } catch (error) { this.providerError(error, lease); }
   }
-  async operate(raw: unknown) {
+  async operate(raw: unknown, authority?:(owner:string,intent:SwitchBotOperationIntent)=>()=>boolean) {
     const p = operationArguments.safeParse(raw);
     if (!p.success) throw invalid();
-    const {device_ref, command, parameter} = p.data;
+    const {device_ref, command, parameter,operation_intent} = p.data;
     const lease = this.lease();
     const read = this.deviceRef(device_ref, lease);
+    const acceptIntent = operation_intent && authority ? authority(lease.owner,operation_intent) : undefined;
+    const checkIntent = () => {
+      if ((read.sourceGuard || operation_intent) && !acceptIntent?.())
+        throw new ToolRejection('switchbot_operation_intent_unavailable','This Home operation needs a current applicable owner request or standing instruction.');
+    };
+    checkIntent();
+    const intentId = operation_intent && JSON.stringify([operation_intent.kind,operation_intent.utterance_id]);
     if (read.attempt) {
-      if (read.attempt.command !== command || read.attempt.parameter !== parameter) {
+      if (read.attempt.command !== command || read.attempt.parameter !== parameter || read.attempt.intent !== intentId) {
         throw new ToolRejection('switchbot_operation_conflict', 'This reference already identifies a different operation.');
       }
       await this.client(lease);
       this.check(lease);
-      this.deviceRef(device_ref, lease);
+      this.deviceRef(device_ref, lease); checkIntent();
       return read.attempt.result;
     }
     if (!read.device.operations.some(item => item.command === command)) {
       throw new ToolRejection('switchbot_unsupported', messages.SWITCHBOT_UNSUPPORTED);
     }
-    const result = this.dispatch(lease, device_ref, read.device, command, parameter);
-    read.attempt = {command, parameter, result};
+    const result = this.dispatch(lease, device_ref, read.device, command, parameter, checkIntent);
+    read.attempt = {command, parameter, intent:intentId, result};
     return result;
   }
-  private async dispatch(lease: Lease, ref: string, device: SwitchBotDevice, command: string, parameter?: string): Promise<OperationResult> {
+  private async dispatch(lease: Lease, ref: string, device: SwitchBotDevice, command: string, parameter: string|undefined,checkIntent:()=>void): Promise<OperationResult> {
     let sent = false;
     try {
       const client = await this.client(lease);
@@ -392,10 +399,12 @@ export class SwitchBotContext {
       const currentDevice = this.matching(inventory,device);
       if ((!reference.sourceGuard && currentDevice.name !== device.name) ||
           !currentDevice.operations.some(op => op.command === command)) throw stale();
+      checkIntent();
       sent = true;
       await client.command(currentDevice, command, parameter, () => {
         this.check(lease);
         this.deviceRef(ref, lease);
+        checkIntent();
       });
       this.check(lease);
       return {status: 'accepted', physical_execution: 'unverified', response_context: this.registerReceipt(lease,reference.sourceGuard)};

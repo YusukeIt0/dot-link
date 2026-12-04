@@ -3,6 +3,7 @@ import {decisionFactorTool} from '../context-guidance.ts';
 import {ChangeSignal} from '../changes.ts';
 import {ToolRejection} from '../tool-response.ts';
 import type {HomeDesignations} from './designations.ts';
+import type {SwitchBotOperationIntent} from './tools.ts';
 
 interface Turn {owner:string; createdAt:number; text:string}
 interface Conversation {
@@ -143,7 +144,7 @@ export class HomeDesignationConversation {
     const offer=original.offer;
     const authenticated=()=>this.bridge.matchesDesignationReply({owner:original.owner,questionId:original.questionId,
       offer,answerId:answer_id,answerText:answer_text});
-    if(!authenticated()) throw denied();
+    if(!authenticated() || this.answered.has(answer_id)) throw denied();
     this.answered.set(answer_id,original.expires);
     if(decision==='unclear') return {status:'unconfirmed'};
     if(decision==='decline') {
@@ -157,6 +158,16 @@ export class HomeDesignationConversation {
     return result;
   }
 
+  /** Dot judges the actual instruction and its conditions. A saved room
+   * supplies identity only; the source checks this turn again before dispatch. */
+  operationGuard(owner:string,intent:SwitchBotOperationIntent) {
+    const turn=this.bridge.authenticatedDesignationTurn(intent.utterance_id,true);
+    if(turn?.owner!==owner || turn.text!==intent.owner_text) return ()=>false;
+    return ()=>{
+      const current=this.bridge.authenticatedDesignationTurn(intent.utterance_id,true);
+      return current?.owner===owner && current.createdAt===turn.createdAt && current.text===intent.owner_text;
+    };
+  }
   responseContext(id:string) { return this.home.responseContext(id); }
 
   fallback(owner:string) {

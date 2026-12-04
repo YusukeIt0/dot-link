@@ -130,3 +130,38 @@ test('confirmed room identity is independent of current inventory and measuremen
   assert.equal((await f.lookup('Study east')).matches.length,1);
   await assert.rejects(f.chat.propose({...correction,...f.save(1,'Study west'),intent:'explicit_instruction'}));
 });
+
+test('an operation uses a separate authenticated instruction, and replacement of that turn invalidates the proof',async t=>{
+  const f=await fixture(t);
+  const order=f.utter('Open the study curtain now.');
+  const intent={kind:'current_request' as const,utterance_id:order.utterance_id,owner_text:order.instruction_text};
+  const guard=f.chat.operationGuard(alice,intent);
+  assert.equal(guard(),true);
+  assert.equal(f.chat.operationGuard(bob,intent)(),false);
+  assert.equal(f.chat.operationGuard(alice,{...intent,owner_text:'A different command'})(),false);
+  f.utter('Stop. Leave it alone.');
+  assert.equal(guard(),false);
+});
+
+test('an unclear answer cannot be relabelled as consent or switch to automatic fallback',async t=>{
+  const f=await fixture(t),start=f.utter('The hall meter is there for today.'),offer='Use it for the study in future?';
+  const p=await f.chat.propose({...start,...f.save(0,'Study'),intent:'ask',offer});
+  assert.ok('proposal' in p); f.show(start.utterance_id,offer);
+  const unsure=f.utter('I am not sure.');
+  const response={proposal:p.proposal,answer_id:unsure.utterance_id,answer_text:unsure.instruction_text};
+  assert.equal((await f.chat.respond({...response,decision:'unclear'})).status,'unconfirmed');
+  await assert.rejects(f.chat.respond({...response,decision:'accept'}));
+  await assert.rejects(f.chat.propose({...unsure,...f.save(0,'Study'),intent:'paired_fallback'}));
+  assert.deepEqual(f.chat.fallback(alice),[]);
+  assert.equal((await f.store.state(alice)).entries.length,0);
+});
+
+test('a superseded explicit instruction cannot overwrite a subsequent owner turn',async t=>{
+  const f=await fixture(t),first=f.utter('Remember the hall meter for the study.');
+  const newest=f.utter('Use the garden meter for the study instead.');
+  await f.chat.propose({...newest,...f.save(1,'Study'),intent:'explicit_instruction'});
+  await assert.rejects(f.chat.propose({...first,...f.save(0,'Study'),intent:'explicit_instruction'}));
+  assert.equal((await f.store.state(alice)).entries.length,1);
+  const current=(await f.lookup('Study')).matches[0];
+  assert.equal((await f.source.read({device_ref:current.device!.device_ref})).state?.temperature,21);
+});
