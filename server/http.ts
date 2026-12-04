@@ -5,6 +5,8 @@ import { HealthContext, healthEvent, healthTool, healthResponseTool } from './he
 import { decisionFactorResponse, isDecisionFactorTool, type DecisionFactorTool } from './context-guidance.ts';
 import { discoverRelationships, relationshipTool, type RelationshipMapping } from './relationships/discovery.ts';
 import { forecastRelationships, locationRelationships } from './relationships/registration.ts';
+import { archiveTraversal } from './relationships/archive-traversal.ts';
+import { readRelatedContext, traversalTool, type TraversalProvider } from './relationships/traversal.ts';
 import { WeatherContext, weatherContextTool } from './weather/context.ts';
 import { createServer, type IncomingMessage } from 'node:http';
 import { timingSafeEqual, randomUUID } from 'node:crypto';
@@ -58,6 +60,7 @@ export interface FactorRegistration {
   relationships?: readonly RelationshipMapping<FactorSources>[];
   /** Source-owned guards recheck the original owner, consent and generation at commit and recall. */
   resolveReceipt?: (sources: FactorSources, id: string) => RegisteredReceipt | undefined;
+  traversal?: (sources: FactorSources) => TraversalProvider<FactorSources> | undefined;
 }
 const hasRelationshipReader = (factors: readonly FactorRegistration[]) =>
   factors.some(factor => factor.relationships?.some(mapping => mapping.version === 1));
@@ -65,9 +68,17 @@ const hasRelationshipReader = (factors: readonly FactorRegistration[]) =>
 export function registerDecisionFactor<T extends DecisionFactorTool>(
   tool: T, bind: FactorRegistration['bind'], relationships?: FactorRegistration['relationships'],
   resolveReceipt?: FactorRegistration['resolveReceipt'],
+  traversal?: FactorRegistration['traversal'],
 ) {
   if (!isDecisionFactorTool(tool)) throw new Error('Register a reader using decisionFactorTool()');
-  return {tool, bind, relationships, resolveReceipt};
+  return {tool, bind, relationships, resolveReceipt, traversal};
+}
+
+function traversalProviders(available: readonly FactorRegistration[], sources: FactorSources) {
+  return available.flatMap(factor => {
+    const provider = factor.traversal?.(sources);
+    return provider?.version === 1 ? [provider] : [];
+  });
 }
 
 function registeredReceipt(factors: readonly FactorRegistration[], sources: FactorSources, name: string, id: string) {
@@ -101,7 +112,7 @@ export const decisionFactorReaders = [
     if (location || polar || archives) return args => readFactorHistory(args, {
       location, polar, weather: archives?.reader('weather'), mobility: archives?.reader('mobility'),
     });
-  }),
+  }, undefined, undefined, ({archives}) => archives && archiveTraversal),
 ] as const satisfies readonly FactorRegistration[];
 
 export async function rpc(bridge: Bridge, raw: unknown, notifications?: NotificationInbox, locations?: LocationContext, history?: HistoryReader, weather?: WeatherContext, activation?: SharingActivation | SharingActivation[], health?: HealthContext, archives?: EnvironmentHistory, switchbot?: SwitchBotContext, factors: readonly FactorRegistration[] = decisionFactorReaders): Promise<unknown> {
@@ -156,6 +167,7 @@ export async function rpc(bridge: Bridge, raw: unknown, notifications?: Notifica
         result = {tools: [
           ...available.map(factor => factor.tool),
           ...(hasRelationshipReader(available) ? [relationshipTool] : []),
+          ...(traversalProviders(available, sources).length ? [traversalTool] : []),
           ...controls.filter(control => control.available).map(({tool}) => bridge?.routing &&
             ['send_message_to_g2','reply_to_g2','announce_notification_to_g2','respond_to_context','respond_to_location','respond_to_health','respond_to_history'].includes(tool.name)
             ? {...tool,description:tool.description + ' ' + routingGuidance} : tool),
@@ -167,6 +179,13 @@ export async function rpc(bridge: Bridge, raw: unknown, notifications?: Notifica
         const parsedCall = z.object({ name: z.string().min(1), arguments: z.unknown().optional() }).safeParse(params);
         if (!parsedCall.success) throw new ToolRejection('invalid_arguments', 'Specify a tool name from tools/list.');
         const { name, arguments: args } = parsedCall.data;
+        if (name === traversalTool.name) {
+          return {jsonrpc: '2.0', id, ...await decisionFactorResponse(() => {
+            const providers = traversalProviders(factors.filter(factor => factor.traversal && factor.bind(sources)), sources);
+            if (!providers.length) throw new ToolRejection('tool_unavailable', 'No related evidence reader is available.');
+            return readRelatedContext(args, providers, sources);
+          })};
+        }
         if (name === relationshipTool.name) {
           return {jsonrpc: '2.0', id, ...await toolResponse(() => {
             const available = factors.filter(factor => factor.bind(sources));

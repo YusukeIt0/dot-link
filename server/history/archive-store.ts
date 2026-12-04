@@ -236,6 +236,13 @@ export class HistoryArchiveStore {
     return true;
   }
 
+  record(id: string): ArchiveRecord | undefined {
+    const row = this.sql('SELECT n,token,body FROM entries WHERE token=?').get(this.tag('id', id)) as Row | undefined;
+    if (!row) return;
+    const value = this.openRow(row);
+    if ('record' in value && value.record.id === id && this.now() < value.record.expiresAtMs) return value.record;
+  }
+
   /** Enrich an already admitted record without renewing its grant or changing
    * its clocks or indexes. Delayed geography cannot recreate an expired fix. */
   updatePayload(id: string, edit: (record: Readonly<ArchiveRecord>) => unknown) {

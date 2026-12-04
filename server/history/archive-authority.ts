@@ -415,6 +415,9 @@ export class ArchiveAuthority {
     return this.withStore(lease, store => store.updatePayload(id, edit));
   }
   read(lease: ArchiveLease, query: ArchiveQuery) { return this.withStore(lease, store => store.read(query)); }
+  recordsById(lease: ArchiveLease, ids: readonly string[]) {
+    return this.withStore(lease, store => ids.map(id => store.record(id)));
+  }
 
   close() {
     if (this.closed) return;

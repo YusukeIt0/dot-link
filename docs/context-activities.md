@@ -42,6 +42,28 @@ about the place or the person. A result contains only capability descriptions.
 Use the chosen reader to obtain evidence, attribution, times and the receipts
 for a response. When the appropriate reader is already clear, call it directly.
 
+For a historical walking plan, select `mobility: ["endpoints"]` in
+`get_factor_history`. A retained plan with a requested destination can return a
+short-lived `plan_ref`. In `read_related_context`, use kind `archived_plan`
+and the relations `requested_destination`, then `forecast_at`. Specify the
+forecast validity window, the latest time by which the forecast had to be
+available on the Mac (`known_at`), and the weather fields that matter. A plan
+records a request. Its creation time cannot establish a journey or arrival time.
+
+This lookup can return archived forecast editions requested for the exact
+destination coordinates. A shared map label or weather cell cannot identify a
+meeting entrance. Compare provider issue time and local availability across
+eligible editions. Keep the same starting reference, path, window and fields
+when following a cursor. Partial coverage can leave a later edition or an
+alternative unresolved. An empty complete search means no matching retained
+forecast was found. The lookup makes no provider requests.
+
+The empty request to `read_related_context` describes the installed roots and
+directions. A request can follow up to four named relations. The relay bounds
+candidate and evidence volume and checks each contributing source before
+returning evidence. Use every contributing page's response mapping. After a
+relay restart or reference expiry, obtain a new authorized starting read.
+
 An explicit Weather read can also include a recent estimate of rain in nearby
 areas derived from NOAA. The model forecast and satellite grid carry separate
 source and time information. Use the area relevant to the person's plan. If
