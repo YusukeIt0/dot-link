@@ -270,7 +270,7 @@ el<HTMLSelectElement>('factor-history-period').onchange = event => {
   if (historyPeriods.includes(value)) void archiveSettings.change({action: 'period', period: value});
 };
 renderArchiveSettings();
-const places = bindPlaceAssociationPanel(command => command
+const places = bindPlaceAssociationPanel(document, text => confirm(text), command => command
   ? api('/api/place-associations', 'POST', JSON.stringify(command)) : api('/api/place-associations'));
 const weatherSharing = new WeatherSharing({
   target: () => session.token ? session.credentials?.origin ?? location.origin : undefined,

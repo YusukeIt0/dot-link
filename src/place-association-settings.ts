@@ -108,7 +108,7 @@ const caption = (p: Place) => {
   return [t('even.places_inactive'), new Date(p.confirmedAt).toLocaleString(getLanguage())].join(' · ');
 };
 
-export function bindPlaceAssociationPanel(request: Request) {
+export function bindPlaceAssociationPanel(document: Document, confirm: (text:string)=>boolean, request: Request) {
   const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
   const panel = element<HTMLDetailsElement>('place-panel');
   const sharing = element<HTMLDetailsElement>('location-settings');
@@ -125,8 +125,14 @@ export function bindPlaceAssociationPanel(request: Request) {
   function choices(select: HTMLSelectElement, items: Place[], prompt?: string) {
     const previous = select.value;
     select.replaceChildren();
-    if (prompt) select.add(new Option(prompt, ''));
-    for (const item of items) select.add(new Option(caption(item), item.id));
+    const options = items.map(item => ({caption:caption(item), value:item.id}));
+    if (prompt) options.unshift({caption:prompt, value:''});
+    for (const item of options) {
+      const option = document.createElement('option');
+      option.value = item.value;
+      option.textContent = item.caption;
+      select.append(option);
+    }
     if (items.some(item => item.id === previous)) select.value = previous;
   }
 
