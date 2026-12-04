@@ -10,6 +10,8 @@ import type {SwitchBotContext} from './context.ts';
 interface Turn {owner:string; createdAt:number; text:string}
 interface Conversation {
   authenticatedDesignationTurn:(id:string,latestOnly?:boolean)=>Turn|undefined;
+  claimDesignationDraft:(id:string,source:'place'|'home',draft:unknown,offer?:string)=>boolean;
+  answersDesignationOffer:(id:string)=>boolean;
   retainHomeOperationTurn:(id:string,ownerText:string)=>{owner:string;current:()=>boolean}|undefined;
   currentDesignationQuestion:(id:string,confirming?:boolean)=>{owner:string;createdAt:number}|undefined;
   matchesDesignationReply:(input:{owner:string;questionId:string;offer:string;answerId:string;answerText:string})=>boolean;
@@ -42,7 +44,7 @@ export const savedHomeDevicesTool=decisionFactorTool({
 });
 export const proposeHomeDesignationTool={
   name:'propose_home_designation',
-  description:'Use only for a current authenticated paired owner turn. Save, correct or forget an ongoing Home device assignment immediately only for a clear self-contained instruction to do exactly that; include the verbatim instruction_text and use explicit_instruction. For one-time use, do not save. When the future assignment is unclear, select ask with a short natural yes/no offer that names the room, device and future use or removal. Ask that exact offer as the next reply. Select paired_fallback only when an authenticated paired turn genuinely needs a separate one-tap companion confirmation. Do not send an ordinary offer or a declined offer to the companion. A bare yes belongs to respond_to_home_designation after that offer. A suggestion or assignment never authorizes a device command.',
+  description:'Use only for a current authenticated paired owner turn. Save, correct or forget an ongoing Home device assignment immediately only for a clear self-contained instruction to do exactly that; include the verbatim instruction_text and use explicit_instruction. For one-time use, do not save. When the future assignment is unclear, select ask with a short natural offer. Make the room, device and future use or removal clear in the exchange. Resolve an unclear target before preparing a change. Ask that exact offer as the next reply. Select paired_fallback only when an authenticated paired turn genuinely needs a separate one-tap companion confirmation. Do not send an ordinary offer or a declined offer to the companion. A bare yes belongs to respond_to_home_designation after that offer. A suggestion or assignment never authorizes a device command.',
   inputSchema:{type:'object',properties:{utterance_id:reference,instruction_text:string,intent:{enum:['explicit_instruction','ask','paired_fallback']},offer:string,
     action:{enum:['save','correct','forget']},room:string,description:string,device_ref:reference,designation_ref:reference},
     required:['utterance_id','instruction_text','intent','action'],additionalProperties:false},
@@ -69,6 +71,7 @@ type RetainedOperation = {turnId:string;owner:string;textHash:string;scope:strin
 
 type Result=Awaited<ReturnType<HomeDesignations['confirm']>>;
 type Applied={signature:string;expires:number;result:Promise<Result>};
+type HomeOffer=Awaited<ReturnType<HomeDesignations['prepare']>> & {offer?:string};
 type Offered={owner:string;questionId:string;intent:'ask'|'paired_fallback';offer?:string;expires:number};
 
 export class HomeDesignationConversation {
@@ -78,6 +81,7 @@ export class HomeDesignationConversation {
   private readonly soleOwner:(owner:string)=>boolean;
   private readonly now:()=>number;
   private readonly applied=new Map<string,Applied>();
+  private readonly proposalsByTurn=new Map<string,{expires:number;result:Promise<HomeOffer>}>();
   private readonly offered=new Map<string,Offered>();
   private readonly declined=new Map<string,number>();
   private readonly answered=new Map<string,number>();
@@ -118,24 +122,26 @@ export class HomeDesignationConversation {
     const instruction={id:utterance_id,owner:turn.owner,createdAt:turn.createdAt,current};
     this.prune();
     if(this.declined.has(utterance_id) || this.answered.has(utterance_id)) throw denied();
+    if((intent==='ask' && !offer) || (latest && offer)) throw invalid();
+    if(latest && this.bridge.answersDesignationOffer(utterance_id)) throw denied();
+    if(!this.bridge.claimDesignationDraft(utterance_id,'home',p.data,intent==='ask'?offer:undefined)) throw denied();
     if(intent==='ask' || intent==='paired_fallback') {
-      if (intent==='ask' && !offer) throw invalid();
-      const card=await this.home.prepare(command,instruction);
-      if(!current()) throw denied();
-      const previous=this.offered.get(card.proposal);
-      if(previous && (previous.offer!==offer || previous.intent!==intent)) throw denied();
-      this.offered.set(card.proposal,{owner:turn.owner,questionId:utterance_id,intent,offer,expires:card.expiresAt});
-      if(intent==='paired_fallback' && !previous) this.changes.emit();
-      return {...card,...(offer?{offer}:{})};
-    }
-    if(offer) throw invalid();
-    // Replies to an actual pending offer must resolve that offer; repeating
-    // the user's words as a self-contained instruction cannot change its scope.
-    for (const pending of this.offered.values()) {
-      if (pending.questionId===utterance_id) throw denied();
-      if (pending.intent==='ask' && pending.owner===turn.owner && pending.offer &&
-          this.bridge.matchesDesignationReply({owner:turn.owner,questionId:pending.questionId,offer:pending.offer,
-            answerId:utterance_id,answerText:instruction_text})) throw denied();
+      const existing=this.proposalsByTurn.get(utterance_id);
+      if(existing) {
+        const card=await existing.result;
+        if(!current() || !this.home.pending(turn.owner).some(p=>p.proposal===card.proposal && p.revision===card.revision)) throw denied();
+        return card;
+      }
+      if(this.proposalsByTurn.size>=96) throw denied();
+      const result=this.home.prepare(command,instruction).then(card=>{
+        if(!current()) throw denied();
+        this.offered.set(card.proposal,{owner:turn.owner,questionId:utterance_id,intent,offer,expires:card.expiresAt});
+        if(intent==='paired_fallback') this.changes.emit();
+        return {...card,...(offer?{offer}:{})};
+      });
+      this.proposalsByTurn.set(utterance_id,{expires:turn.createdAt+ttl,result});
+      try { return await result; }
+      catch(error) { this.proposalsByTurn.delete(utterance_id); throw error; }
     }
     const signature=JSON.stringify(command);
     const prior=this.applied.get(utterance_id);
@@ -249,6 +255,7 @@ export class HomeDesignationConversation {
 
   private prune() {
     const now=this.now();
+    for(const [id,turn] of this.proposalsByTurn) if(turn.expires<=now) this.proposalsByTurn.delete(id);
     for(const [id,turn] of this.applied) if(turn.expires<=now) this.applied.delete(id);
     for(const [id,item] of this.offered) if(item.expires<=now) this.offered.delete(id);
     for(const map of [this.declined,this.answered,this.oneOffOperations]) for(const [id,expires] of map) if(expires<=now) map.delete(id);

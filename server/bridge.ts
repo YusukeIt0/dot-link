@@ -113,7 +113,7 @@ export class Bridge {
   readonly changes = new ChangeSignal();
   // These proofs come only from the current paired input path. A restored
   // transcript can be read, but cannot authorize a new designation.
-  private readonly liveTurns = new Map<string,{owner:string; paired:()=>boolean; replyTo?:string; precedingTurn?:string; superseded:boolean}>();
+  private readonly liveTurns = new Map<string,{owner:string; paired:()=>boolean; replyTo?:string; precedingTurn?:string; superseded:boolean; designation?:{signature:string;offerHash?:string}}>();
   readonly routing?: DeliveryRouting;
   private state: State;
   private path: string;
@@ -268,22 +268,46 @@ export class Bridge {
     return current() ? {owner,current} : undefined;
   }
 
+  /** A paired turn has one immutable proposed change across sources. A reply to
+   * that offer may resolve it or start a new question, but cannot independently
+   * authorize a different change. Natural-language interpretation stays with Dot. */
+  claimDesignationDraft(id:string,source:'place'|'home',draft:unknown,offer?:string) {
+    const proof=this.liveTurns.get(id);
+    if(!proof || !this.authenticatedDesignationTurn(id,true)) return false;
+    const signature=createHash('sha256').update(JSON.stringify([source,draft,offer])).digest('hex');
+    if(proof.designation) return proof.designation.signature===signature;
+    proof.designation={signature,offerHash:offer && createHash('sha256').update(offer).digest('hex')};
+    return true;
+  }
+
+  answersDesignationOffer(id:string) {
+    const turn=this.authenticatedDesignationTurn(id,true), priorId=this.liveTurns.get(id)?.precedingTurn;
+    const offerHash=priorId && this.liveTurns.get(priorId)?.designation?.offerHash;
+    if(!turn || !priorId || !offerHash) return false;
+    const displayed=this.displayedDesignationReply(turn.owner,priorId,id,turn.text);
+    return !!displayed && createHash('sha256').update(displayed).digest('hex')===offerHash;
+  }
+
   /** Dot interprets the words. The bridge establishes who said them, what
    * reply was on screen and whether another turn has since intervened. */
   matchesDesignationReply(input:{owner:string;questionId:string;offer:string;answerId:string;answerText:string}) {
     const {owner,questionId,offer,answerId,answerText}=input;
+    return this.displayedDesignationReply(owner,questionId,answerId,answerText)===offer;
+  }
+
+  private displayedDesignationReply(owner:string,questionId:string,answerId:string,answerText:string) {
     const answer=this.authenticatedDesignationTurn(answerId,true);
     const origin=this.authenticatedDesignationTurn(questionId);
-    if (answer?.owner!==owner || origin?.owner!==owner || answer.text!==answerText || !answerText.trim()) return false;
+    if (answer?.owner!==owner || origin?.owner!==owner || answer.text!==answerText || !answerText.trim()) return;
     const turns=this.state.messages.filter(q=>q.device_owner===owner && q.recipient===this.deliveryRecipient());
-    if (turns.at(-1)?.id!==answerId || turns.at(-2)?.id!==questionId) return false;
+    if (turns.at(-1)?.id!==answerId || turns.at(-2)?.id!==questionId) return;
     const proof=this.liveTurns.get(answerId);
-    if(proof?.precedingTurn!==questionId) return false;
+    if(proof?.precedingTurn!==questionId) return;
     const parent=proof.replyTo;
     const original=turns.at(-2)!;
-    if (parent===questionId) return original.reply===offer && !this.historical(original);
+    if (parent===questionId) return !this.historical(original) ? original.reply : undefined;
     const followup=this.state.outbound.find(row=>'dot:'+row.message_id===parent && row.utterance_id===questionId && row.device_owner===owner);
-    return !!followup && followup.text===offer && !this.historical(followup);
+    return followup && !this.historical(followup) ? followup.text : undefined;
   }
 
   recentQuestion(receivedAt?: string) {

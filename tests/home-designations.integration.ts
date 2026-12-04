@@ -13,6 +13,7 @@ import { DeliveryRouting } from '../server/delivery-routing.ts';
 import { G2DeliveryAvailability } from '../server/g2-availability.ts';
 import { bridgeServer } from '../server/http.ts';
 import { PairingAuthority } from '../server/pairing-authority.ts';
+import { PlaceAssociations, validatePlace } from '../server/relationships/place-associations.ts';
 import { AssertionStore } from '../server/relationships/assertion-store.ts';
 import { SwitchBotContext } from '../server/switchbot/context.ts';
 import { HomeDesignations, validateHomeTarget } from '../server/switchbot/designations.ts';
@@ -68,17 +69,23 @@ async function household(t:TestContext, includeBlind=false) {
       if(includeBlind) deviceList.push({deviceId:'blind',deviceName:'Window blind',deviceType:'Curtain'});
       return Response.json({statusCode:100,body:{deviceList,infraredRemoteList:[]}});
     })});
-  const store=new AssertionStore(dir,{async create(){return {wrapped:'test',key:Buffer.from(secret)};},
-    async open(value){assert.equal(value,'test');return Buffer.from(secret);}},
+  const keys={async create(){return {wrapped:'test',key:Buffer.from(secret)};},
+    async open(value:string){assert.equal(value,'test');return Buffer.from(secret);}};
+  const store=new AssertionStore(dir,keys,
     {namespace:'home',validate:validateHomeTarget,ownerStatus:owner=>pairing.subjectStatus(owner),now:()=>now});
+  const placeStore=new AssertionStore(dir,keys,
+    {namespace:'places',validate:validatePlace,ownerStatus:owner=>pairing.subjectStatus(owner),now:()=>now});
+  const places=new PlaceAssociations(placeStore,undefined,(id,confirming)=>bridge.currentDesignationQuestion(id,confirming),
+    ()=>now,owner=>pairing.isSoleAuthorizedSubject(owner));
+  await places.maintain();
   const designations=new HomeDesignations(store,home,()=>now);
   t.after(async()=>{
     for(const server of servers.reverse()) { server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve())); }
-    designations.close();rmSync(dir,{recursive:true,force:true});
+    places.close();designations.close();rmSync(dir,{recursive:true,force:true});
   });
   const conversation=new HomeDesignationConversation(designations,bridge,owner=>pairing.isSoleAuthorizedSubject(owner),()=>now);
   const relay=await listen(bridgeServer(bridge,{device,mcp},undefined,undefined,undefined,undefined,undefined,undefined,undefined,
-    availability,home,undefined,undefined,conversation));
+    availability,home,undefined,places,conversation));
   const gateway=await listen(deviceServer({token:device,origin:relayOrigin,pairing,directory:dir,bridgeURL:relay,transcribe:async()=>''}));
   const rpc=async(method:string,params:unknown)=>{
     const res=await fetch(relay+'/mcp',{method:'POST',headers:{Authorization:'Bearer '+mcp,'Content-Type':'application/json'},
@@ -351,4 +358,39 @@ test('deleting an intervening question cannot make an old instruction or a reply
   assert.ok((await f.tool('respond_to_home_designation',{proposal:pending.proposal,answer_id:answer.utterance_id,
     answer_text:answer.instruction_text,decision:'accept'})).data?.reason);
   assert.deepEqual((await f.tool('get_saved_home_devices',{query:'Studio',utterance_id:answer.utterance_id})).matches,[]);
+});
+
+
+test('a displayed question can confirm a place or a Home device, never a second draft from the other source',async t=>{
+  for(const first of ['place','home']) {
+    const f=await household(t), [meter]=(await f.tool('get_switchbot_context')).devices;
+    const origin=await f.ask(first==='place'?'Today we meet at this entrance.':'Today I used this meter in the studio.');
+    const offer='Use that one next time?', reply=first==='place'?'Yes, the entrance at our meeting.':'Yes, that meter at our meeting entrance.';
+    const homeDraft={action:'save',room:'Studio',description:'The studio meter',device_ref:meter.device_ref};
+    const placeDraft={label:'meeting',description:'entrance',target:{kind:'point',latitude:10,longitude:20}};
+    const homeOffer=()=>f.tool('propose_home_designation',{...origin,...homeDraft,intent:'ask',offer});
+    const placeOffer=()=>f.tool('propose_place_association',{utterance_id:origin.utterance_id,...placeDraft,intent:{kind:'offer',text:offer}});
+    const original=await (first==='place'?placeOffer():homeOffer());
+    assert.ok(original.proposal);
+    if(first==='place') {
+      const reordered=await f.tool('propose_place_association',{
+        intent:{text:offer,kind:'offer'},target:{longitude:20,kind:'point',latitude:10},
+        description:placeDraft.description,label:placeDraft.label,utterance_id:origin.utterance_id});
+      assert.equal(reordered.proposal,original.proposal);
+    }
+    assert.ok((await (first==='home'?placeOffer():homeOffer())).data?.reason);
+    await f.reply(origin.utterance_id,offer);
+    const yes=await f.ask(reply,origin.utterance_id);
+    const competing=first==='place'
+      ?await f.tool('propose_home_designation',{...yes,...homeDraft,intent:'explicit_instruction'})
+      :await f.tool('propose_place_association',{...placeDraft,utterance_id:yes.utterance_id,intent:{kind:'instruction',text:reply}});
+    assert.ok(competing.data?.reason);
+    const result=first==='place'
+      ?await f.tool('resolve_place_reply',{proposal:original.proposal,utterance_id:yes.utterance_id,reply,choice:'accept'})
+      :await f.tool('respond_to_home_designation',{proposal:original.proposal,answer_id:yes.utterance_id,answer_text:reply,decision:'accept'});
+    assert.equal(result.status,'saved');
+    assert.equal((await f.tool('get_saved_home_devices',{query:'Studio'})).matches.length,first==='home'?1:0);
+    assert.equal((await f.tool('get_saved_places',{query:'meeting'})).matches.length,first==='place'?1:0);
+    assert.deepEqual(f.commands,[]);
+  }
 });

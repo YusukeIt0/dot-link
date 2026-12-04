@@ -36,7 +36,7 @@ type Display={label:string;description:string;detail:string};
 type Prepared={id:string;owner:string;origin:string;offer:string;expiresAt:number;action:'save'|'correct'|'alongside'|'forget';
   previous? : Display & {id:string;version:string;revision:string;kind:string;current:()=>boolean};fallback?:()=>boolean};
 type Result={status:string;proposal?:string;offer?:string};
-type TurnBridge=Pick<Bridge,'authenticatedDesignationTurn'|'matchesDesignationReply'|'currentDesignationQuestion'>;
+type TurnBridge=Pick<Bridge,'authenticatedDesignationTurn'|'claimDesignationDraft'|'answersDesignationOffer'|'matchesDesignationReply'|'currentDesignationQuestion'>;
 
 export class PlaceConversation {
   readonly changes=new ChangeSignal();
@@ -98,9 +98,11 @@ export class PlaceConversation {
     if(!requested) return this.places.propose(fields); // Compatible paired companion management.
     const origin=envelope.utterance_id, turn=this.bridge.authenticatedDesignationTurn(origin,true);
     if(!turn || !this.bridge.currentDesignationQuestion(origin)) return conversationOnly;
+    if(requested.kind==='instruction' && this.bridge.answersDesignationOffer(origin)) throw rejected();
     const expiresAt=turn.createdAt+300_000;
     const current=()=>this.bridge.authenticatedDesignationTurn(origin,requested.kind==='instruction')?.owner===turn.owner && this.now()<expiresAt;
-    return this.once(origin,raw,expiresAt,async()=>{
+    const draft={fields:requested.operation==='forget'?{utterance_id:origin}:this.places.parseSuggestion(fields),intent:requested};
+    return this.once(origin,draft,expiresAt,async()=>{
       if ((requested.operation==='save')===!!requested.designation_ref) throw rejected();
       const previous=requested.designation_ref ? await this.places.selectedDesignation(turn.owner,requested.designation_ref) : undefined;
       if(requested.designation_ref && !previous) throw rejected();
@@ -116,6 +118,7 @@ export class PlaceConversation {
           if(purpose===target || !turn.text.includes(purpose) || !turn.text.includes(target)) return conversationOnly;
         }
       }
+      if(!this.bridge.claimDesignationDraft(origin,'place',draft,requested.kind==='offer'?requested.text:undefined)) throw rejected();
       const card=requested.operation==='forget'?{id:randomUUID(),expiresAt}:await this.places.prepareForConversation(fields);
       if(!current() || previous && !previous.current()) throw rejected();
       const p:Prepared={id:card.id,owner:turn.owner,origin,offer:requested.text,expiresAt:card.expiresAt,

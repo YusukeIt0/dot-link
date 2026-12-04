@@ -247,6 +247,12 @@ export class PlaceAssociations {
     return {status:'awaiting_owner_confirmation',expires_at:new Date(card.expiresAt).toISOString()};
   }
 
+  parseSuggestion(raw:unknown) {
+    const parsed=suggestion.safeParse(raw);
+    if(!parsed.success) throw bad();
+    return parsed.data;
+  }
+
   prepareForConversation(raw:unknown) { return this.prepare(raw,true); }
 
   discardConversation(owner:string,id:string) {
@@ -259,9 +265,7 @@ export class PlaceAssociations {
     return {id,revision:p.revision,label:p.label,description:p.description,detail:p.detail,kind:p.endpoint.kind,expiresAt:p.expiresAt};
   }
   private async prepare(raw:unknown,conversation:boolean) {
-    const p=suggestion.safeParse(raw);
-    if(!p.success) throw bad();
-    const {utterance_id,label,description,target}=p.data;
+    const {utterance_id,label,description,target}=this.parseSuggestion(raw);
     const q=this.question(utterance_id);
     if (!q) throw denied();
     const {owner}=q;

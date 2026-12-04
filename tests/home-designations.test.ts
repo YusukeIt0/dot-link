@@ -34,10 +34,18 @@ async function fixture(t:TestContext,withOperations=false) {
   const home=new HomeDesignations(store,source,()=>now);
   const turns=new Map<string,{owner:string;createdAt:number;text:string}>(), order:string[]=[];
   let display:{id:string;offer:string}|undefined;
+  const drafts=new Map<string,string>();
   const bridge={
     authenticatedDesignationTurn:(id:string,latestOnly=false)=>{
       const turn=turns.get(id);
       return !turn || now-turn.createdAt>=300_000 || (latestOnly && order.at(-1)!==id)?undefined:turn;
+    },
+    answersDesignationOffer:(id:string)=>!!display && id===order.at(-1) && display.id===order.at(-2),
+    claimDesignationDraft:(id:string,source:string,draft:unknown)=>{
+      const signature=JSON.stringify([source,draft]);
+      const existing=drafts.get(id);
+      if(existing) return signature===existing;
+      drafts.set(id,signature);return true;
     },
     retainHomeOperationTurn:(id:string,ownerText:string)=>{
       const turn=turns.get(id),count=order.length;
