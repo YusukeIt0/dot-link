@@ -1921,3 +1921,134 @@ test('history withdrawal or remote deletion drops only the identified spoken and
   await app.advance(3000);
   assert.deepEqual(spoken.map(item => item.text), [first.reply]);
 });
+
+function placeSnapshot(app, rows = [], approval) {
+  const snapshot = app.snapshot(rows);
+  return {...snapshot, status: {...snapshot.status, placeAssociationProtocol: 1, placeConversationProtocol: 1},
+    ...(approval ? {placeApproval: approval} : {})};
+}
+
+test('a fallback choice stays on the paired phone conversation, without waking G2 or turning a gesture into approval', async t => {
+  const posted = [];
+  const app = await launch({nativePairing: deletionPairing(), language: 'en', nativeReadAloud: true, request(url, init) {
+    if (url.endsWith('/api/place-associations')) {
+      assert.equal(init.method, 'POST'); posted.push(JSON.parse(init.body));
+      return Promise.resolve({ok: true, status: 204});
+    }
+  }});
+  t.after(app.close);
+  const card = {id: 'a', revision: 'v', expiresAt: Date.now() + 60_000, kind: 'point', action: 'save',
+    label: 'Garden meeting', description: 'West side', detail: 'Blue door'};
+  assert.equal(app.element('place-approval').hidden, true);
+  await app.advance(30_000);
+  assert.equal(app.hidden(), true);
+  await app.deliver(placeSnapshot(app, [], card));
+  assert.equal(app.hidden(), true);
+  assert(!app.calls.some(([type]) => type === 'speech'));
+  assert.equal(app.element('place-approval').hidden, false);
+  assert.match(app.element('place-approval-prompt').textContent, /Blue door/);
+  await app.emit(singleTap);
+  assert.deepEqual(posted, []);
+  assert.equal(app.element('place-panel').open, undefined);
+  await app.element('place-approval-accept').click();
+  assert.deepEqual(posted, [{action: 'approve', proposal: 'a', revision: 'v'}]);
+  assert.equal(app.element('place-approval').hidden, true);
+  const legacy = await launch({language: 'en'});
+  t.after(legacy.close);
+  await legacy.deliver(placeSnapshot(legacy, [], card));
+  assert.equal(legacy.element('place-approval').hidden, true);
+});
+
+test('typed consent follows only the latest visible reply of this pairing and a lost response never rebinds the retry', async t => {
+  let fail = true;
+  const sent = [];
+  const app = await launch({nativePairing: deletionPairing(), language: 'en', skipInitialUpdate: true, request(url, init) {
+    if (url.endsWith('/api/utterances')) {
+      const body = JSON.parse(init.body);
+      sent.push(body);
+      if (fail) { fail = false; return Promise.reject(Error('Lost acknowledgement')); }
+      return Promise.resolve({ok: true, status: 200, json: async () => ({...body, status: 'accepted'})});
+    }
+  }});
+  t.after(app.close);
+  const initial = {id: crypto.randomUUID(), text: 'Which gate?', reply: 'Use the west gate next time?', status: 'replied',
+    createdAt: new Date(app.now()).toISOString()};
+  await app.deliver(placeSnapshot(app, [initial]));
+  const input = app.element('transcript');
+  input.value = 'Yes, there next time.'; input.oninput();
+  await app.element('send').click();
+  assert.equal(sent[0].reply_to, initial.id);
+  const other = {...initial, id: crypto.randomUUID(), createdAt: new Date(app.now() + 1).toISOString()};
+  await app.deliver(placeSnapshot(app, [initial, other]));
+  await app.element('send').click();
+  assert.equal(sent[0].id, sent[1].id);
+  assert.equal(sent[1].reply_to, undefined);
+});
+
+for (const variant of ['history navigation', 'notification', 'withdrawn reply', 'old relay', 'new reply while typing', 'browsing away and back while typing']) {
+  test('typed text omits conversation binding for ' + variant, async t => {
+    const sent = [];
+    const app = await launch({nativePairing: deletionPairing(), skipInitialUpdate: true, request(url, init) {
+      if (!url.endsWith('/api/utterances')) return;
+      const body = JSON.parse(init.body); sent.push(body);
+      return Promise.resolve({ok: true, status: 200, json: async () => ({...body, status: 'accepted'})});
+    }});
+    t.after(app.close);
+    const rows = [{...proactive(crypto.randomUUID()), createdAt: new Date(app.now()).toISOString()},
+      {...proactive(crypto.randomUUID()), createdAt: new Date(app.now() + 1).toISOString(),
+        ...(variant === 'notification' ? {kind: 'notification'} : {}), ...(variant === 'withdrawn reply' ? {historical_only: true} : {})}];
+    await app.deliver(variant === 'old relay' ? app.snapshot(rows) : placeSnapshot(app, rows));
+    if (variant === 'history navigation') app.element('previous').click();
+    const input = app.element('transcript'); input.value = 'Synthetic reply'; input.oninput();
+    if (variant === 'browsing away and back while typing') {
+      app.element('previous').click(); app.element('next').click();
+    }
+    if (variant === 'new reply while typing') {
+      await app.deliver(placeSnapshot(app, [...rows, {...proactive(crypto.randomUUID()), createdAt: new Date(app.now() + 2).toISOString()}]));
+    }
+    await app.element('send').click(); assert.equal(sent.length, 1);
+    assert.equal(sent[0].reply_to, undefined);
+  });
+}
+
+for (const changed of [true, false]) {
+  test('voice consent captures the visible reply before recording; intervening turn = ' + changed, async t => {
+    const sent = [];
+    let transcribed;
+    const app = await launch({nativePairing: deletionPairing(), skipInitialUpdate: true, request(url, init) {
+      if (url.endsWith('/api/transcribe')) return new Promise(resolve => {transcribed = resolve;});
+      if (!url.endsWith('/api/utterances')) return;
+      const body = JSON.parse(init.body); sent.push(body);
+      return Promise.resolve({ok: true, status: 200, json: async () => ({...body, status: 'accepted'})});
+    }});
+    t.after(app.close);
+    const question = {...proactive('dot:' + crypto.randomUUID()), createdAt: new Date(app.now()).toISOString()};
+    await app.deliver(placeSnapshot(app, [question]));
+    app.element('auto-send').checked = true;
+    await app.element('record').click();
+    await app.emit({audioEvent: {audioPcm: new Uint8Array(3200)}});
+    await app.element('record').click(); await flush();
+    if (changed) await app.deliver(placeSnapshot(app, [question,
+      {...proactive('dot:' + crypto.randomUUID()), createdAt: new Date(app.now() + 1).toISOString()}]));
+    transcribed({status: 200, ok: true, json: async () => ({text: 'Yes, there next time'})});
+    for (let i = 0; i < 100 && !sent.length; i++) await new Promise(resolve => setImmediate(resolve));
+    assert.equal(sent.length, 1); assert.equal(sent[0].reply_to, changed ? undefined : question.id);
+  });
+}
+
+test('a recovered outgoing ID never acquires the reply on screen after relaunch', async t => {
+  const owner = deletionPairing(), sent = [];
+  const app = await launch({nativePairing: owner, skipInitialUpdate: true, request(url, init) {
+    if (!url.endsWith('/api/utterances')) return;
+    const body = JSON.parse(init.body); sent.push(body);
+    return Promise.resolve({ok: true, status: 200, json: async () => ({...body, status: 'accepted'})});
+  }});
+  t.after(app.close);
+  const text = 'Same reply as before', prior = crypto.randomUUID();
+  const digest = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))).toString('hex');
+  app.saved.set('dot-pending:' + owner.origin, JSON.stringify({digest, id: prior}));
+  await app.deliver(placeSnapshot(app, [{...proactive(crypto.randomUUID()), createdAt: new Date(app.now()).toISOString()}]));
+  const input = app.element('transcript'); input.value = text; input.oninput();
+  await app.element('send').click();
+  assert.deepEqual(sent, [{id: prior, text}]);
+});
