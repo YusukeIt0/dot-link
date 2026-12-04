@@ -16,6 +16,7 @@ import {EnvironmentHistory} from '../server/history/environment-history.ts';
 import {WeatherService} from '../server/weather/service.ts';
 import {WeatherCache} from '../server/weather/cache.ts';
 import {Bridge} from '../server/bridge.ts';
+import {rpc} from '../server/http.ts';
 import {ContextResponder} from '../server/context-response.ts';
 import {rainFrame} from './fixtures/rain-rate.ts';
 import type {NearbyRainRead, RainRateService} from '../server/weather/rain-rate/service.ts';
@@ -52,6 +53,39 @@ test('weather consent is independent, default off, terms and current epochs are 
 test('specified places work with location off and never become current location',async t=>{
  const f=fixture(t);f.consent();const r=await f.weather.read(specified);assert.equal(r.mode,'specified');assert.equal(f.location.read().context,null);
  await assert.rejects(f.weather.read({mode:'current'}));await assert.rejects(f.weather.read({mode:'specified',place:{latitude:0,longitude:0}}));
+});
+
+test('only a current weather receipt can lead back to its still-current phone location', async t => {
+  const f = fixture(t);
+  const bridge = new Bridge(join(f.dir, 'bridge.json'), f.sender, []);
+  t.after(() => bridge.close());
+  const call = async (name: string, args: object) => {
+    const result = await rpc(bridge, {jsonrpc: '2.0', id: 1, method: 'tools/call', params: {name, arguments: args}},
+      undefined, f.location, undefined, f.weather) as any;
+    assert.equal(result.error, undefined);
+    return result.result.structuredContent;
+  };
+  const follow = (reference: string) => call('discover_related_context', {from: 'get_weather_context.weather_read_id', reference});
+  f.enable();
+  f.update();
+  f.consent();
+  const atPhone = await call('get_weather_context', {mode: 'current'});
+  const elsewhere = await call('get_weather_context', specified);
+  const denied = await follow(randomUUID());
+  const available = await follow(atPhone.weather_read_id);
+  assert.deepEqual(available.capabilities, [{from: 'get_weather_context.weather_read_id', relation: 'has_location_reader',
+    to: 'location.context', provenance: 'derived', reader: 'get_location_context'}]);
+  assert.deepEqual(await follow(elsewhere.weather_read_id), denied, 'specified weather never establishes a phone location');
+  assert.equal(f.calls(), 2, 'neither discovery path requests fresh weather');
+  f.update(11);
+  assert.deepEqual(await follow(atPhone.weather_read_id), denied);
+  const afterMove = await call('get_weather_context', {mode: 'current'});
+  assert.deepEqual(await follow(afterMove.weather_read_id), available);
+  f.consent(false);
+  assert.deepEqual(await follow(afterMove.weather_read_id), denied);
+  f.consent();
+  assert.deepEqual(await follow(afterMove.weather_read_id), denied, 'a new sharing grant cannot revive the earlier read');
+  assert.equal(f.calls(), 3);
 });
 
 test('weather archive captures only eligible acquisitions while specified and automatic current reads remain independent', async t => {
