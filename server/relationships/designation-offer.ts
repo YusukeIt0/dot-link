@@ -24,3 +24,14 @@ export function composeDesignationOffer(question:string,answerText?:string) {
   const text=answerText+'\n'+question;
   if(text.length<=8000) return text;
 }
+
+/** Dot interprets the requested change. Require separate verbatim grounds for
+ * the new target and the instruction, so an assent cannot stand in for both. */
+export function hasDesignationRedirectEvidence(answer:string,targetWords:string,instructionWords:string) {
+  if(!targetWords.trim() || !instructionWords.trim() ||
+      targetWords.includes(instructionWords) || instructionWords.includes(targetWords)) return false;
+  const targetAt=answer.indexOf(targetWords),instructionAt=answer.indexOf(instructionWords);
+  if(targetAt<0 || instructionAt<0) return false;
+  return answer.indexOf(targetWords,instructionAt+instructionWords.length)>=0 ||
+    answer.indexOf(instructionWords,targetAt+targetWords.length)>=0;
+}

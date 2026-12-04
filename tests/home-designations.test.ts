@@ -47,6 +47,9 @@ async function fixture(t:TestContext,withOperations=false) {
       if(existing) return signature===existing;
       drafts.set(id,signature);return true;
     },
+    releaseDesignationDraft:(id:string,source:string,draft:unknown)=>{
+      if(drafts.get(id)===JSON.stringify([source,draft])) drafts.delete(id);
+    },
     retainHomeOperationTurn:(id:string,ownerText:string)=>{
       const turn=turns.get(id),count=order.length;
       if(!turn || turn.text!==ownerText || order.at(-1)!==id || now-turn.createdAt>=300_000) return;
@@ -99,6 +102,34 @@ test('a normal confirmation is bound to the exact offer and next owner reply; it
   assert.equal((await f.chat.respond(response)).status,'saved');
   await assert.rejects(f.chat.respond(response));
   assert.equal((await f.store.state(alice)).entries.length,1);
+});
+
+test('redirecting a proposed correction updates the same assignment and retires its former evidence',async t=>{
+  const f=await fixture(t);
+  const start=f.utter('Use the hall meter for study temperature from now on.');
+  const original={...start,...f.save(0,'Study'),intent:'explicit_instruction'};
+  await assert.rejects(f.chat.propose({...original,device_ref:randomUUID()}));
+  assert.equal((await f.chat.propose(original)).status,'saved');
+  const before=(await f.store.state(alice)).entries[0];
+  const old=(await f.lookup('Study')).matches[0];
+  const receipt=f.chat.responseContext(old.response_context.arguments.factor_read_ids.get_saved_home_devices[0])!;
+  const ask=f.utter('Which meter should I use for the study?'),offer='Keep using the hall meter for study temperature?';
+  const proposed=await f.chat.propose({...ask,...f.save(0,'Study'),description:'Hall meter for study temperature',
+    action:'correct',designation_ref:old.designation_ref,intent:'ask',offer});
+  assert.ok('proposal' in proposed);
+  f.show(ask.utterance_id,offer);
+  const answer=f.utter('No, use the garden meter from now on.');
+  const result=await f.chat.respond({proposal:proposed.proposal,answer_id:answer.utterance_id,answer_text:answer.instruction_text,
+    decision:'redirect',replacement:{device_ref:f.refs[1],instruction_words:'from now on',target_words:'garden meter',purpose_words:'study temperature'}});
+  assert.equal(result.status,'corrected');
+  const after=(await f.store.state(alice)).entries;
+  assert.equal(after.length,1);
+  assert.equal(after[0].id,before.id);
+  assert.notEqual(after[0].version,before.version);
+  assert.equal(after[0].description,'study temperature · garden meter');
+  assert.equal(receipt.guard(),false);
+  assert.equal(receipt.recallAllowed(),false);
+  assert.deepEqual(f.commands,[]);
 });
 
 test('a declined normal offer cannot generate a later fallback from the same turn, and a fallback requires an explicit current paired choice',async t=>{

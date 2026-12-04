@@ -234,8 +234,13 @@ owner's original words. If future use is unclear, prepare a short confirmation,
 put any answer preceding the question in `answer_text`, send the returned offer unchanged through the appropriate responder, and use
 `respond_to_home_designation` with the actual next answer. A one-off use
 needs no proposal. Only an explicit fallback in the authenticated companion
-conversation can present a separate confirmation. A declined designation
-needs a fresh owner request.
+conversation can present a separate confirmation. If the same reply rejects
+the offered meter and designates a different one for future use, resolve it
+with `decision: "redirect"`, the new device's current reference and the owner's
+exact words identifying the device and requesting ongoing use. This preserves
+the original room. Include the original purpose's exact words when it is more
+specific than the room, omitting the rejected device's description. A refusal or a substitute just for today saves
+nothing. If several devices fit the owner's description, clarify which one.
 
 An operation on a designated device needs its own applicable owner instruction.
 Keep the original device reference, command, parameter and operation intent

@@ -22,6 +22,7 @@ export interface HomeOwnerInstruction {
   createdAt: number;
   current: () => boolean;
 }
+export type HomeRedirect = {device_ref:string; target_words:string; purpose_words?:string};
 type Entry = AssertionEntry<HomeTarget>;
 type Version = {id:string;version:string};
 type Selection = Version & {owner:string; expires:number; current:()=>boolean};
@@ -166,13 +167,28 @@ export class HomeDesignations {
 
   /** Called after a fresh authenticated confirmation, typically the next owner turn.
    * Recheck that exact turn and the original source through the encrypted-store commit. */
-  async confirm(owner:string,proposal:string,authenticated:()=>boolean,expectedRevision?:string) {
+  async confirm(owner:string,proposal:string,authenticated:()=>boolean,expectedRevision?:string,redirect?:HomeRedirect) {
     const p=this.proposals.get(proposal);
     if(!p || p.owner!==owner || (expectedRevision!==undefined && expectedRevision!==p.revision)) throw denied();
+    let replacementCurrent: (()=>boolean) | undefined;
     const allowed=()=>authenticated() && this.proposals.get(proposal)===p && this.now()<p.expiresAt &&
-      p.instruction.current() && p.sourceGuard();
+      p.instruction.current() && p.sourceGuard() && (replacementCurrent?.() ?? true);
     if(!allowed()) throw denied();
-    const change=p.change;
+    let change=p.change;
+    if(redirect) {
+      if(change.action!=='save' && change.action!=='correct') throw denied();
+      const purpose=redirect.purpose_words ?? change.label;
+      if(!change.description.includes(purpose) && !change.label.includes(purpose)) throw invalid();
+      // The old description may identify the rejected device, even if the two
+      // provider names are the same. Keep just the inherited use and new target.
+      const updated=description.safeParse(purpose+' · '+redirect.target_words);
+      if(!updated.success) throw invalid();
+      const replacement=await this.source.bindDesignation(owner,redirect.device_ref);
+      replacementCurrent=replacement.guard;
+      const previous=change.target.device, next=replacement.binding;
+      if(!allowed() || (previous.id===next.id && previous.kind===next.kind)) throw denied();
+      change={...change,description:updated.data,target:{device:next,name:replacement.name}};
+    }
     if(change.action==='save') {
       const snapshot=this.store.view(owner), requested=change.target.device;
       if(snapshot.revision!==p.revision) throw denied();

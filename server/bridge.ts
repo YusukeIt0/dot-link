@@ -274,10 +274,20 @@ export class Bridge {
   claimDesignationDraft(id:string,source:'place'|'home',draft:unknown,offer?:string) {
     const proof=this.liveTurns.get(id);
     if(!proof || !this.authenticatedDesignationTurn(id,true)) return false;
-    const signature=createHash('sha256').update(JSON.stringify([source,draft,offer])).digest('hex');
+    const signature=this.designationSignature(source,draft,offer);
     if(proof.designation) return proof.designation.signature===signature;
     proof.designation={signature,offerHash:offer && createHash('sha256').update(offer).digest('hex')};
     return true;
+  }
+
+  /** A rejected preparation made no change. Release only its own reservation. */
+  releaseDesignationDraft(id:string,source:'place'|'home',draft:unknown,offer?:string) {
+    const proof=this.liveTurns.get(id);
+    if(proof?.designation?.signature===this.designationSignature(source,draft,offer)) delete proof.designation;
+  }
+
+  private designationSignature(source:'place'|'home',draft:unknown,offer?:string) {
+    return createHash('sha256').update(JSON.stringify([source,draft,offer])).digest('hex');
   }
 
   answersDesignationOffer(id:string) {
