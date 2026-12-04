@@ -1,9 +1,9 @@
-import { apiAddress, CHAT_HANDOFF_MEDIA_TYPE, ROUTING_DETAILS_MEDIA_TYPE, TERMINAL_SEND_FAILURE_MEDIA_TYPE, type RelayCredentials, type RelaySettings } from './relay-connection.ts';
+import { apiAddress, CHAT_HANDOFF_MEDIA_TYPE, CONVERSATION_HISTORY_MEDIA_TYPE, ROUTING_DETAILS_MEDIA_TYPE, TERMINAL_SEND_FAILURE_MEDIA_TYPE, type RelayCredentials, type RelaySettings } from './relay-connection.ts';
 import type { PairingInvite } from './relay-origin.ts';
 import { RelayResponseError } from './connection-failure.ts';
 import { RUNTIME_RECOVERY_PROTOCOL, RUNTIME_SUPERSEDED, runtimeGeneration, type RuntimeRecoveryRequest } from './runtime-recovery.ts';
 type Ownership = { stage: 'unknown' | 'legacy' } | { stage: 'claim'; expectedGeneration: number } | { stage: 'owned'; generation: number };
-const acceptMessages = `application/json, ${CHAT_HANDOFF_MEDIA_TYPE}`;
+const acceptMessages = `application/json, ${CHAT_HANDOFF_MEDIA_TYPE}, ${CONVERSATION_HISTORY_MEDIA_TYPE}`;
 const acceptSubmission = `${acceptMessages}, ${TERMINAL_SEND_FAILURE_MEDIA_TYPE}`;
 interface Options {
   appVersion?: string;
