@@ -10,7 +10,7 @@ const words=z.string().trim().min(1).max(4000);
 const common={operation:z.enum(['save','correct','alongside','forget']).default('save'), designation_ref:uuid.optional()};
 const intent=z.discriminatedUnion('kind',[
   z.object({kind:z.literal('offer'),text:words,...common}).strict(),
-  z.object({kind:z.literal('instruction'),text:words,...common}).strict(),
+  z.object({kind:z.literal('instruction'),text:words,purpose_words:words.optional(),target_words:words.optional(),...common}).strict(),
 ]);
 const answer=z.object({proposal:uuid,utterance_id:uuid,reply:words,
   choice:z.enum(['accept','decline','fallback'])}).strict();
@@ -19,6 +19,8 @@ const conversationOnly={status:'conversation_only'} as const;
 
 export const placeIntentSchema={type:'object',properties:{
   kind:{enum:['offer','instruction']},text:{type:'string',minLength:1,maxLength:4000},
+  purpose_words:{type:'string',description:'Words identifying the purpose in a standalone instruction, when its display label is paraphrased.'},
+  target_words:{type:'string',description:'Words identifying the chosen target in that instruction, when its display description is paraphrased.'},
   operation:{enum:['save','correct','alongside','forget']},designation_ref:{type:'string',format:'uuid'}},
   required:['kind','text'],additionalProperties:false};
 export const placeAnswerTool={
@@ -77,10 +79,11 @@ export class PlaceConversation {
         // assent must answer its original offer instead of creating a new one.
         if(requested.text!==turn.text) return conversationOnly;
         if(requested.operation==='forget'){
-          if(!previous || !turn.text.includes(previous.label)) return conversationOnly;
+          if(!previous || !turn.text.includes(requested.purpose_words??previous.label)) return conversationOnly;
         }else{
           const {label,description}=z.object({label:words,description:words}).parse(fields);
-          if(label===description || !turn.text.includes(label) || !turn.text.includes(description)) return conversationOnly;
+          const purpose=requested.purpose_words??label, target=requested.target_words??description;
+          if(purpose===target || !turn.text.includes(purpose) || !turn.text.includes(target)) return conversationOnly;
         }
       }
       const card=requested.operation==='forget'?{id:randomUUID(),expiresAt}:await this.places.prepareForConversation(fields);
