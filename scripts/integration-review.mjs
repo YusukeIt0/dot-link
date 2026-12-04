@@ -141,3 +141,11 @@ export function coverageCurrent(proof, readReceipt, prefixVerified=false) {
   }
   return digest(current)===proof.digest;
 }
+
+// Distinguish an oversized acceptance context from one that fits until the
+// integration file map and verified ranges are attached.
+export function reviewContextLimit(context) {
+  if (Buffer.byteLength(JSON.stringify(context))<=60_000) return;
+  const {integration,...evidence}=context;
+  return integration && Buffer.byteLength(JSON.stringify(evidence))<=60_000 ? 'integration_metadata' : 'evidence';
+}

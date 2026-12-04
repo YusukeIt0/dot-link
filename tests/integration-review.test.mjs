@@ -4,7 +4,7 @@ import {execFileSync} from 'node:child_process';
 import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {coverageCurrent,integrationInputs,integrationMarker,integrationReceipt,wantsIntegration} from '../scripts/integration-review.mjs';
+import {coverageCurrent,integrationInputs,integrationMarker,integrationReceipt,reviewContextLimit,wantsIntegration} from '../scripts/integration-review.mjs';
 
 function fixture(t) {
   const dir=mkdtempSync(join(tmpdir(),'dot-stack-'));
@@ -98,4 +98,12 @@ test('a nested receipt is current only while all the cited ranges are independen
   const changed=f.plan(f.b,f.head);
   assert.deepEqual(changed.coverage.segments.map(p=>p.pr),[1]);
   assert.ok(changed.manifest.residual.includes('other'));
+});
+
+test('context overflow names whether the evidence or appended integration metadata exceeded the byte budget',()=>{
+  const fits={evidence:'x'.repeat(59_970)};
+  assert.equal(reviewContextLimit(fits),undefined);
+  assert.equal(reviewContextLimit({...fits,integration:{map:'é'.repeat(25)}}),'integration_metadata');
+  assert.equal(reviewContextLimit({evidence:'x'.repeat(60_000),integration:{small:true}}),'evidence');
+  assert.equal(reviewContextLimit({evidence:'x'.repeat(60_000)}),'evidence');
 });

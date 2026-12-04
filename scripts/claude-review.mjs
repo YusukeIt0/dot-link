@@ -7,7 +7,7 @@ import {publicReviewDecision} from './review-quota.mjs';
 import {marker as watchMarker} from './check-pinned-runtimes.mjs';
 import {hash, reviewInput, acceptanceMarker, trustedUser, dependencyBot, gatherContext, validateAssessment, acceptanceBlockers, scopeRevision, reviewDiscussion, authenticateComments, commentRevisionQuery} from './review-evidence.mjs';
 
-import {integrationInputs, integrationReceipt, coverageCurrent, wantsIntegration} from './integration-review.mjs';
+import {integrationInputs, integrationReceipt, coverageCurrent, wantsIntegration, reviewContextLimit} from './integration-review.mjs';
 import {readIntegrationReceipt} from './integration-review-receipt.mjs';
 
 const repo = process.env.GITHUB_REPOSITORY;
@@ -347,7 +347,11 @@ if (mode === 'intake') {
     context = gatherContext(s, path => get(`${root}/${path}`), path =>
       JSON.parse(gh(['api', `${root}/${path}`, '--paginate', '--slurp'])).flat());
     if (integration) context.integration = {coverage:integration.coverage,manifest:integration.manifest};
-    if (Buffer.byteLength(JSON.stringify(context)) > 60_000) { output('limit_kind','evidence'); output('scope_limited', 'true'); process.exit(0); }
+    const contextLimit = reviewContextLimit(context);
+    if (contextLimit) {
+      output('limit_kind',contextLimit);
+      output('scope_limited','true'); process.exit(0);
+    }
   }
   // Recheck before writing input or starting the model.
   const fresh = snapshot();
@@ -378,6 +382,7 @@ if (mode === 'intake') {
   if (process.env.REVIEW_OUTCOME === 'success' && process.env.REVIEW_PREPARED === 'false' && process.env.REVIEW_SCOPE_LIMITED === 'true') {
     const explanation = {parent:'The main-to-target diff exceeds 500,000 bytes. Splitting only the child cannot reduce this input.',
       evidence:'The verification context exceeds 60,000 bytes. Narrow the current evidence scope.',
+      integration_metadata:'The evidence fits the 60,000-byte budget on its own. Adding the integration file map and authenticated review summaries exceeds it. Reduce the number of ranges or paths included in this integration.',
       integration:'The authenticated integration ranges or fresh inputs do not fit the review. See the preparation summary.'};
     body = `## dotsweeper review · Needs a smaller scope\n\n${explanation[process.env.REVIEW_LIMIT_KIND] ?? 'The main-to-target or verification context exceeds the review input limit.'} No assessment was completed. [Preparation summary](${runUrl})\n\n${help}`;
   } else if (process.env.REVIEW_OUTCOME !== 'success' || process.env.REVIEW_PREPARED === 'false') {
