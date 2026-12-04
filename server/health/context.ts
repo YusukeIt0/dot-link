@@ -403,7 +403,7 @@ export class HealthContext {
     const p=z.object({read_id:z.string().uuid(),disposition:z.enum(['silent','announce']),utterance_id:z.string().uuid().optional(),text:z.string().trim().min(1).max(1800).optional()}).strict().parse(raw);
     const allowed=this.responseGuard(p.read_id);
     if(!allowed())throw rejected();
-    const signature=JSON.stringify([p.disposition,p.utterance_id,p.text]);
+    const signature=createHash('sha256').update(JSON.stringify([p.disposition,p.utterance_id,p.text])).digest('hex');
     const prior=this.decisions.get(p.read_id);if(prior){if(prior.signature!==signature)throw rejected();if (!pendingChatHandoff(prior.result)) return prior.result;}
     if(p.disposition==='silent'){if(p.text||p.utterance_id)throw rejected();const result={disposition:'silent'};this.rememberDecision(p.read_id,signature,result);return result;}
     if(!p.text)throw rejected();

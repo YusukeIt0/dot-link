@@ -340,6 +340,17 @@ export class LocationContext {
     }
     this.scheduleContextEvent(); this.changes.emit();
   }
+  /** Drop the source's short-lived copy of a deleted announcement as well. */
+  forgetConversation(owner: string, reference: string) {
+    if (owner !== this.owner) return;
+    for (const [id, outcome] of this.outcomes) {
+      const delivery = outcome.result;
+      const messageId = delivery && typeof delivery === 'object' && 'message_id' in delivery
+        ? delivery.message_id : id;
+      if (outcome.utterance_id ? reference === 'question:' + outcome.utterance_id : reference === 'message:' + messageId)
+        this.outcomes.delete(id);
+    }
+  }
   private syncMobility(){this.mobility?.revalidate();}
   /** Both response routes serialize decisions for the same location owner. */
   withResponseLock<T>(action: () => Promise<T>) {

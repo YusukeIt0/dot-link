@@ -236,7 +236,7 @@ export function deviceServer(options: { token: string; origin: string; directory
         response.once('close', disconnected);
         try {
           const ownerRequired = path.startsWith('/api/location/') || ['/api/weather', '/api/health', '/api/switchbot', '/api/factor-history', '/api/place-associations', '/api/conversations/delete'].includes(path);
-          const runtimeRoute = ['/api/updates', '/api/g2-availability', '/api/place-associations', '/api/conversations/delete'].includes(path);
+          const runtimeRoute = ['/api/updates', '/api/messages', '/api/utterances', '/api/g2-availability', '/api/place-associations', '/api/conversations/delete'].includes(path);
           const locationOwner = (ownerRequired || runtimeRoute || ['/api/status','/api/utterances','/api/messages'].includes(path)) ? (legacy ? createHash('sha256').update(options.token).digest('hex') : options.pairing?.subject(credential, requestOrigin!)) : undefined;
           const runtime = !legacy && runtimeRoute && locationOwner ? createHash('sha256').update(credential).digest('hex') : undefined;
           const companionVersion = runtime && path === '/api/updates' ? requestedRoutingVersion(request.headers.accept) : undefined;

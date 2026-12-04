@@ -99,6 +99,12 @@ test('one unchanged context answers distinct questions independently after proac
   assert.equal(f.bridge.pending().utterances.length,0);
   assert.equal(f.bridge.outboundHistory().length,0);
   assert.deepEqual(f.context.read().recent_announcements,answers.map(a=>a.input.text));
+  const deleted = 'question:' + answers[0].input.utterance_id;
+  f.context.forgetConversation('b'.repeat(64), deleted);
+  assert.deepEqual(f.context.read().recent_announcements, answers.map(a => a.input.text));
+  f.context.forgetConversation(owner, deleted);
+  assert.deepEqual(f.context.read().recent_announcements, [answers[1].input.text]);
+
 });
 
 test('proactive decisions and linked answers remain independent in both concurrent queue orders', async t => {
