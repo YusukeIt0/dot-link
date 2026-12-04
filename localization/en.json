@@ -757,5 +757,11 @@
   "even.places_confirm_forget": "Forget this place on your Mac?\n\n{place}",
   "even.places_inactive": "The source is unavailable.",
   "even.places_expires": "Confirm by {time}.",
-  "even.places_choose_proposal": "Choose a suggestion"
+  "even.places_choose_proposal": "Choose a suggestion",
+  "even.conversation_delete": "Delete from this Mac",
+  "even.conversation_delete_question": "Delete this question, its answer and linked follow-ups from this Mac? Conversations and memories already in Dot are unaffected.\n\n{item}",
+  "even.conversation_delete_message": "Delete this message from this Mac? Conversations and memories already in Dot are unaffected.\n\n{item}",
+  "even.conversation_deleting": "Deleting from this Mac…",
+  "even.conversation_deleted": "Deleted from this Mac.",
+  "even.conversation_delete_failed": "Couldn’t confirm deletion. Check the Mac connection and review the conversation again."
 }

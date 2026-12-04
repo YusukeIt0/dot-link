@@ -757,5 +757,11 @@
   "even.places_confirm_forget": "この場所をMacで忘れますか？\n\n{place}",
   "even.places_inactive": "参照元を利用できません。",
   "even.places_expires": "確認期限は{time}です。",
-  "even.places_choose_proposal": "候補を選択"
+  "even.places_choose_proposal": "候補を選択",
+  "even.conversation_delete": "このMacから削除",
+  "even.conversation_delete_question": "この質問と回答、続く関連メッセージをこのMacから削除しますか？ Dot側の会話や記憶は残ります。\n\n{item}",
+  "even.conversation_delete_message": "このメッセージをこのMacから削除しますか？ Dot側の会話や記憶は残ります。\n\n{item}",
+  "even.conversation_deleting": "Macから削除しています…",
+  "even.conversation_deleted": "このMacから削除しました。",
+  "even.conversation_delete_failed": "削除結果を確認できませんでした。Macとの接続を確かめて、もう一度会話を確認してください。"
 }

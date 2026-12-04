@@ -29,10 +29,12 @@
           <span id="conversation-position">0 / 0</span>
           <button id="next" type="button" class="conversation-icon" aria-label="Next conversation"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m10 6 6 6-6 6"/></svg></button>
         </div>
+        <button id="conversation-delete" type="button" class="conversation-icon" data-i18n-aria-label="even.conversation_delete" aria-label="Delete from this Mac" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></svg></button>
         <button id="tts" type="button" class="conversation-icon" aria-label="Read aloud OFF" aria-pressed="false">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m11 5-6 4H2v6h3l6 4Z"/><path class="read-aloud-on" d="M15 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/><path class="read-aloud-off" d="m16 9 6 6m0-6-6 6"/></svg>
         </button>
       </div>
+      <p class="note" id="conversation-delete-status" role="status"></p>
       <div class="conversation-composer">
         <div id="photo-previews" data-i18n-aria-label="even.attached_photos" aria-label="Attached photos"></div>
         <textarea id="transcript" rows="1" maxlength="4000" aria-label="Message to Dot" placeholder="Message Dot…"></textarea>

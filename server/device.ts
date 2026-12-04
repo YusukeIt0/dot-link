@@ -10,7 +10,7 @@ import { LatencyLog, traceId } from './latency.ts';
 import { PairingAuthority } from './pairing-authority.ts';
 import type { UpdateActivity } from './update-activity.ts';
 import { appOrigin } from '../src/relay-origin.ts';
-import { acceptsTerminalSendFailure, CHAT_HANDOFF_MEDIA_TYPE, requestedRoutingVersion, TERMINAL_SEND_FAILURE_MEDIA_TYPE } from '../src/relay-connection.ts';
+import { acceptsTerminalSendFailure, CHAT_HANDOFF_MEDIA_TYPE, CONVERSATION_HISTORY_MEDIA_TYPE, requestedRoutingVersion, TERMINAL_SEND_FAILURE_MEDIA_TYPE } from '../src/relay-connection.ts';
 import { chooseLanguage, message, type Language } from '../src/i18n.ts';
 import { RUNTIME_RECOVERY_PROTOCOL, RUNTIME_SUPERSEDED, runtimeRecoveryRequest } from '../src/runtime-recovery.ts';
 
@@ -24,7 +24,14 @@ async function boundedBody(request: IncomingMessage, maximum: number): Promise<B
   return Buffer.concat(chunks);
 }
 
-function earlierCompanionMessage(entry: unknown, locale: Language): unknown {
+function companionMessage(entry: unknown, locale: Language, chatHandoff: boolean, supportsHistory: boolean): unknown {
+  if (entry && typeof entry === 'object' && !supportsHistory && ('delete_ref' in entry || 'historical_only' in entry)) {
+    const {delete_ref: _ref, historical_only: historicalOnly, ...message} = entry as Record<string, unknown>;
+    // Earlier companions gate alerts on an active location UUID. Preserve a
+    // browsable reply while muting automatic delivery on those companions.
+    entry = historicalOnly === true ? {...message, location_sharing_id: 'dotlink:historical'} : message;
+  }
+  if (chatHandoff) return entry;
   if (!entry || typeof entry !== 'object' || !('status' in entry) || entry.status !== 'chat_handoff' ||
       'kind' in entry || 'reply' in entry || !('text' in entry) || typeof entry.text !== 'string') return entry;
   // Even 0.4.2 ends its wait only for a reply or expired photos. Its sole
@@ -83,7 +90,7 @@ export function deviceServer(options: { token: string; origin: string; directory
     }
     try {
       if (path.startsWith('/api/')) {
-        const routes = ['/api/status', '/api/messages', '/api/updates', '/api/g2-availability', '/api/utterances', '/api/timings', '/api/transcribe', '/api/pair', '/api/pair/resume', '/api/pair/revoke', '/api/location/control', '/api/location/update', '/api/location/history', '/api/weather', '/api/health', '/api/switchbot', '/api/factor-history', '/api/place-associations'];
+        const routes = ['/api/status', '/api/messages', '/api/updates', '/api/g2-availability', '/api/utterances', '/api/timings', '/api/transcribe', '/api/pair', '/api/pair/resume', '/api/pair/revoke', '/api/location/control', '/api/location/update', '/api/location/history', '/api/weather', '/api/health', '/api/switchbot', '/api/factor-history', '/api/place-associations', '/api/conversations/delete'];
         if (request.method === 'OPTIONS' && crossOrigin) {
           const method = request.headers['access-control-request-method'];
           const headers = String(request.headers['access-control-request-headers'] ?? '').toLowerCase().split(',').map(item => item.trim()).filter(Boolean);
@@ -219,7 +226,7 @@ export function deviceServer(options: { token: string; origin: string; directory
           } finally { response.removeListener('close', cancel); }
         }
         const allowed = (request.method === 'GET' && ['/api/status', '/api/messages', '/api/updates', '/api/factor-history', '/api/place-associations'].includes(path)) ||
-          (request.method === 'POST' && ['/api/g2-availability', '/api/utterances', '/api/timings', '/api/location/control', '/api/location/update', '/api/location/history', '/api/weather', '/api/health', '/api/switchbot', '/api/factor-history', '/api/place-associations'].includes(path));
+          (request.method === 'POST' && ['/api/g2-availability', '/api/utterances', '/api/timings', '/api/location/control', '/api/location/update', '/api/location/history', '/api/weather', '/api/health', '/api/switchbot', '/api/factor-history', '/api/place-associations', '/api/conversations/delete'].includes(path));
         if (!allowed) { json(404, { error: 'Not found' }); return; }
         if (request.method === 'POST' && request.headers['content-type'] !== 'application/json') { json(415, { error: 'JSON required' }); return; }
         const body = request.method === 'POST' ? await boundedBody(request, path === '/api/utterances' ? PHOTO_REQUEST_BYTES : 32768) : undefined;
@@ -228,12 +235,12 @@ export function deviceServer(options: { token: string; origin: string; directory
         const disconnected = () => controller.abort();
         response.once('close', disconnected);
         try {
-          const ownerRequired = path.startsWith('/api/location/') || ['/api/weather', '/api/health', '/api/switchbot', '/api/factor-history', '/api/place-associations'].includes(path);
-          const runtimeRoute = ['/api/updates', '/api/g2-availability', '/api/place-associations'].includes(path);
+          const ownerRequired = path.startsWith('/api/location/') || ['/api/weather', '/api/health', '/api/switchbot', '/api/factor-history', '/api/place-associations', '/api/conversations/delete'].includes(path);
+          const runtimeRoute = ['/api/updates', '/api/messages', '/api/utterances', '/api/g2-availability', '/api/place-associations', '/api/conversations/delete'].includes(path);
           const locationOwner = (ownerRequired || runtimeRoute || ['/api/status','/api/utterances','/api/messages'].includes(path)) ? (legacy ? createHash('sha256').update(options.token).digest('hex') : options.pairing?.subject(credential, requestOrigin!)) : undefined;
           const runtime = !legacy && runtimeRoute && locationOwner ? createHash('sha256').update(credential).digest('hex') : undefined;
           const companionVersion = runtime && path === '/api/updates' ? requestedRoutingVersion(request.headers.accept) : undefined;
-          if (['/api/switchbot', '/api/place-associations'].includes(path) && legacy) { json(403, {error: 'Current pairing required'}); return; }
+          if (['/api/switchbot', '/api/place-associations', '/api/conversations/delete'].includes(path) && legacy) { json(403, {error: 'Current pairing required'}); return; }
           if (path === '/api/g2-availability' && !runtime) { json(403, {error: 'Current pairing required'}); return; }
           if (ownerRequired && !locationOwner) { json(401, {error: 'Pairing required'}); return; }
           const result = await fetch(`${bridgeURL}${path}`, { method: request.method,
@@ -250,18 +257,20 @@ export function deviceServer(options: { token: string; origin: string; directory
           if (!legacy && !paired()) { json(401, { error: 'Pairing required' }); return; }
           if (result.status === 204) { response.writeHead(204); response.end(); return; }
           let data = await result.json();
-          if (result.ok && ['/api/updates', '/api/messages', '/api/utterances'].includes(path) &&
-              !request.headers.accept?.split(',').some(value => value.trim() === CHAT_HANDOFF_MEDIA_TYPE)) {
+          const formats = request.headers.accept?.split(',').map(value => value.trim());
+          const supportsHistory = !legacy && formats?.includes(CONVERSATION_HISTORY_MEDIA_TYPE) === true;
+          if (result.ok && ['/api/updates', '/api/messages', '/api/utterances'].includes(path)) {
             const locale = chooseLanguage(request.headers['accept-language']?.split(',')[0].split(';')[0].trim() ?? 'en');
+            const represent = (entry: unknown) => companionMessage(entry, locale, formats?.includes(CHAT_HANDOFF_MEDIA_TYPE) === true, supportsHistory);
             if (path === '/api/updates' && Array.isArray(data?.messages))
-              data.messages = data.messages.map((entry: unknown) => earlierCompanionMessage(entry, locale));
+              data.messages = data.messages.map(represent);
             else if (path === '/api/messages' && Array.isArray(data))
-              data = data.map((entry: unknown) => earlierCompanionMessage(entry, locale));
-            else if (path === '/api/utterances') data = earlierCompanionMessage(data, locale);
+              data = data.map(represent);
+            else if (path === '/api/utterances') data = represent(data);
           }
           if (result.ok && (path === '/api/status' || path === '/api/updates')) {
             const target = path === '/api/status' ? data : data.status;
-            if (legacy) delete target.placeAssociationProtocol;
+            if (legacy) { delete target.placeAssociationProtocol; delete target.conversationDeleteProtocol; }
             if (options.deviceName) target.deviceName = options.deviceName;
             if (options.clientVersion) target.clientVersion = options.clientVersion;
             if (options.sttProvider) {

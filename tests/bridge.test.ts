@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -8,6 +8,8 @@ import { Webhook } from 'standardwebhooks';
 import { PHOTO_RETENTION, photoDigest } from '../server/photo-attachments.ts';
 import { photoFixture } from './photo-fixture.ts';
 import { Bridge } from '../server/bridge.ts';
+import { DeliveryRouting } from '../server/delivery-routing.ts';
+import { G2DeliveryAvailability } from '../server/g2-availability.ts';
 import { authorized, rpc } from '../server/http.ts';
 import { CallbackNotSentError, WebhookSender, callbackUrl, publicAddress, type Post } from '../server/webhook.ts';
 
@@ -408,7 +410,7 @@ test('outbound capacity rotates in acceptance order across legacy load, retries 
   assert.equal(changes, 3);
   const expected = [...records.slice(3).map(r => r.message_id), ...additions.map(r => r.message_id)];
   assert.deepEqual(bridge.outboundHistory().map(r => r.id), expected.map(id => `dot:${id}`));
-  assert.deepEqual(bridge.history(), messages);
+  assert.deepEqual(bridge.history(), messages.map(m=>({...m,historical_only:true})));
   bridge = new Bridge(s.path, s.sender, s.hosts);
   await bridge.sendMessage(input(records[3]));
   await assert.rejects(bridge.sendMessage({...input(records[3]), text: 'Conflict after restart'}), /Message ID conflicts/);
@@ -419,7 +421,7 @@ test('outbound capacity rotates in acceptance order across legacy load, retries 
   const reloaded = new Bridge(s.path, s.sender, s.hosts);
   assert.equal(reloaded.outboundHistory().length, 1000);
   assert.deepEqual(reloaded.outboundHistory().slice(-2).map(r => [r.id, r.reply]), [[`dot:${records[0].message_id}`, records[0].text], [`dot:${records[1].message_id}`, 'New text for an evicted ID']]);
-  assert.deepEqual(reloaded.history(), messages);
+  assert.deepEqual(reloaded.history(), messages.map(m=>({...m,historical_only:true})));
   assert.equal(JSON.parse(readFileSync(s.path, 'utf8')).version, 1);
 });
 
@@ -634,4 +636,74 @@ for (const failure of ['missing', 'digest mismatch', 'stricter image limit']) te
  await restored.submit({id:randomUUID(),text:'Text still works'});
  await restored.reply({utterance_id:id,text:'Please resend'});
  assert.equal(restored.history()[0].reply,'Please resend');
+});
+
+
+test('a durable deletion fences a second bridge, a failed snapshot write and a later body-only restore while preserving shared photos', async t => {
+  const s=setup(); t.after(s.close);
+  s.bridge.close();
+  const alice='a'.repeat(64), bob='b'.repeat(64);
+  const availability=new G2DeliveryAvailability(()=>true);
+  const routing=new DeliveryRouting(s.path+'.routing',availability,owner=>owner===alice || owner===bob);
+  const open=()=>new Bridge(s.path,s.sender,s.hosts,undefined,{routing});
+  const first=open();
+  const question=randomUUID(), other=randomUUID(), shared=photoFixture(), privatePhoto=photoFixture(9600);
+  await first.subscribe(subscription);
+  await first.submit({id:question,text:'Remove this question',photos:[shared,privatePhoto]},alice);
+  await first.submit({id:other,text:'Other owner retains this photo',photos:[shared]},bob);
+  const before=readFileSync(s.path);
+  const stillRunning=open();
+  t.after(()=>{stillRunning.close();first.close();availability.close();});
+  const root='question:'+question;
+  assert.equal(first.history(alice)[0].delete_ref,root);
+  assert.deepEqual(first.history(bob).map(row=>row.id),[other]);
+  assert.equal(existsSync(s.path+'.erased.sqlite'),false);
+  await assert.rejects(first.deleteConversation(bob,root,()=>true));
+  await assert.rejects(first.deleteConversation(alice,'QUESTION:'+question,()=>true));
+  await assert.rejects(first.deleteConversation(alice,root,()=>false));
+  assert.equal(existsSync(s.path+'.erased.sqlite'),false);
+
+  mkdirSync(s.path+'.tmp');
+  await assert.rejects(first.deleteConversation(alice,root,()=>true));
+  assert.deepEqual(first.history(alice),[]);
+  assert.deepEqual(stillRunning.history(alice),[]);
+  rmSync(s.path+'.tmp',{recursive:true});
+  assert.deepEqual(stillRunning.pending().utterances.map(q=>q.utterance_id),[other]);
+  await assert.rejects(stillRunning.submit({id:question,text:'Remove this question'},alice));
+  await assert.rejects(stillRunning.sendMessage({message_id:randomUUID(),utterance_id:question,text:'Late answer'}));
+  assert.deepEqual(await first.deleteConversation(alice,root,()=>true),{deleted:true});
+  const photoFile=(photo:ReturnType<typeof photoFixture>)=>join(s.path+'.photos',photoDigest(photo));
+  assert.equal(existsSync(photoFile(privatePhoto)),false);
+  assert.equal(existsSync(photoFile(shared)),true);
+  writeFileSync(s.path,before);
+  const restored=open(); t.after(()=>restored.close());
+  assert.deepEqual(restored.history(alice),[]);
+  assert.deepEqual(restored.history(bob).map(row=>row.id),[other]);
+  assert(!readFileSync(s.path,'utf8').includes('Remove this question'));
+  await assert.rejects(restored.deleteConversation(bob,root,()=>true));
+  assert.deepEqual(await restored.deleteConversation(alice,root,()=>true),{deleted:true});
+});
+
+test('guarded first answers, follow-ups and standalone pages become history on revocation or restart; ordinary answers stay deliverable', async t => {
+  const s=setup(); t.after(s.close);
+  await s.bridge.subscribe(subscription);
+  let allowed=true;
+  const question=randomUUID(), ordinary=randomUUID(), pending=randomUUID();
+  await s.bridge.submit({id:question,text:'Source question'});
+  await s.bridge.submit({id:ordinary,text:'Ordinary question'});
+  await s.bridge.submit({id:pending,text:'Unanswered question'});
+  const write=(text:string,utterance_id?:string)=>s.bridge.sendMessage({message_id:randomUUID(),text,utterance_id},()=>true,undefined,()=>allowed);
+  await write('First guarded answer',question);
+  await write('Guarded follow-up',question);
+  await write('Guarded announcement');
+  await s.bridge.reply({utterance_id:ordinary,text:'Plain answer'});
+  await s.bridge.sendMessage({message_id:randomUUID(),text:'Plain announcement'});
+  const flags=(bridge:Bridge)=>[...bridge.history(),...bridge.outboundHistory()].filter(row=>row.historical_only).map(row=>row.reply);
+  assert.deepEqual(flags(s.bridge),[]);
+  allowed=false;
+  assert.deepEqual(flags(s.bridge),['First guarded answer','Guarded follow-up','Guarded announcement']);
+  assert.deepEqual(s.bridge.recentAnnouncements().messages.map(row=>row.text),['Plain announcement']);
+  const restored=new Bridge(s.path,s.sender,s.hosts); t.after(()=>restored.close());
+  assert.deepEqual(flags(restored),flags(s.bridge));
+  assert.deepEqual(restored.pending().utterances.map(row=>row.utterance_id),[pending]);
 });

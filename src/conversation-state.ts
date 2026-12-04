@@ -2,6 +2,8 @@ import { reconcileHistory, NewReplyQueue } from './message-history.ts';
 import { waitingAge, type DisplayMessage } from './conversation-display.ts';
 
 export interface ConversationMessage extends DisplayMessage {
+  delete_ref?: string;
+  historical_only?: boolean;
   location_sharing_id?: string;
   location_expires_at?: string;
 }
@@ -16,7 +18,7 @@ export class ConversationState {
   private pending = false;
   private restoreId: string | undefined;
   private restoring = false;
-  private wakePending = false;
+  private wakePending = new Set<string>();
   private showingReply = false;
   private displayedId: string | undefined;
 
@@ -32,23 +34,36 @@ export class ConversationState {
   receive(snapshot: readonly ConversationMessage[], initial: boolean,
     mayAnnounce: (message: ConversationMessage) => boolean) {
     const selectedId = this.selected?.id;
+    const previousIndex = this.index;
+    const previousVisible = this.visible;
     const update = reconcileHistory(this.messages, snapshot, initial, mayAnnounce);
     const announcements: ConversationMessage[] = [];
     for (const message of update.replies) {
       if (!message.reply || this.spoken.has(message.id)) continue;
-      this.spoken.add(message.id); announcements.push(message);
+      this.spoken.add(message.id); this.wakePending.add(message.id); announcements.push(message);
     }
-    if (announcements.length) this.wakePending = true;
+    const byId = new Map(update.messages.map(message => [message.id, message]));
+    const removedIds = this.messages.map(message => message.id).filter(id => !byId.has(id));
     this.messages = update.messages;
+    for (const id of this.wakePending) {
+      const row = byId.get(id);
+      if (!row || row.historical_only) this.wakePending.delete(id);
+    }
+    const removedVisible = !!previousVisible && !byId.has(previousVisible.id);
+    if (removedVisible) this.present();
     this.unread.retain(this.messages);
     if (initial) this.unread.clear(); else this.unread.receive(update.replies);
-    if (selectedId) this.index = this.messages.findIndex(message => message.id === selectedId);
+    if (selectedId) {
+      const index = this.messages.findIndex(message => message.id === selectedId);
+      this.index = index < 0 ? Math.min(previousIndex, this.messages.length - 1) : index;
+    }
     while (this.spoken.size > 200) this.spoken.delete(this.spoken.values().next().value!);
     const latest = this.messages.at(-1);
-    const waiting = initial && latest && waitingAge(latest) !== undefined ? latest : undefined;
+    const waiting = initial && latest && !latest.historical_only && waitingAge(latest) !== undefined ? latest : undefined;
+    if (this.restoring && this.restoreId && !byId.has(this.restoreId)) this.restoreId = latest?.id;
     if (initial && update.displayId) { this.restoreId = update.displayId; this.restoring = true; this.browsing = false; }
     this.pending = true;
-    return { announcements, waiting };
+    return { announcements, waiting, ...(removedIds.length ? {removedIds} : {}), ...(removedVisible ? {removedVisible: true} : {}) };
   }
 
   flush(options: { allowed: boolean; hidden: boolean; mayAnnounce: (message: ConversationMessage) => boolean }): { display: boolean; wake: boolean } {
@@ -63,7 +78,7 @@ export class ConversationState {
     if (target) this.index = this.messages.findIndex(message => message.id === target);
     else if (this.visible?.reply) { this.unread.seen(this.displayedId!); this.showingReply = true; }
     this.restoring = false;
-    const wake = this.wakePending; this.wakePending = false;
+    const wake = this.wakePending.size > 0; this.wakePending.clear();
     return { display: !!target, wake };
   }
 
@@ -88,9 +103,13 @@ export class ConversationState {
     return this.selected!;
   }
 
+  removeConfirmed(ref: string) {
+    return this.receive(this.messages.filter(message => message.delete_ref !== ref), false, () => false);
+  }
+
   reset(): void {
     this.messages = []; this.index = -1; this.spoken.clear(); this.unread.clear();
     this.browsing = false; this.pending = false; this.restoreId = undefined; this.restoring = false;
-    this.wakePending = false; this.showingReply = false; this.displayedId = undefined;
+    this.wakePending.clear(); this.showingReply = false; this.displayedId = undefined;
   }
 }

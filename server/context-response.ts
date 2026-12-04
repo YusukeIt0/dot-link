@@ -190,7 +190,7 @@ export class ContextResponder {
     const activityKey = p.activity_id ? uuidFor(['dot-link:activity:v1', owner, p.activity_id]) : undefined;
     const decisionKey = activityKey ?? receiptKey;
     const message_id = activityKey ?? location?.decisionId ?? receiptKey;
-    const signature = JSON.stringify([p.disposition, p.text ?? null]);
+    const signature = createHash('sha256').update(JSON.stringify([p.disposition, p.text ?? null])).digest('hex');
     const healthSignature = JSON.stringify(['combined', receiptKey, signature]);
     for (const read of healthDecisions) if (read.previous && read.previous.signature !== healthSignature)
       throw new ToolRejection('context_decision_conflict', 'This health read already has a different decision. Retry the original route and receipts, or read fresh evidence for a new question.');
