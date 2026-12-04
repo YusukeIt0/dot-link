@@ -1,0 +1,201 @@
+import {randomUUID} from 'node:crypto';
+import {z} from 'zod';
+import {AssertionStore, type AssertionChange, type AssertionEntry} from '../relationships/assertion-store.ts';
+import {ToolRejection} from '../tool-response.ts';
+import {SwitchBotContext, validateSwitchBotBinding} from './context.ts';
+
+const uuid = z.uuid();
+const text = (limit:number) => z.string().trim().min(1).max(limit).regex(/^[^\p{Cc}]+$/u);
+const room = text(120), description = text(500);
+const details = {room,description,device_ref:uuid};
+const suggestion = z.discriminatedUnion('action', [
+  z.object({action:z.literal('save'),...details}).strict(),
+  z.object({action:z.literal('correct'),designation_ref:uuid,...details}).strict(),
+  z.object({action:z.literal('forget'),designation_ref:uuid}).strict(),
+]);
+const target = z.object({device:z.unknown().transform(validateSwitchBotBinding),name:text(160)}).strict();
+export const validateHomeTarget = (value:unknown) => target.parse(value);
+export type HomeTarget = z.infer<typeof target>;
+export interface HomeOwnerInstruction {
+  id: string;
+  owner: string;
+  createdAt: number;
+  current: () => boolean;
+}
+type Entry = AssertionEntry<HomeTarget>;
+type Version = {id:string;version:string};
+type Selection = Version & {owner:string; expires:number; current:()=>boolean};
+type Proposal = {
+  owner:string; instruction:HomeOwnerInstruction; revision:string; expiresAt:number; signature:string;
+  change:AssertionChange<HomeTarget>; sourceGuard:()=>boolean; rooms:string[]; deviceIds:string[];
+};
+const ttl = 5*60_000;
+const denied = () => new ToolRejection('home_designation_changed','The Home designation or its authorization changed. Use the current conversation and evidence.');
+const invalid = () => new ToolRejection('invalid_arguments','Use the declared Home designation arguments.');
+const normalized = (word:string) => word.normalize('NFKC').toLowerCase();
+
+/** Owns the optional room-to-device assertion. Only a trusted owner
+ * confirmation adapter calls confirm; preparing a suggestion never persists it. */
+export class HomeDesignations {
+  private readonly store:AssertionStore<HomeTarget>;
+  private readonly source:SwitchBotContext;
+  private readonly now:()=>number;
+  private readonly selected=new Map<string,Selection>();
+  private readonly receipts=new Map<string,number>();
+  private readonly proposals=new Map<string,Proposal>();
+
+  constructor(store:AssertionStore<HomeTarget>,source:SwitchBotContext,now:()=>number=Date.now) {
+    this.store=store;this.source=source;this.now=now;
+  }
+
+  private remember<T>(map:Map<string,T>,value:T,limit:number) {
+    const id=randomUUID();
+    map.set(id,value);
+    if(map.size>limit) map.delete(map.keys().next().value!);
+    return id;
+  }
+  activeOwner() { return this.store.activeOwner(); }
+  responseContext(id:string) {
+    if ((this.receipts.get(id)??0)<=this.now()) return;
+    try { return this.source.responseContext(id); } catch { return; }
+  }
+  private versionCurrent(owner:string,entry:Version) {
+    try { return this.store.entries(owner).some(e=>e.id===entry.id && e.version===entry.version); }
+    catch { return false; }
+  }
+  private selectedEntry(owner:string,ref:string,entries:readonly Entry[]) {
+    const view=this.selected.get(ref);
+    if(!view || view.owner!==owner || this.now()>=view.expires || !view.current()) throw denied();
+    const entry=entries.find(e=>e.id===view.id && e.version===view.version);
+    if(!entry) throw denied();
+    return entry;
+  }
+
+  /** Scope is provided by authenticated source/host context, never by a model-supplied owner ID. */
+  async lookup(query:string, owner:string, scope:()=>boolean) {
+    if(!room.safeParse(query).success) throw invalid();
+    if(!scope()) throw denied();
+    const state=await this.store.state(owner);
+    if(!scope()) throw denied();
+    const entries=state.entries.filter(entry=>normalized(entry.label).includes(normalized(query)) &&
+      this.source.bindingStatus(owner,entry.target.device)==='active');
+    if(entries.length>8) return {status:'partial',matches:[],guidance:'Narrow the room or purpose to distinguish the matches.'};
+    const requests=entries.map(entry=>({target:entry.target.device, versionGuard:()=>
+      scope() && this.versionCurrent(owner,entry) && this.source.bindingStatus(owner,entry.target.device)==='active'}));
+    let devices:Awaited<ReturnType<SwitchBotContext['resolveDesignations']>>=[];
+    try { if (requests.length) devices=await this.source.resolveDesignations(owner,requests); }
+    catch(error) { if(!(error instanceof ToolRejection)) throw error; }
+    const matches=entries.map((entry,index)=>{
+      const active=requests[index].versionGuard;
+      if(!active()) throw denied();
+      const designation_ref=this.remember(this.selected,{owner,id:entry.id,version:entry.version,expires:this.now()+ttl,current:active},96);
+      const evidence=this.source.designationReceipt(owner,entry.target.device,active);
+      const receipt=evidence.arguments.switchbot_read_ids[0];
+      this.receipts.set(receipt,this.now()+ttl);
+      if(this.receipts.size>256) this.receipts.delete(this.receipts.keys().next().value!);
+      const response_context={tool:'respond_to_context',arguments:{factor_read_ids:{get_saved_home_devices:[receipt]}},
+        expires_no_later_than:evidence.expires_no_later_than};
+      const assertion={designation_ref,response_context,room:entry.label,description:entry.description,confirmed_at:new Date(entry.confirmedAt).toISOString(),
+        provenance:'owner_confirmation',device_name_at_confirmation:entry.target.name};
+      const device=devices[index];
+      return {...assertion,status:device?'available':'device_unavailable',device};
+    });
+    if(!scope()) throw denied();
+    return {status:matches.length>1?'ambiguous':matches[0]?.status??'empty',matches};
+  }
+
+  async prepare(raw:unknown,instruction:HomeOwnerInstruction) {
+    const parsed=suggestion.safeParse(raw);
+    if(!parsed.success) throw invalid();
+    if(!instruction.current() || this.now()<instruction.createdAt || this.now()>=instruction.createdAt+ttl) throw denied();
+    const owner=instruction.owner;
+    const state=await this.store.state(owner);
+    const command=parsed.data, signature=JSON.stringify(command);
+    for(const [id,item] of this.proposals) {
+      if(item.owner===owner && item.instruction.id===instruction.id && item.signature===signature && item.revision===state.revision &&
+          this.now()<item.expiresAt && item.sourceGuard() && item.instruction.current()) return this.review(id,item);
+    }
+    if(instruction.createdAt <= state.forgotAt || !instruction.current()) throw denied();
+    const previous=command.action==='save' ? undefined : this.selectedEntry(owner,command.designation_ref,state.entries);
+    let change:AssertionChange<HomeTarget>,sourceGuard:()=>boolean;
+    if(command.action==='forget' && previous) {
+      change={action:'forget',id:previous.id,version:previous.version};
+      sourceGuard=()=>this.source.bindingStatus(owner,previous.target.device)==='active';
+    } else if(command.action!=='forget') {
+      const current=await this.source.bindDesignation(owner,command.device_ref);
+      sourceGuard=current.guard;
+      const data={label:command.room,description:command.description,target:{device:current.binding,name:current.name}};
+      change=previous?{action:'correct',id:previous.id,version:previous.version,...data}:{action:'save',...data};
+    } else throw denied();
+    if(!sourceGuard() || !instruction.current() || this.now()>=instruction.createdAt+ttl) throw denied();
+    const rooms=previous?[normalized(previous.label)]:[];
+    const deviceIds=previous?[previous.target.device.id]:[];
+    if(change.action==='save' || change.action==='correct') {
+      rooms.push(normalized(change.label)); deviceIds.push(change.target.device.id);
+    }
+    const item:Proposal={owner,instruction,revision:state.revision,signature,expiresAt:instruction.createdAt+ttl,change,sourceGuard,rooms,deviceIds};
+    const id=this.remember(this.proposals,item,24);
+    return this.review(id,item);
+  }
+
+  private review(id:string,p:Proposal) {
+    const change=p.change;
+    const existing=change.action==='save'?undefined:this.store.entries(p.owner).find(e=>e.id===change.id && e.version===change.version);
+    const next=p.change.action==='save'||p.change.action==='correct'?p.change:undefined;
+    return {proposal:id,revision:p.revision,status:'awaiting_owner_confirmation',action:p.change.action,expiresAt:p.expiresAt,
+      ...(existing?{previous:{room:existing.label,description:existing.description,name:existing.target.name}}:{}),
+      ...(next?{proposed:{room:next.label,description:next.description,name:next.target.name}}:{})};
+  }
+  pending(owner:string) {
+    const pending=[];
+    for(const [id,item] of this.proposals) {
+      if(item.owner!==owner) continue;
+      if(this.now()>=item.expiresAt || !item.instruction.current() || !item.sourceGuard()) { this.proposals.delete(id);continue; }
+      pending.push(this.review(id,item));
+    }
+    return pending;
+  }
+
+  /** Called after a fresh authenticated confirmation, typically the next owner turn.
+   * Recheck that exact turn and the original source through the encrypted-store commit. */
+  async confirm(owner:string,proposal:string,authenticated:()=>boolean,expectedRevision?:string) {
+    const p=this.proposals.get(proposal);
+    if(!p || p.owner!==owner || (expectedRevision!==undefined && expectedRevision!==p.revision)) throw denied();
+    const allowed=()=>authenticated() && this.proposals.get(proposal)===p && this.now()<p.expiresAt &&
+      p.instruction.current() && p.sourceGuard();
+    if(!allowed()) throw denied();
+    const result=await this.store.change(owner,p.revision,p.change,allowed);
+    this.proposals.delete(proposal);
+    for(const [id,other] of this.proposals) {
+      if(other.owner!==owner || other.revision!==p.revision) continue;
+      const unrelated=!other.rooms.some(room=>p.rooms.includes(room)) &&
+        (p.change.action!=='forget' || !other.deviceIds.some(device=>p.deviceIds.includes(device)));
+      if(unrelated && other.expiresAt>this.now() && other.instruction.current() && other.sourceGuard())
+        other.revision=result.revision;
+      else this.proposals.delete(id);
+    }
+    return {status:p.change.action==='forget'?'forgotten':p.change.action==='correct'?'corrected':'saved',revision:result.revision};
+  }
+
+  dismiss(owner:string,proposal:string,authenticated:()=>boolean,expectedRevision?:string) {
+    const p=this.proposals.get(proposal);
+    if(!p || p.owner!==owner || (expectedRevision!==undefined && expectedRevision!==p.revision) || !authenticated()) throw denied();
+    this.proposals.delete(proposal);
+    return {status:'declined'};
+  }
+
+  async maintain() {
+    await this.store.maintain();
+    const owner=this.store.activeOwner();
+    if(!owner) return;
+    let state=await this.store.state(owner);
+    for(const entry of state.entries) {
+      if(this.source.bindingStatus(owner,entry.target.device)!=='retired') continue;
+      const retired=()=>this.source.bindingStatus(owner,entry.target.device)==='retired';
+      state=await this.store.change(owner,state.revision,{action:'retire',id:entry.id,version:entry.version},retired);
+    }
+    this.pending(owner);
+  }
+
+  close() { this.selected.clear();this.receipts.clear();this.proposals.clear();this.store.close(); }
+}

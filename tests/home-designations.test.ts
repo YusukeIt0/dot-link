@@ -1,0 +1,132 @@
+import assert from 'node:assert/strict';
+import test, {type TestContext} from 'node:test';
+import {randomBytes, randomUUID} from 'node:crypto';
+import {mkdtempSync,readFileSync,readdirSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {AssertionStore} from '../server/relationships/assertion-store.ts';
+import {SwitchBotContext} from '../server/switchbot/context.ts';
+import {HomeDesignations,validateHomeTarget} from '../server/switchbot/designations.ts';
+import {HomeDesignationConversation} from '../server/switchbot/designation-conversation.ts';
+import type {SwitchBotDevice} from '../server/switchbot/provider.ts';
+
+const alice='a'.repeat(64), bob='b'.repeat(64);
+async function fixture(t:TestContext) {
+  const dir=mkdtempSync(join(tmpdir(),'dotlink-home-')),generation=randomUUID(),key=randomBytes(32);
+  const meter:SwitchBotDevice={id:'fixture-north',name:'Hall',type:'Meter',kind:'physical',readable:true,operations:[]};
+  let now=1000,lists=0,observations=0,devices=[meter,{...meter,id:'fixture-south',name:'Garden'}];
+  const source=new SwitchBotContext(join(dir,'consent'),{now:()=>now,ownerAuthorized:id=>id===alice,
+    generation:()=>generation, credentials:async()=>({token:'synthetic',secret:'synthetic',generation}),
+    provider:()=>({list:async()=>{lists++;return devices;},status:async d=>{observations++;return {temperature:d.id===meter.id?30:21};},
+      command:async()=>assert.fail('Saving a designation must not operate a device')})});
+  const sharing=async(enabled:boolean)=>source.control({protocol:1,epoch:source.status(alice).switchbotEpoch,enabled,operations:enabled},alice);
+  await sharing(true);
+  const keys={async create(){return {wrapped:'synthetic',key:Buffer.from(key)};},async open(){return Buffer.from(key);}};
+  const store=new AssertionStore(dir,keys,{namespace:'home',validate:validateHomeTarget,ownerStatus:id=>id===alice?'authorized':'revoked',now:()=>now});
+  const home=new HomeDesignations(store,source,()=>now);
+  const turns=new Map<string,{owner:string;createdAt:number;text:string}>(), order:string[]=[];
+  let display:{id:string;offer:string}|undefined;
+  const bridge={
+    authenticatedDesignationTurn:(id:string,latestOnly=false)=>latestOnly && order.at(-1)!==id?undefined:turns.get(id),
+    currentDesignationQuestion:(id:string)=>turns.get(id),
+    matchesDesignationReply:({owner,questionId,offer,answerId,answerText}:{owner:string;questionId:string;offer:string;answerId:string;answerText:string})=>
+      display?.id===questionId && display.offer===offer && order.at(-2)===questionId && order.at(-1)===answerId &&
+      turns.get(questionId)?.owner===owner && turns.get(answerId)?.owner===owner && turns.get(answerId)?.text===answerText,
+  };
+  const chat=new HomeDesignationConversation(home,bridge,id=>id===alice,()=>now);
+  const utter=(text:string,owner=alice)=>{const id=randomUUID();turns.set(id,{owner,createdAt:++now,text});order.push(id);return {utterance_id:id,instruction_text:text};};
+  const catalog=await source.read({});
+  const refs=catalog.devices!.map(d=>d.device_ref);
+  const save=(i:number,name:string)=>({action:'save',room:name,description:'Confirmed position of the sensor',device_ref:refs[i]});
+  t.after(()=>{home.close();source.close();key.fill(0);rmSync(dir,{force:true,recursive:true});});
+  return {chat,source,home,store,dir,refs,save,utter,turns,sharing,lookup:(query:string)=>chat.lookup({query}),
+    show:(id:string,offer:string)=>{display={id,offer};},rename:()=>{devices=devices.map(d=>({...d,name:'Meter'})).reverse();},
+    remove:()=>{devices=[];},sample:()=>({lists,observations})};
+}
+
+test('an exact explicit owner turn immediately saves a private assignment; a duplicate, hypothetical or other-owner turn cannot write',async t=>{
+  const f=await fixture(t), spoken=f.utter('From now on use the hall meter for the study.');
+  const command={...spoken,...f.save(0,'Study'),intent:'explicit_instruction'};
+  await assert.rejects(f.chat.propose({...command,instruction_text:'A different instruction'}));
+  assert.equal((await f.chat.propose(command)).status,'saved');
+  assert.equal((await f.chat.propose(command)).status,'already_applied');
+  assert.equal((await f.store.state(alice)).entries.length,1);
+  assert.deepEqual(f.chat.fallback(alice),[]);
+  const fake={...f.save(0,'Study'),...f.utter('A different owner asks to remember this.',bob),intent:'explicit_instruction'};
+  await assert.rejects(f.chat.propose(fake));
+  const snapshot=readdirSync(join(f.dir,'home')).find(name=>name.startsWith('snapshot-'))!;
+  assert.doesNotMatch(readFileSync(join(f.dir,'home',snapshot)).toString('utf8'), /fixture-north|Study|Hall/);
+});
+
+test('a normal confirmation is bound to the exact offer and next owner reply; it never displays an implicit card',async t=>{
+  const f=await fixture(t),start=f.utter('The hall meter is in the study.'),offer='Should I use the hall meter for the study next time?';
+  const pending=await f.chat.propose({...start,...f.save(0,'Study'),intent:'ask',offer});
+  assert.ok('proposal' in pending);
+  assert.deepEqual(f.chat.fallback(alice),[]);
+  assert.equal((await f.store.state(alice)).entries.length,0);
+  f.show(start.utterance_id,offer);
+  const yes=f.utter('Yes, use that one next time.');
+  await assert.rejects(f.chat.propose({...yes,...f.save(0,'Study'),intent:'explicit_instruction'}));
+  const response={proposal:pending.proposal,answer_id:yes.utterance_id,answer_text:yes.instruction_text,decision:'accept'};
+  await assert.rejects(f.chat.respond({...response,answer_text:'This is invented'}));
+  f.show(start.utterance_id,'A different question');
+  await assert.rejects(f.chat.respond(response));
+  f.show(start.utterance_id,offer);
+  assert.equal((await f.chat.respond(response)).status,'saved');
+  await assert.rejects(f.chat.respond(response));
+  assert.equal((await f.store.state(alice)).entries.length,1);
+});
+
+test('a declined normal offer cannot generate a later fallback from the same turn, and a fallback requires an explicit current paired choice',async t=>{
+  const f=await fixture(t),start=f.utter('The hall meter is in the study.'),offer='Use that meter for the study next time?';
+  const input={...start,...f.save(0,'Study'),intent:'ask',offer};
+  const p=await f.chat.propose(input);assert.ok('proposal' in p);
+  f.show(start.utterance_id,offer);
+  const no=f.utter('No, that was just for today.');
+  assert.equal((await f.chat.respond({proposal:p.proposal,answer_id:no.utterance_id,answer_text:no.instruction_text,decision:'decline'})).status,'declined');
+  await assert.rejects(f.chat.propose({...input,intent:'paired_fallback'}));
+  assert.deepEqual(f.chat.fallback(alice),[]);
+  const fresh=f.utter('I want to review the study assignment.');
+  const card=await f.chat.propose({...fresh,...f.save(0,'Study'),intent:'paired_fallback'});
+  assert.ok('proposal' in card && 'revision' in card);
+  assert.equal(f.chat.fallback(alice).length,1);assert.deepEqual(f.chat.fallback(bob),[]);
+  const choice={action:'confirm',proposal:card.proposal,revision:card.revision};
+  await assert.rejects(f.chat.fallbackChoice(bob,choice,()=>true));await assert.rejects(f.chat.fallbackChoice(alice,choice,()=>false));
+  assert.equal((await f.chat.fallbackChoice(alice,choice,()=>true)).status,'saved');
+  assert.deepEqual(f.chat.fallback(alice),[]);
+});
+
+test('confirmed room identity is independent of current inventory and measurement; correction or forgetting revokes both paths',async t=>{
+  const f=await fixture(t);
+  for(const [i,room] of ['Study west','Study east'].entries()) {
+    const instruction=f.utter('Remember the meter for '+room);
+    await f.chat.propose({...instruction,...f.save(i,room),intent:'explicit_instruction'});
+  }
+  f.rename();
+  const before=f.sample(), result=await f.lookup('study');
+  assert.equal(result.status,'ambiguous');
+  assert.deepEqual(f.sample(),{lists:before.lists+1,observations:before.observations});
+  const west=result.matches.find(m=>m.room==='Study west')!;
+  const id=west.response_context.arguments.factor_read_ids.get_saved_home_devices[0];
+  const placement=f.chat.responseContext(id)!;
+  const westDevice=west.device!;
+  assert.equal((await f.source.read({device_ref:westDevice.device_ref})).state?.temperature,30);
+  const correction=f.utter('I moved the south meter to the west study. Use it there in future.');
+  await f.chat.propose({...correction,...f.save(1,'Study west'),action:'correct',designation_ref:west.designation_ref,intent:'explicit_instruction'});
+  assert.equal(placement.guard(),false);assert.equal(placement.recallAllowed(),false);
+  await assert.rejects(f.source.read({device_ref:westDevice.device_ref}));
+  const changed=(await f.lookup('Study west')).matches[0];
+  assert.equal((await f.source.read({device_ref:changed.device!.device_ref})).state?.temperature,21);
+  f.remove();
+  const gone=(await f.lookup('Study west')).matches[0];
+  assert.equal(gone.status,'device_unavailable');
+  assert.equal(gone.device,undefined);
+  const historical=f.chat.responseContext(gone.response_context.arguments.factor_read_ids.get_saved_home_devices[0])!;
+  assert.ok(historical.guard());
+  const forget=f.utter('Forget which device I use for the west study.');
+  await f.chat.propose({...forget,action:'forget',designation_ref:gone.designation_ref,intent:'explicit_instruction'});
+  assert.equal(historical.guard(),false);assert.equal(historical.recallAllowed(),false);
+  assert.equal((await f.lookup('Study west')).status,'empty');
+  assert.equal((await f.lookup('Study east')).matches.length,1);
+  await assert.rejects(f.chat.propose({...correction,...f.save(1,'Study west'),intent:'explicit_instruction'}));
+});

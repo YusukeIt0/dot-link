@@ -243,10 +243,14 @@ export class SwitchBotContext {
   }
   /** Provider IDs never cross the public tool or companion boundary. A new box
    * with the same name and an ID reused for another kind are different targets. */
-  private matching(inventory: readonly SwitchBotDevice[], expected: Pick<SwitchBotDevice,'id'|'kind'|'type'>) {
+  private match(inventory: readonly SwitchBotDevice[], expected: Pick<SwitchBotDevice,'id'|'kind'|'type'>) {
     const matches = inventory.filter(row => row.id === expected.id);
-    if (matches.length !== 1 || matches[0].kind !== expected.kind || matches[0].type !== expected.type) throw stale();
-    return matches[0];
+    if (matches.length === 1 && matches[0].kind === expected.kind && matches[0].type === expected.type) return matches[0];
+  }
+  private matching(inventory: readonly SwitchBotDevice[], expected: Pick<SwitchBotDevice,'id'|'kind'|'type'>) {
+    const device=this.match(inventory,expected);
+    if (!device) throw stale();
+    return device;
   }
   private async inventory(client: Provider, lease: Lease) {
     const inventory = await client.list();
@@ -278,6 +282,11 @@ export class SwitchBotContext {
       return 'retired';
     return this.current(lease) ? 'active' : 'unavailable';
   }
+  designationReceipt(owner:string,target:SwitchBotBinding,versionGuard:()=>boolean) {
+    const lease=this.lease();
+    if (this.bindingStatus(owner,target)!=='active') throw stale();
+    return this.registerReceipt(lease,versionGuard);
+  }
   /** An explicitly selected, current inventory reference is the sole way to
    * establish the source binding retained by the owner's designation. */
   async bindDesignation(owner: string, ref: string) {
@@ -300,17 +309,27 @@ export class SwitchBotContext {
   /** Rebind only inside this grant using current inventory. Neither the name
    * nor an owner-provided room description serves as a provider identity. */
   async resolveDesignation(owner: string, target: SwitchBotBinding, versionGuard: () => boolean) {
+    const [device] = await this.resolveDesignations(owner,[{target,versionGuard}]);
+    if (!device) throw stale();
+    return device;
+  }
+  async resolveDesignations(owner: string, requests: readonly {target: SwitchBotBinding; versionGuard: () => boolean}[]) {
     const lease = this.lease();
-    if (this.bindingStatus(owner,target) !== 'active' || !versionGuard()) throw stale();
+    if (requests.length > 8 || requests.some(({target,versionGuard}) =>
+      this.bindingStatus(owner,target) !== 'active' || !versionGuard())) throw stale();
+    if (!requests.length) return [];
     try {
       const client = await this.client(lease);
       this.check(lease);
-      const device = this.matching(await this.inventory(client,lease),target);
-      this.check(lease);
-      if (!versionGuard()) throw stale();
-      const stillPresent = this.track(device);
-      const guard = () => stillPresent() && versionGuard();
-      return {...this.describe(device,lease,guard),response_context:this.registerReceipt(lease,guard)};
+      const inventory = await this.inventory(client,lease);
+      return requests.map(({target,versionGuard}) => {
+        if (!versionGuard()) throw stale();
+        const device=this.match(inventory,target);
+        if (!device) return undefined;
+        const stillPresent = this.track(device);
+        const guard = () => stillPresent() && versionGuard();
+        return {...this.describe(device,lease,guard),response_context:this.registerReceipt(lease,guard)};
+      });
     } catch (error) { this.providerError(error,lease); }
   }
   async read(raw: unknown) {
