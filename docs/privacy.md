@@ -169,6 +169,14 @@ sharing state. This lookup runs locally, returns only reader descriptions and
 creates no stored associations. Reading a suggested source still requires its
 normal consent. The lookup does not contact weather or map providers.
 
+When a selected walking-history entry includes its requested destination, the
+relay can issue a temporary reference to that plan. Looking up a forecast
+through it requires both walking-history and weather-history access for the
+same owner. The Mac reads the retained records locally and checks their versions
+and expiry. The reference expires within five minutes and is lost on restart.
+No separate copy of the destination or forecast is written to a relationship
+database.
+
 The connected AI can select relevant permitted location, weather, walking/terrain,
 recent-place and health evidence for a reply or an unprompted suggestion. The Mac rechecks every submitted
 source receipt before saving that message, including sharing stops, deletion,

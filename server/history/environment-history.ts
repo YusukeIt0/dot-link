@@ -1,16 +1,25 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { z } from 'zod';
 import { ToolRejection } from '../tool-response.ts';
+import type { WeatherPoint } from '../weather/types.ts';
 import { ArchiveAuthority, type ArchiveLease } from './archive-authority.ts';
 import type { ArchiveInput, ArchiveQuery, ArchiveRecord } from './archive-store.ts';
-import { environmentFields, projectEnvironment } from './environment-fields.ts';
+import { archivedPlanDestination, environmentFields, forecastForSpecifiedPoint, projectEnvironment } from './environment-fields.ts';
 import type { HistoryPageInput, SelectedHistoryReader } from './factor-tool.ts';
+import { SEVEN_DAYS_MS } from './retention.ts';
 
 type Source = 'weather' | 'mobility';
 type Capture = ((row: ArchiveInput) => void) & {readonly since: number};
 type Reference = {lease: ArchiveLease; issuedAt: number; expires: number};
 type Window = {start: number; end: number};
-type Selection = Reference & {source: Source; fields: readonly string[]; window: Window; query: ArchiveQuery};
+type Selection = Reference & {source: Source; fields: readonly string[]; window: Window; query: ArchiveQuery; destinationKey?: string};
 type Cursor = Selection & {query: ArchiveQuery & {cursor: string}};
+type Version = {id: string; digest: string};
+type Receipt = Reference & {evidenceExpiry: number; versions?: Version[]};
+type PlanReference = Reference & {version: Version; receiptId: string};
+type Destination = {owner: string; point: WeatherPoint; key: string};
+type ForecastWindow = {start_at: string; end_at: string; known_at: string};
+type ForecastPage = {status: 'available' | 'partial' | 'unavailable' | 'empty'; entries: object[]; receiptIds: string[]; next_cursor: string | null};
 
 const lifetime = 5 * 60_000;
 const pageBytes = 48 * 1024;
@@ -19,6 +28,8 @@ const unavailable = () => ({status: 'unavailable', entries: [], next_cursor: nul
 const changed = () => new ToolRejection('history_access_changed', 'Historical access changed. Use the currently authorized evidence.');
 const invalid = () => new ToolRejection('invalid_arguments', 'Choose supported fields and a bounded interval for this source.');
 const byteSize = (data: object) => Buffer.byteLength(JSON.stringify(data));
+const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const instant = z.string().max(40).datetime({offset: true});
 
 function remember<T extends Reference>(map: Map<string, T>, value: T, now: number, maximum: number) {
   for (const [id, entry] of map) if (entry.expires <= now) map.delete(id);
@@ -51,7 +62,8 @@ export class EnvironmentHistory {
   private readonly authority: ArchiveAuthority;
   private readonly now: () => number;
   private readonly cursors = new Map<string, Cursor>();
-  private readonly receipts = new Map<string, Reference & {evidenceExpiry: number}>();
+  private readonly receipts = new Map<string, Receipt>();
+  private readonly plans = new Map<string, PlanReference>();
   private readonly captureFault = new Map<Source, string>();
 
   constructor(authority: ArchiveAuthority, now: () => number = Date.now) {
@@ -87,12 +99,50 @@ export class EnvironmentHistory {
     if (!receipt) return;
     const guard = () => {
       if (this.receipts.get(id) !== receipt) return false;
-      if (this.allowed(receipt)) return true;
+      if (this.allowed(receipt) && this.versionsMatch(receipt)) return true;
       this.receipts.delete(id);
       return false;
     };
     if (guard()) return {owner: receipt.lease.owner, guard, recallAllowed: () =>
-      this.now() >= receipt.issuedAt && this.now() < receipt.evidenceExpiry && this.authority.allows(receipt.lease)};
+      this.now() >= receipt.issuedAt && this.now() < receipt.evidenceExpiry &&
+      this.authority.allows(receipt.lease) && this.versionsMatch(receipt)};
+  }
+
+  private versionsMatch(receipt: Receipt) {
+    const versions = receipt.versions;
+    if (!versions) return true;
+    try {
+      // Empty destination pages still depend on an accessible archive.
+      const rows = this.authority.recordsById(receipt.lease, versions.map(version => version.id));
+      return versions.every((version, index) => rows[index] && digest(rows[index]) === version.digest);
+    } catch { return false; }
+  }
+
+  planDestination(reference: string) {
+    const plan = this.plans.get(reference);
+    if (!plan) return;
+    if (!this.allowed(plan)) { this.plans.delete(reference); return; }
+    const receipt = this.responseContext(plan.receiptId);
+    if (!receipt || receipt.owner !== plan.lease.owner) return;
+    try {
+      const [row] = this.authority.recordsById(plan.lease, [plan.version.id]);
+      if (!row || digest(row) !== plan.version.digest) return;
+      const point = archivedPlanDestination(row);
+      if (!point) return;
+      const guard = () => this.plans.get(reference) === plan && receipt.guard();
+      return {owner: receipt.owner, ...point, receiptId: plan.receiptId, guard};
+    } catch { return; }
+  }
+
+  forecastsForDestination(point: WeatherPoint, owner: string, window: ForecastWindow, fields: readonly string[], cursor?: string): ForecastPage {
+    if (![window.start_at, window.end_at, window.known_at].every(time => instant.safeParse(time).success) ||
+        Date.parse(window.end_at) - Date.parse(window.start_at) > SEVEN_DAYS_MS) throw invalid();
+    const key = digest([owner, point.latitude, point.longitude, window.start_at, window.end_at, window.known_at, fields]);
+    const page = this.read('weather', cursor === undefined ? {...window, fields: [...fields], limit: maximumSourceRecords} : {cursor},
+      {owner, point, key});
+    if (!('response_context' in page) || !page.response_context) return {...unavailable(), status: 'unavailable', receiptIds: []};
+    return {status: page.next_cursor || page.status === 'partial' ? 'partial' : page.entries.length ? 'available' : 'empty',
+      entries: page.entries, receiptIds: page.response_context.arguments.archive_read_ids, next_cursor: page.next_cursor};
   }
 
   private allowed(ref: Reference) {
@@ -100,10 +150,10 @@ export class EnvironmentHistory {
     return ref.issuedAt <= now && now < ref.expires && this.authority.allows(ref.lease);
   }
 
-  private select(source: Source, input: HistoryPageInput): Selection | undefined {
+  private select(source: Source, input: HistoryPageInput, destinationKey?: string): Selection | undefined {
     if ('cursor' in input) {
       const saved = this.cursors.get(input.cursor);
-      if (!saved || saved.source !== source) throw changed();
+      if (!saved || saved.source !== source || saved.destinationKey !== destinationKey) throw changed();
       if (!this.allowed(saved)) { this.cursors.delete(input.cursor); throw changed(); }
       return saved;
     }
@@ -119,19 +169,21 @@ export class EnvironmentHistory {
     const owner = this.authority.historyOwner(source);
     const lease = owner && this.authority.capture(owner, source);
     if (!lease) return;
-    return {lease, source, fields: [...input.fields], window: {start, end}, issuedAt: now, expires: now + lifetime,
+    return {lease, source, fields: [...input.fields], window: {start, end}, issuedAt: now, expires: now + lifetime, destinationKey,
       query: {fromMs: start, toMs: end, knownAtMs: known, limit: Math.min(input.limit, maximumSourceRecords), maxBytes: 16 * 1024}};
   }
 
-  private read(source: Source, input: HistoryPageInput) {
-    const selection = this.select(source, input);
-    if (!selection) return unavailable();
+  private read(source: Source, input: HistoryPageInput, destination?: Destination) {
+    const selection = this.select(source, input, destination?.key);
+    if (!selection || (destination && selection.lease.owner !== destination.owner)) return unavailable();
     const {lease, fields, window, query} = selection;
     let expires = selection.expires;
     let evidenceExpiry = Infinity;
     let bytesLeft = pageBytes - 1536;
     let unsupported = 0, reduced = 0, unreadable = 0, capacityOmitted = false;
     const entries: object[] = [];
+    const versions: Version[] = [];
+    const plans: {entry: object; version: Version}[] = [];
     let position = query.cursor;
     // Different fields can occupy separate parts of one forecast or route.
     // Skip unrelated parts locally, keeping a firm work bound on sparse windows.
@@ -148,21 +200,32 @@ export class EnvironmentHistory {
         evidenceExpiry = Math.min(evidenceExpiry, row.expiresAtMs);
         if (row.version !== 1) { unsupported++; continue; }
         try {
+          if (destination && !forecastForSpecifiedPoint(row, destination.point)) continue;
           const budget = bytesLeft - 512 * (batch.records.length - index - 1);
           const {entry, reduced: limited} = project(source, row, fields, window, budget);
           if (!entry) continue;
           entries.push(entry);
           bytesLeft -= byteSize(entry) + 1;
+          if (destination || (source === 'mobility' && 'endpoints' in entry && archivedPlanDestination(row))) {
+            const version = {id: row.id, digest: digest(row)};
+            versions.push(version);
+            if (source === 'mobility') plans.push({entry, version});
+          }
           if (limited) reduced++;
         } catch { unreadable++; }
       }
       position = batch.nextCursor ?? undefined;
       if (entries.length || !position) break;
     }
-    const ref = {lease, issuedAt: selection.issuedAt, expires, evidenceExpiry};
+    const ref = {lease, issuedAt: selection.issuedAt, expires, evidenceExpiry,
+      ...(destination || versions.length ? {versions} : {})};
     if (!this.allowed(ref)) throw changed();
     const now = this.now();
     const id = remember(this.receipts, ref, now, 96);
+    for (const {entry, version} of plans) {
+      const plan = {lease, issuedAt: ref.issuedAt, expires, version, receiptId: id};
+      Object.assign(entry, {plan_ref: remember(this.plans, plan, now, 96)});
+    }
     const next = position ? remember(this.cursors, {...selection, expires, query: {...query, cursor: position}}, now, 40) : null;
     const failed = this.captureFault.get(source) === lease.stamp;
     const partial = capacityOmitted || failed || unsupported > 0 || unreadable > 0 || reduced > 0 || (!entries.length && !!next);

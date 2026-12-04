@@ -8,7 +8,7 @@ import test, {type TestContext} from 'node:test';
 import { ArchiveAuthority } from '../server/history/archive-authority.ts';
 import { openArchive, sealArchive } from '../server/history/archive-crypto.ts';
 import { HistoryArchiveStore } from '../server/history/archive-store.ts';
-import { satelliteArchiveRecord, weatherArchiveRecords, type WeatherScope } from '../server/history/environment-fields.ts';
+import { mobilityArchiveRecords, satelliteArchiveRecord, weatherArchiveRecords, type WeatherScope } from '../server/history/environment-fields.ts';
 import { EnvironmentHistory } from '../server/history/environment-history.ts';
 import { readFactorHistory } from '../server/history/factor-tool.ts';
 import type { SatellitePrecipitation } from '../server/weather/satellite.ts';
@@ -196,6 +196,72 @@ test('forecast versions retain cutoff, selected fields and location privacy acro
   assert.throws(() => f.reader.readSelectedHistory({...period, known_at: iso(start + 2 * hour)}));
   f.setTime(start);
   assert.throws(() => f.reader.readSelectedHistory({cursor:initial.next_cursor!}));
+});
+
+test('a destination forecast continuation stays with its source, exact point, interval, cutoff, projection and owner', async t => {
+  const f = fixture(t);
+  await f.control('enable');
+  const writer = f.history.capture(owner, 'weather')!;
+  for (let edition = 0; edition < 12; edition++) {
+    f.setTime(start + edition);
+    writer(forecast(f.now(), edition));
+  }
+  const point = {latitude: 10, longitude: 100};
+  const window = {start_at: period.start_at, end_at: period.end_at, known_at: iso(f.now())};
+  const read = (p = point, w = window, fields = ['temperature'], id = owner, cursor?: string) =>
+    f.history.forecastsForDestination(p, id, w, fields, cursor);
+  const page = read();
+  assert.equal(page.status, 'partial');
+  const cursor = page.next_cursor;
+  assert.ok(cursor);
+  const next = () => read(point, window, ['temperature'], owner, cursor);
+  assert.throws(() => read({...point, latitude: 10.000001}, window, ['temperature'], owner, cursor));
+  assert.throws(() => read(point, {...window, end_at: iso(start + day + 1)}, ['temperature'], owner, cursor));
+  assert.throws(() => read(point, {...window, known_at: iso(start)}, ['temperature'], owner, cursor));
+  assert.throws(() => read(point, window, ['humidity'], owner, cursor));
+  assert.throws(() => read(point, window, ['temperature'], 'd'.repeat(64), cursor));
+  assert.throws(() => f.reader.readSelectedHistory({cursor}));
+  const ordinary = f.reader.readSelectedHistory(period);
+  assert.ok(ordinary.next_cursor);
+  assert.throws(() => read(point, window, ['temperature'], owner, ordinary.next_cursor!));
+  assert.throws(() => read(point, {...window, end_at: iso(start + 8 * day + 1)}));
+  const last = next();
+  assert.equal(last.next_cursor, null);
+  assert.equal(page.entries.length + last.entries.length, 12);
+  assert.ok(f.history.responseContext(last.receiptIds[0])?.guard());
+});
+
+test('the selected source rows must still match when a plan, forecast response or recall is reopened', async t => {
+  const f = fixture(t);
+  await f.control('enable');
+  await f.authority.control(owner, (await f.authority.status(owner)).epoch, {action: 'set', source: 'mobility', enabled: true});
+  const point = {latitude: 10, longitude: 100};
+  const destination = {...point, source: 'verified_map_reference' as const, reference: 'fixture'};
+  const weather = forecast(start, 22);
+  const mobility = mobilityArchiveRecords({context_id: 'fixture', destination, walking: true, terrain: false}, iso(start),
+    {status: 'finished', requested_at: iso(start), retrieved_at: iso(start), origin: point,
+      walking: {status: 'available', endpoints: [], candidates: []}}, start);
+  f.history.capture(owner, 'weather')!(weather);
+  mobility.forEach(f.history.capture(owner, 'mobility')!);
+  const page = f.history.reader('mobility').readSelectedHistory({start_at: iso(start), end_at: iso(start + 1), fields: ['endpoints'], limit: 1});
+  const ref = (page.entries[0] as {plan_ref: string}).plan_ref;
+  const plan = f.history.planDestination(ref)!;
+  assert.ok(plan.guard());
+  const planReceipt = f.history.responseContext(plan.receiptId)!;
+  const match = f.history.forecastsForDestination(point, owner, {
+    start_at: period.start_at, end_at: period.end_at, known_at: iso(start)}, period.fields);
+  const weatherReceipt = f.history.responseContext(match.receiptIds[0])!;
+  assert.ok(weatherReceipt.guard() && weatherReceipt.recallAllowed());
+  const replace = (source: 'mobility' | 'weather', id: string) => f.authority.updatePayload(
+    f.authority.capture(owner, source)!, id, () => ({kind: 'replacement'}));
+  replace('mobility', mobility[0].id);
+  assert.equal(f.history.planDestination(ref), undefined);
+  assert.equal(plan.guard(), false);
+  assert.equal(planReceipt.recallAllowed(), false);
+  assert.equal(weatherReceipt.guard(), true);
+  replace('weather', weather.id);
+  assert.equal(weatherReceipt.guard(), false);
+  assert.equal(weatherReceipt.recallAllowed(), false);
 });
 
 test('empty and partial responses receive scoped receipts; stop, delete, owner changes and expiry fence response and capture', async t => {
