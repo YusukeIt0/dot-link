@@ -162,6 +162,13 @@ pending verification. See the [Polar API agreement](https://www.polar.com/en/leg
 
 ## Responses using several context sources
 
+Dot can request a list of supported connections between readers. The list
+contains public capability descriptions. To follow one from a previous read,
+the relay checks the source-issued identifier against the current source and
+sharing state. This lookup runs locally, returns only reader descriptions and
+creates no stored associations. Reading a suggested source still requires its
+normal consent. The lookup does not contact weather or map providers.
+
 The connected AI can select relevant permitted location, weather, walking/terrain,
 recent-place and health evidence for a reply or an unprompted suggestion. The Mac rechecks every submitted
 source receipt before saving that message, including sharing stops, deletion,

@@ -21,6 +21,27 @@ observation, forecast or walking plan could materially change the answer, use
 evidence need not interrupt the conversation or prompt another settings request.
 Silence is a valid result.
 
+When a connection between sources is unclear, `discover_related_context` can
+suggest the next reader. An empty request lists the installed mappings. Each
+`from` path names an ordinary reader followed by the field in its result that
+holds the starting identifier. For example, copy the location read's
+`context.context_id` into `reference` and use
+`get_location_context.context.context_id` as `from` to discover a forecast
+reader for the current fix. The reverse mapping applies to current-location
+forecasts. A forecast for a separately specified place cannot identify the
+phone's location. Walking and terrain reads can point back to their origin.
+Use the static arguments in `handoff` for the suggested reader. The two field
+paths under `match` identify the fix on the original and subsequent reads. If
+either is missing or the identifiers differ, discard the connection. The phone
+may have moved between calls. These mappings apply to the current fix.
+
+A lookup evaluates one step and checks at most 32 matching declarations.
+`partial` means additional mappings may apply. A more specific `relation`
+narrows the lookup. An unavailable reference gives no basis for a conclusion
+about the place or the person. A result contains only capability descriptions.
+Use the chosen reader to obtain evidence, attribution, times and the receipts
+for a response. When the appropriate reader is already clear, call it directly.
+
 An explicit Weather read can also include a recent estimate of rain in nearby
 areas derived from NOAA. The model forecast and satellite grid carry separate
 source and time information. Use the area relevant to the person's plan. If

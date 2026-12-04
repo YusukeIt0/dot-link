@@ -297,6 +297,10 @@ configuration, or the wake phrase.
 
 ## Optional weather context
 
+With current location and weather sharing enabled, Dot can use a location it
+has just read to discover the corresponding forecast reader. This works with
+your existing sharing choices and requires no additional setup.
+
 Open **Sharing settings → Weather context** on the companion for your selected Mac.
 Read the disclosure and the MET Norway service terms. With Even 0.4.1 and Mac
 0.5.0, turning Weather on shares both forecasts and satellite estimates of recent

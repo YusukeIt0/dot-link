@@ -33,7 +33,7 @@ const fixSchema = z.object({
 }).strict();
 type Subscription = z.infer<typeof subscriptionSchema>;
 type GeographicContext={status:GeographyState}&Partial<GeographicEvidence>;
-interface FixRecord { id: string; contextSequence:number; fix: LocationFix; receivedAt: number; geography?:GeographicContext; geographyRevision?:string; weather?:WeatherEvidence; weatherRevision?:string; weatherEpoch?:string; weatherRecallAllowed?: () => boolean; }
+interface FixRecord { id: string; fixId: string; contextSequence:number; fix: LocationFix; receivedAt: number; geography?:GeographicContext; geographyRevision?:string; weather?:WeatherEvidence; weatherRevision?:string; weatherEpoch?:string; weatherRecallAllowed?: () => boolean; }
 interface Pending { id: string; contextSequence:number; anchor: LocationFix; createdAt: number; status: 'sending' | 'accepted' | 'failed'; attempts: number; geographyRevision?:string; weatherRevision?:string; }
 
 /** Stable retry identity shared by the outcome store and outbound bridge. */
@@ -78,7 +78,7 @@ export class LocationContext {
   private sequence = -1;
   private latest?: FixRecord;
   private reads = new Map<string, FixRecord>();
-  private mobilityReads = new Map<string, {contextId: string; guard: () => boolean; evidence: object; expires: number}>();
+  private mobilityReads = new Map<string, {contextId: string; fixId: string; guard: () => boolean; evidence: object; expires: number}>();
   private outcomes = new Map<string, { disposition: 'silent' | 'announce'; text?: string; utterance_id?: string; receiptKey?: string; result: unknown }>();
   private pending?: Pending;
   private lastAnchor?: LocationFix;
@@ -194,7 +194,7 @@ export class LocationContext {
       const previousWeather = sameCell ? {weather:this.latest!.weather,weatherRevision:this.latest!.weatherRevision,
         weatherEpoch:this.latest!.weatherEpoch,weatherRecallAllowed:this.latest!.weatherRecallAllowed} : {};
       if (!sameCell) this.weatherDirty = undefined;
-      this.latest = { id: randomUUID(), contextSequence:++this.contextSequence, fix: p.fix, receivedAt: this.now(), ...previousWeather }; this.received++;
+      this.latest = { id: randomUUID(), fixId: randomUUID(), contextSequence:++this.contextSequence, fix: p.fix, receivedAt: this.now(), ...previousWeather }; this.received++;
     }
     this.syncGeography(true);this.maybeEvent(); this.changes.emit();
     return { accepted: true, ...this.status() };
@@ -207,7 +207,7 @@ export class LocationContext {
     this.reads.set(current.id, current);
     while (this.reads.size > 20) this.reads.delete(this.reads.keys().next().value!);
     this.lastReadAt = new Date(this.now()).toISOString(); this.changes.emit();
-    return { ...status, response_context: {tool: 'respond_to_context', arguments: {context_id: current.id}, expires_no_later_than: new Date(Math.min(this.leaseUntil, Date.parse(current.fix.measured_at) + LOCATION_FRESH_MS)).toISOString()}, activity_guidance: contextActivityGuidance, context: { context_id: current.id, ...current.fix, received_at: new Date(current.receivedAt).toISOString(),
+    return { ...status, response_context: {tool: 'respond_to_context', arguments: {context_id: current.id}, expires_no_later_than: new Date(Math.min(this.leaseUntil, Date.parse(current.fix.measured_at) + LOCATION_FRESH_MS)).toISOString()}, activity_guidance: contextActivityGuidance, context: { context_id: current.id, fix_id: current.fixId, ...current.fix, received_at: new Date(current.receivedAt).toISOString(),
       source: 'phone_location', update_id: this.pending?.id ?? null, ...(current.geography?{geography:current.geography}:{}), ...(current.weather?{weather:current.weather}:{}) },
       recent_announcements: recentAnnouncements?.() ?? [...this.outcomes.values()].filter(o => o.disposition === 'announce' && !ownerChatDelivery(o.result)).slice(-5).map(o => o.text) };
   }
@@ -222,7 +222,7 @@ export class LocationContext {
       if (owner !== this.owner || (subscribed && !this.active()) || JSON.stringify(weatherQueryPoint(this.latest!.fix)) !== cell)
         throw new ToolRejection('location_changed', 'Location access changed; read fresh context.');
     };
-    return {fix: {...record.fix}, contextId: record.id, guard,
+    return {fix: {...record.fix}, contextId: record.id, fixId: record.fixId, guard,
       validUntil: Math.min(this.leaseUntil, Date.parse(record.fix.measured_at) + LOCATION_FRESH_MS, subscribed ? this.active()!.expiresAt : Infinity)};
   }
   attachWeather(fix: LocationFix, evidence: WeatherEvidence, epoch: string, recallAllowed: () => boolean) {
@@ -270,7 +270,7 @@ export class LocationContext {
       const existing = [...this.mobilityReads].find(([, read]) => read.evidence === result);
       if (existing) return this.mobilityResult(result, existing[0], existing[1]);
       const mobility_read_id = randomUUID();
-      this.mobilityReads.set(mobility_read_id, {contextId: input.context_id, evidence: result, expires: validUntil, guard: () => {
+      this.mobilityReads.set(mobility_read_id, {contextId: input.context_id, fixId: read!.fixId, evidence: result, expires: validUntil, guard: () => {
         guard();
         if (this.now() >= validUntil) throw new ToolRejection('mobility_context_expired', 'Walking/terrain evidence expired. Re-read useful context and reconsider.');
         return true;
@@ -279,14 +279,20 @@ export class LocationContext {
       return this.mobilityResult(result, mobility_read_id, this.mobilityReads.get(mobility_read_id)!);
     }catch(error){guard();throw error;}
   }
-  private mobilityResult(result: object, id: string, read: {contextId: string; expires: number}) {
-    return {...result, mobility_read_id: id, response_context: {tool: 'respond_to_context',
+  private mobilityResult(result: object, id: string, read: {contextId: string; fixId: string; expires: number}) {
+    return {...result, mobility_read_id: id, location_fix_id: read.fixId, response_context: {tool: 'respond_to_context',
       arguments: {context_id: read.contextId, mobility_read_ids: [id]}, expires_no_later_than: new Date(read.expires).toISOString()}};
   }
   mobilityResponse(readId: string) {
     const read = this.mobilityReads.get(readId);
     if (!read) throw new ToolRejection('mobility_context_unknown', 'Walking/terrain evidence is unavailable. Re-read useful context and reconsider.');
     return read;
+  }
+  /** Context versions can change when weather or geography enriches one phone fix. */
+  currentReadFix(contextId: string) {
+    const read = this.reads.get(contextId);
+    this.requireResponseContext(read);
+    if (read.fixId === this.latest?.fixId) return {owner: this.owner!, fixId: read.fixId};
   }
   /** Capture the same location guard and client expiry used by individual replies. */
   responseContext(contextId: string, utteranceId?: string) {

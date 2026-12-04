@@ -95,6 +95,47 @@ test('completed walking retains the agreed admission interval for different foll
   const requested=await f.context.readMobility({...f.input(),terrain:true}) as any;
   assert.equal(requested.status,'finished');assert.equal(requested.terrain.status,'available');assert.equal(f.calls(),2);
 });
+
+test('a walking plan can lead to the location reader only while the original fix and mobility grant apply', async t => {
+  const f = fixture(t);
+  const call = async (name: string, args: object) => {
+    const result = await rpc(f.bridge, {jsonrpc: '2.0', id: 1, method: 'tools/call', params: {name, arguments: args}},
+      undefined, f.context) as any;
+    assert.equal(result.error, undefined);
+    return result.result.structuredContent;
+  };
+  const follow = (reference: string) => call('discover_related_context', {from: 'get_mobility_context.mobility_read_id', reference});
+  f.enable(true);
+  f.update();
+  const plan = await call('get_mobility_context', f.input());
+  const available = await follow(plan.mobility_read_id);
+  assert.deepEqual(available.capabilities, [{from: 'get_mobility_context.mobility_read_id', relation: 'has_location_reader',
+    to: 'location.context', provenance: 'derived', reader: 'get_location_context',
+    handoff: {arguments: {}, match: {origin: 'location_fix_id', result: 'context.fix_id'}}}]);
+  const [location] = available.capabilities;
+  const originFix = (await call(location.reader, location.handoff.arguments)).context.fix_id;
+  assert.equal(originFix, plan.location_fix_id);
+  const unavailable = await follow(randomUUID());
+  // A new fix can fall inside the response guard's 100 m tolerance but would
+  // yield a different snapshot if Dot followed the ordinary location reader.
+  f.advance(1000);
+  f.update(origin.latitude + 0.00001);
+  assert.notEqual((await call(location.reader, location.handoff.arguments)).context.fix_id, originFix);
+  assert.deepEqual(await follow(plan.mobility_read_id), unavailable);
+  assert.equal(f.calls(), 1);
+  f.advance(31_000);
+  f.update();
+  const latest = await call('get_mobility_context', f.input());
+  assert.deepEqual(await follow(latest.mobility_read_id), available);
+  f.disable();
+  assert.deepEqual(await follow(latest.mobility_read_id), unavailable);
+  f.rotate();
+  f.enable(true);
+  f.update();
+  assert.notEqual((await call(location.reader, location.handoff.arguments)).context.fix_id, latest.location_fix_id);
+  assert.deepEqual(await follow(latest.mobility_read_id), unavailable);
+  assert.equal(f.calls(), 2, 'discovery does not request a new walking plan');
+});
 for(const action of ['stop','revoke','move','expiry','close'] as const)test(`${action} aborts acquisition before publishing evidence`,async t=>{
   const f=fixture(t);f.enable(true);f.update();f.hold();const result=f.context.readMobility(f.input());
   const rejected=assert.rejects(result);

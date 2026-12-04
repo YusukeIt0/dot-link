@@ -3,6 +3,8 @@ import type { SwitchBotContext } from './switchbot/context.ts';
 import { switchbotTool, switchbotOperationTool } from './switchbot/tools.ts';
 import { HealthContext, healthEvent, healthTool, healthResponseTool } from './health/context.ts';
 import { decisionFactorResponse, isDecisionFactorTool, type DecisionFactorTool } from './context-guidance.ts';
+import { discoverRelationships, relationshipTool, type RelationshipMapping } from './relationships/discovery.ts';
+import { forecastRelationships, locationRelationships } from './relationships/registration.ts';
 import { WeatherContext, weatherContextTool } from './weather/context.ts';
 import { createServer, type IncomingMessage } from 'node:http';
 import { timingSafeEqual, randomUUID } from 'node:crypto';
@@ -40,7 +42,7 @@ const statusArguments = z.union([
 
 const contextResponders = new WeakMap<Bridge, ContextResponder>();
 
-interface FactorSources {
+export interface FactorSources {
   switchbot?: SwitchBotContext;
   bridge: Bridge;
   health?: HealthContext;
@@ -50,19 +52,27 @@ interface FactorSources {
   archives?: EnvironmentHistory;
 }
 type FactorReader = (args: unknown) => unknown;
-type FactorRegistration = {tool: DecisionFactorTool; bind: (sources: FactorSources) => FactorReader | undefined};
+export interface FactorRegistration {
+  tool: DecisionFactorTool;
+  bind: (sources: FactorSources) => FactorReader | undefined;
+  relationships?: readonly RelationshipMapping<FactorSources>[];
+}
+const hasRelationshipReader = (factors: readonly FactorRegistration[]) =>
+  factors.some(factor => factor.relationships?.some(mapping => mapping.version === 1));
 
-export function registerDecisionFactor<T extends DecisionFactorTool>(tool: T, bind: FactorRegistration['bind']) {
+export function registerDecisionFactor<T extends DecisionFactorTool>(
+  tool: T, bind: FactorRegistration['bind'], relationships?: FactorRegistration['relationships'],
+) {
   if (!isDecisionFactorTool(tool)) throw new Error('Register a reader using decisionFactorTool()');
-  return {tool, bind};
+  return {tool, bind, relationships};
 }
 
 export const decisionFactorReaders = [
   registerDecisionFactor(switchbotTool, ({switchbot}) => switchbot && (args => switchbot.read(args))),
   registerDecisionFactor(healthTool, ({health}) => health && (args => health.read(args))),
-  registerDecisionFactor(weatherContextTool, ({weather}) => weather && (args => weather.read(args))),
+  registerDecisionFactor(weatherContextTool, ({weather}) => weather && (args => weather.read(args)), forecastRelationships),
   registerDecisionFactor(locationContextTool, ({locations, bridge}) => locations && (args =>
-    locations.read(args, () => bridge.recentAnnouncements({}, true).messages.map(message => message.text)))),
+    locations.read(args, () => bridge.recentAnnouncements({}, true).messages.map(message => message.text))), locationRelationships),
   registerDecisionFactor(mobilityContextTool, ({locations}) => locations && (args => locations.readMobility(args))),
   registerDecisionFactor(locationHistoryTool, ({history}) => history && (args => history.read(args))),
   registerDecisionFactor(factorHistoryTool, ({history, health, archives}) => {
@@ -74,7 +84,7 @@ export const decisionFactorReaders = [
   }),
 ] as const satisfies readonly FactorRegistration[];
 
-export async function rpc(bridge: Bridge, raw: unknown, notifications?: NotificationInbox, locations?: LocationContext, history?: HistoryReader, weather?: WeatherContext, activation?: SharingActivation | SharingActivation[], health?: HealthContext, archives?: EnvironmentHistory, switchbot?: SwitchBotContext): Promise<unknown> {
+export async function rpc(bridge: Bridge, raw: unknown, notifications?: NotificationInbox, locations?: LocationContext, history?: HistoryReader, weather?: WeatherContext, activation?: SharingActivation | SharingActivation[], health?: HealthContext, archives?: EnvironmentHistory, switchbot?: SwitchBotContext, factors: readonly FactorRegistration[] = decisionFactorReaders): Promise<unknown> {
   const sources = {bridge, switchbot, health, weather, locations, history, archives};
   const hasContext = !!(switchbot || locations || health || history?.responseGuard || weather || archives);
   // Control and conversation tools retain their own response and error formats.
@@ -119,20 +129,30 @@ export async function rpc(bridge: Bridge, raw: unknown, notifications?: Notifica
         return { jsonrpc: '2.0', id, ...await subscriptionResponse(() =>
           method === 'events/subscribe' ? feature.subscribe(params) : feature.unsubscribe(params)) };
       }
-      case 'tools/list':
+      case 'tools/list': {
+        const available = factors.filter(factor => factor.bind(sources));
         result = {tools: [
-          ...decisionFactorReaders.filter(factor => factor.bind(sources)).map(factor => factor.tool),
+          ...available.map(factor => factor.tool),
+          ...(hasRelationshipReader(available) ? [relationshipTool] : []),
           ...controls.filter(control => control.available).map(({tool}) => bridge?.routing &&
             ['send_message_to_g2','reply_to_g2','announce_notification_to_g2','respond_to_context','respond_to_location','respond_to_health','respond_to_history'].includes(tool.name)
             ? {...tool,description:tool.description + ' ' + routingGuidance} : tool),
         ]};
         break;
+      }
       case 'tools/call': {
         // MCP envelopes may contain _meta/progressToken; feature arguments stay strict.
         const parsedCall = z.object({ name: z.string().min(1), arguments: z.unknown().optional() }).safeParse(params);
         if (!parsedCall.success) throw new ToolRejection('invalid_arguments', 'Specify a tool name from tools/list.');
         const { name, arguments: args } = parsedCall.data;
-        const factor = decisionFactorReaders.find(entry => entry.tool.name === name);
+        if (name === relationshipTool.name) {
+          return {jsonrpc: '2.0', id, ...await toolResponse(() => {
+            const available = factors.filter(factor => factor.bind(sources));
+            if (!hasRelationshipReader(available)) throw new ToolRejection('tool_unavailable', 'No relationship reader is available.');
+            return discoverRelationships(args, available, sources);
+          })};
+        }
+        const factor = factors.find(entry => entry.tool.name === name);
         if (factor) {
           return {jsonrpc: '2.0', id, ...await decisionFactorResponse(() => {
             const read = factor.bind(sources);
@@ -223,11 +243,12 @@ async function body(request: IncomingMessage, limit = 32768): Promise<unknown> {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
-export function bridgeServer(bridge: Bridge, tokens: { mcp: string; device: string; notification?: string; healthAdmin?: string }, notifications?: NotificationInbox, locations?: LocationContext, histories?: LocationHistoryStore, weather?: WeatherContext, activation?: SharingActivation | SharingActivation[], health?: HealthContext, archives?: FactorArchives, availability?: G2DeliveryAvailability, switchbot?: SwitchBotContext) {
+export function bridgeServer(bridge: Bridge, tokens: { mcp: string; device: string; notification?: string; healthAdmin?: string }, notifications?: NotificationInbox, locations?: LocationContext, histories?: LocationHistoryStore, weather?: WeatherContext, activation?: SharingActivation | SharingActivation[], health?: HealthContext, archives?: FactorArchives, availability?: G2DeliveryAvailability, switchbot?: SwitchBotContext, factors: readonly FactorRegistration[] = decisionFactorReaders) {
   if (tokens.mcp.length < 32 || tokens.device.length < 32 || tokens.mcp === tokens.device) throw new Error('Use distinct bridge tokens of at least 32 characters');
   if (notifications && (!tokens.notification || tokens.notification.length < 32 || [tokens.mcp, tokens.device].includes(tokens.notification))) throw new Error('Use a distinct notification ingestion token');
   if (health && (!tokens.healthAdmin || tokens.healthAdmin.length < 32 || [tokens.mcp,tokens.device,tokens.notification].includes(tokens.healthAdmin))) throw new Error('Use a distinct health settings token');
   const instance = randomUUID();
+  const registeredFactors = [...factors];
   let revision = 0;
   const waiting = new Set<() => void>();
   const changed = () => { revision++; for (const wake of [...waiting]) wake(); };
@@ -369,7 +390,7 @@ export function bridgeServer(bridge: Bridge, tokens: { mcp: string; device: stri
       }
       if (notifications && request.url === '/api/notifications' && request.method === 'POST') { send(200, await notifications.submit(await body(request))); return; }
       if (request.url === '/mcp' && request.method === 'POST') {
-        const result = await rpc(bridge, await body(request), notifications, locations, histories, weather, activation, health, archives?.environment, switchbot); send(result === undefined ? 202 : 200, result); return;
+        const result = await rpc(bridge, await body(request), notifications, locations, histories, weather, activation, health, archives?.environment, switchbot, registeredFactors); send(result === undefined ? 202 : 200, result); return;
       }
       if (request.url === '/mcp') { response.setHeader('Allow', 'POST'); send(405, { error: 'Method not allowed' }); return; }
       send(404, { error: 'Not found' });
