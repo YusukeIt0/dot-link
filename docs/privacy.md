@@ -175,7 +175,10 @@ source receipt before saving that message, including sharing stops, deletion,
 revocation and expiry. This includes history that influenced a suggestion even
 when the text mentions only the present. Silent decisions save no conversation message. Receipts and their bounded
 retry decisions stay in memory and do not create a combined sensor history or new
-data collection. Accepted answers use the ordinary conversation storage described
+data collection. When a new reader registers its own receipts, the relay verifies
+the issuing reader and its owner at commit. Dot's recent-announcement view also
+checks the original reader's recall permission. An answer that exceeds the
+per-source receipt limit is rejected before storage. Accepted answers use the ordinary conversation storage described
 above; stopping a source does not erase previously shared conversations. These
 checks depend on the AI submitting every source used in its reasoning or text;
 they do not infer provenance by inspecting generated prose.

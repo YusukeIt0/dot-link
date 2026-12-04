@@ -79,8 +79,17 @@ and mobility receipts must accompany their returned `context_id`. Specified-plac
 weather can be used without current-location sharing. Health and recent-place
 reads supply `health_read_ids` and `history_context_ids`. Saved forecasts and
 walking plans supply `archive_read_ids` in each source's `response_context.arguments`.
-Include those IDs when that source informed the reply. Each array is bounded to
-eight receipts; duplicates/order do not change retry identity.
+Include those IDs when that source informed the reply. An additional registered
+reader can supply `factor_read_ids` in its response mapping, keyed by its tool
+name. Only the source that issued a read receipt can validate it. Discovery
+references and fix identifiers cannot authorize a response.
+
+Each source array accepts up to eight IDs. If an answer needs a ninth receipt
+from one source, the relay rejects the entire response before delivery. Reconsider
+which question can be answered with a complete, smaller set of evidence, or
+withhold that answer. Dropping a receipt while retaining its conclusion would
+misrepresent the evidence. Within the budget, ordering and duplicates do not
+change retry identity.
 
 All selected guards run again inside the bridge's commit queue, immediately before
 storage. Revocation/deletion, expiry, movement and attached phone-clock history
