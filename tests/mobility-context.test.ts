@@ -104,10 +104,25 @@ test('a walking plan can lead to the location reader only while the original fix
     assert.equal(result.error, undefined);
     return result.result.structuredContent;
   };
-  const follow = (reference: string) => call('discover_related_context', {from: 'get_mobility_context.mobility_read_id', reference});
+  const follow = (reference: string) => call('discover_related_context', {from: 'get_mobility_context.mobility_read_id', relation:'has_location_reader', reference});
   f.enable(true);
   f.update();
-  const plan = await call('get_mobility_context', f.input());
+  const origin=(await call('get_location_context',{})).context;
+  const options=await call('discover_related_context',{from:'get_location_context.context.context_id',reference:origin.context_id});
+  const walk=options.capabilities.find((c:any)=>c.relation==='can_plan_walk');
+  assert.deepEqual(walk.handoff.arguments,{context_id:origin.context_id,walking:true});
+  assert.equal(walk.handoff.match.origin,'context.fix_id');
+  assert.equal(f.calls(),0);
+  const plan=await call(walk.reader,{...walk.handoff.arguments,destination,terrain:true});
+  assert.equal(plan[walk.handoff.match.result],origin.fix_id);
+  const selected=await call('discover_related_context',{from:'get_mobility_context.mobility_read_id',reference:plan.mobility_read_id});
+  const route=selected.capabilities.find((c:any)=>c.relation==='has_walking_alternatives');
+  const hill=selected.capabilities.find((c:any)=>c.relation==='has_model_terrain');
+  assert(route.in_result.fields.includes('walking.candidates'));
+  assert.equal(plan.walking.candidates[0].distance_m,112);
+  assert(hill.in_result.fields.includes('terrain.walking_candidate_index'));
+  assert.equal(plan.terrain.walking_candidate_index,0);
+  assert.equal(f.calls(),1);
   const available = await follow(plan.mobility_read_id);
   assert.deepEqual(available.capabilities, [{from: 'get_mobility_context.mobility_read_id', relation: 'has_location_reader',
     to: 'location.context', provenance: 'derived', reader: 'get_location_context',

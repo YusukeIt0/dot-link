@@ -479,8 +479,14 @@ app/version/project User-Agent; the service also sees the outgoing IP address.
 It receives no phone identifier, conversation, name or location history. Rounded
 coordinates can still be sensitive and are not anonymous.
 
-Dot may request a fresh shared current location or an explicitly requested place
-with coordinate provenance. Specified-place requests do not change or establish
+Dot may request a forecast at a fresh shared current location, an explicitly
+requested place with coordinate provenance, or a selected phone measurement
+from your retained location history. For the last option, the Mac rechecks
+your history and weather permissions before and after the lookup and when
+Dot uses its answer. Only the rounded point is needed for MET. The precise
+measurement stays under location history retention and deletion controls,
+with no copy in Weather History. Reading location history by itself makes
+no weather request. Specified-place requests do not change or establish
 current location. With a valid location subscription, fresh location and weather
 consent, changes in the MET forecast can enrich the existing location event.
 Dot decides whether to speak. Geography downloads never block weather acquisition.

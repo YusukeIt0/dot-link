@@ -290,3 +290,26 @@ test('unreadable protected file reports incomplete coverage and keeps permitted 
   writeFileSync(file,backup);
   assert.equal(f.page(start,start+2000).status,'available');
 });
+
+test('a point beyond the recent window remains bound to its protected phone observation and original source grant', async t=>{
+  const f=fixture(t);
+  f.legacyControl('enable');
+  await f.archive();await f.change({action:'period',period:'1m'});
+  f.at(start+1000);assert(f.upload());
+  f.at(start+8*day);
+  assert.equal(f.history.status(owner).historyCount,0);
+  assert.deepEqual(f.history.read({start_at:iso(start),end_at:iso(start+2000),detail:'observations'}).entries,[]);
+  const row=f.page(start,start+2000,['position']).entries[0];
+  assert(row.point_ref);
+  const point=f.history.observedPoint(row.point_ref);
+  assert(point);
+  assert.equal(point.measured_at,iso(start+1000));
+  assert.equal(point.owner,owner);
+  assert.equal(point.guard(),true);
+  f.at(f.now+5*60_000);
+  assert.equal(f.history.observedPoint(row.point_ref),undefined);
+  assert.equal(point.guard(),false);
+  assert.equal(point.recallAllowed(),true);
+  await f.archive(false);await f.archive();
+  assert.equal(point.recallAllowed(),false);
+});

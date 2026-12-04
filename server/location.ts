@@ -78,7 +78,7 @@ export class LocationContext {
   private sequence = -1;
   private latest?: FixRecord;
   private reads = new Map<string, FixRecord>();
-  private mobilityReads = new Map<string, {contextId: string; fixId: string; guard: () => boolean; evidence: object; expires: number}>();
+  private mobilityReads = new Map<string, {contextId: string; fixId: string; guard: () => boolean; evidence: object; walking: boolean; terrain: boolean; expires: number}>();
   private outcomes = new Map<string, { disposition: 'silent' | 'announce'; text?: string; utterance_id?: string; receiptKey?: string; result: unknown }>();
   private pending?: Pending;
   private lastAnchor?: LocationFix;
@@ -270,7 +270,10 @@ export class LocationContext {
       const existing = [...this.mobilityReads].find(([, read]) => read.evidence === result);
       if (existing) return this.mobilityResult(result, existing[0], existing[1]);
       const mobility_read_id = randomUUID();
-      this.mobilityReads.set(mobility_read_id, {contextId: input.context_id, fixId: read!.fixId, evidence: result, expires: validUntil, guard: () => {
+      const original = result as {walking?: {candidates?: unknown[]}; terrain?: {status?: string}};
+      const walking = Array.isArray(original.walking?.candidates) && original.walking.candidates.length > 0;
+      const terrain = ['available', 'partial', 'endpoint_models_only'].includes(original.terrain?.status ?? '');
+      this.mobilityReads.set(mobility_read_id, {contextId: input.context_id, fixId: read!.fixId, evidence: result, walking, terrain, expires: validUntil, guard: () => {
         guard();
         if (this.now() >= validUntil) throw new ToolRejection('mobility_context_expired', 'Walking/terrain evidence expired. Re-read useful context and reconsider.');
         return true;
@@ -292,7 +295,8 @@ export class LocationContext {
   currentReadFix(contextId: string) {
     const read = this.reads.get(contextId);
     this.requireResponseContext(read);
-    if (read.fixId === this.latest?.fixId) return {owner: this.owner!, fixId: read.fixId};
+    if (read.fixId === this.latest?.fixId) return {owner: this.owner!, fixId: read.fixId,
+      geography: !!read.geography?.source, mobility: !!this.mobility && this.mobilityAllowed};
   }
   /** Capture the same location guard and client expiry used by individual replies. */
   responseContext(contextId: string, utteranceId?: string) {
