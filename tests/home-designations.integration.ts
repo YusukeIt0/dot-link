@@ -294,6 +294,139 @@ test('a natural confirmation keeps its original Home proposal when two meters ha
   }
 });
 
+async function offerStudioMeter(t:TestContext,answerText='いいえ、次から赤い計器にして') {
+  const f=await household(t);
+  f.sensors[0].name='青い計器'; f.sensors[1].name='赤い計器';
+  const devices=(await f.tool('get_switchbot_context')).devices as {name:string;device_ref:string}[];
+  const blue=devices.find(device=>device.name==='青い計器')!;
+  const red=devices.find(device=>device.name==='赤い計器')!;
+  const origin=await f.ask('スタジオの温度は？');
+  const offer='次回から青い計器をスタジオの計器として使う？';
+  const proposal=await f.tool('propose_home_designation',{...origin,intent:'ask',action:'save',room:'Studio',
+    description:'スタジオの温度を確認する計器',device_ref:blue.device_ref,offer});
+  assert.equal(proposal.status,'awaiting_owner_confirmation');
+  await f.reply(origin.utterance_id,offer);
+  const answer=await f.ask(answerText,origin.utterance_id);
+  const respond=(decision:string,replacement?:object)=>f.tool('respond_to_home_designation',{
+    proposal:proposal.proposal,answer_id:answer.utterance_id,answer_text:answer.instruction_text,decision,replacement});
+  const lookup=()=>f.tool('get_saved_home_devices',{query:'Studio',utterance_id:answer.utterance_id});
+  const replacement={device_ref:red.device_ref,target_words:'赤い計器',instruction_words:'次から'};
+  return {f,blue,replacement,respond,lookup};
+}
+
+test('one paired redirection saves just the replacement meter regardless of when Dot declines the original',async t=>{
+  for(const order of ['decline first','redirect first','simultaneous']) {
+    const {f,respond,replacement,lookup}=await offerStudioMeter(t);
+    const decline=()=>respond('decline');
+    const redirect=()=>respond('redirect',replacement);
+    let saved;
+    if(order==='decline first') {
+      assert.equal((await decline()).status,'declined');
+      assert.deepEqual((await lookup()).matches,[]);
+      saved=await redirect();
+    } else if(order==='redirect first') {
+      saved=await redirect();
+      await decline();
+    } else {
+      [,saved]=await Promise.all([decline(),redirect()]);
+    }
+    assert.equal(saved.status,'saved',order);
+    assert.ok((await respond('accept')).data?.reason);
+    const {matches}=await lookup();
+    assert.equal(matches.length,1,order);
+    assert.equal(matches[0].device_name_at_confirmation,'赤い計器');
+    assert.deepEqual(f.reads,[]);
+    const reading=await f.tool('get_switchbot_context',{device_ref:matches[0].device.device_ref});
+    assert.equal(reading.state.temperature,21);
+    assert.deepEqual(f.reads,['meter-b']);
+    assert.deepEqual(f.commands,[]);
+    assert.equal((await f.phone('/api/updates')).value.homeApproval,undefined);
+  }
+});
+
+test('invalid Home proposal and redirection arguments leave the same paired turn usable for a correct retry',async t=>{
+  const f=await household(t);
+  const [blue]=(await f.tool('get_switchbot_context')).devices;
+  const origin=await f.ask('Which meter is in the studio?');
+  const command={...origin,intent:'ask',action:'save',room:'Studio',description:'Use for studio temperature.',
+    offer:'Use this meter for future studio questions?'};
+  const bad=await f.tool('propose_home_designation',{...command,device_ref:randomUUID()});
+  assert.ok(bad.data?.reason);
+  const good=await f.tool('propose_home_designation',{...command,device_ref:blue.device_ref});
+  assert.equal(good.status,'awaiting_owner_confirmation');
+  assert.deepEqual((await f.tool('get_saved_home_devices',{query:'Studio',utterance_id:origin.utterance_id})).matches,[]);
+
+  const {f:redirectHome,respond,replacement,lookup}=await offerStudioMeter(t);
+  const sameDevice=(await redirectHome.tool('get_switchbot_context')).devices.find((device:{name:string})=>device.name==='青い計器');
+  for(const invalid of [undefined,{...replacement,device_ref:randomUUID()},{...replacement,device_ref:sameDevice.device_ref},
+    {...replacement,target_words:'黄色い計器'},{...replacement,instruction_words:'来月'},
+    {...replacement,instruction_words:replacement.target_words}]) {
+    assert.ok((await respond('redirect',invalid)).data?.reason);
+    assert.deepEqual((await lookup()).matches,[]);
+  }
+  assert.equal((await respond('redirect',replacement)).status,'saved');
+  const {matches}=await lookup();
+  assert.equal(matches.length,1);
+  assert.equal(matches[0].device_name_at_confirmation,'赤い計器');
+  assert.deepEqual(redirectHome.commands,[]);
+});
+
+test('a plain refusal or a request for today leaves both meters unsaved',async t=>{
+  for(const answer of ['いいえ','今日は赤い計器でいい']) {
+    const {f,respond,replacement,lookup}=await offerStudioMeter(t,answer);
+    assert.equal((await respond('decline')).status,'declined');
+    assert.ok((await respond('redirect',replacement)).data?.reason);
+    assert.ok((await respond('accept')).data?.reason);
+    assert.deepEqual((await lookup()).matches,[]);
+    assert.equal((await f.phone('/api/updates')).value.homeApproval,undefined);
+    assert.deepEqual(f.commands,[]);
+  }
+});
+
+test('redirecting between identically named meters preserves the selected purpose and replaces the old physical description',async t=>{
+  const f=await household(t);
+  for(const sensor of f.sensors) sensor.name='室温計';
+  const {devices}=await f.tool('get_switchbot_context');
+  assert.deepEqual(devices.map((device:{name:string})=>device.name),['室温計','室温計']);
+  const [blue,red]=devices;
+  const origin=await f.ask('書斎の温度は？');
+  const offer='次回から書斎温度は青ラベルの計器で測る？';
+  const proposal=await f.tool('propose_home_designation',{...origin,intent:'ask',action:'save',room:'書斎',
+    description:'青ラベルの計器で書斎温度',device_ref:blue.device_ref,offer});
+  assert.equal(proposal.status,'awaiting_owner_confirmation');
+  await f.reply(origin.utterance_id,offer);
+  const answer=await f.ask('いいえ、次から赤ラベルにして',origin.utterance_id);
+  const respond=(purpose_words:string)=>f.tool('respond_to_home_designation',{proposal:proposal.proposal,
+    answer_id:answer.utterance_id,answer_text:answer.instruction_text,decision:'redirect',
+    replacement:{device_ref:red.device_ref,target_words:'赤ラベル',instruction_words:'次から',purpose_words}});
+  assert.ok((await respond('リビング湿度')).data?.reason);
+  assert.equal((await respond('書斎温度')).status,'saved');
+  const {matches}=await f.tool('get_saved_home_devices',{query:'書斎温度',utterance_id:answer.utterance_id});
+  assert.equal(matches.length,1);
+  assert.equal(matches[0].room,'書斎');
+  assert.equal(matches[0].device_name_at_confirmation,'室温計');
+  assert.match(matches[0].description,/書斎温度/u);
+  assert.match(matches[0].description,/赤ラベル/u);
+  assert.doesNotMatch(matches[0].description,/青/u);
+  assert.equal((await f.tool('get_switchbot_context',{device_ref:matches[0].device.device_ref})).state.temperature,21);
+  assert.deepEqual(f.reads,['meter-b']);assert.deepEqual(f.commands,[]);
+});
+
+test('stopping Home sharing during replacement verification prevents the save and invalidates its retry',async t=>{
+  const {f,respond,replacement,lookup}=await offerStudioMeter(t);
+  const inventory=f.holdInventory();
+  const pending=respond('redirect',replacement);
+  try {
+    await Promise.race([inventory.entered,pending.then(()=>{throw Error('No inventory check for replacement');})]);
+    await f.share(false);
+  } finally {inventory.release();}
+  assert.ok((await pending).data?.reason);
+  await f.share(true);
+  assert.ok((await respond('redirect',replacement)).data?.reason);
+  assert.deepEqual((await lookup()).matches,[]);
+  assert.deepEqual(f.commands,[]);
+});
+
 test('a saved Home device needs a current operation instruction at dispatch and preserves the retry identity',async t=>{
   const f=await household(t,true);
   const initial=(await f.tool('get_switchbot_context')).devices.find((d:{name:string})=>d.name==='Window blind');
