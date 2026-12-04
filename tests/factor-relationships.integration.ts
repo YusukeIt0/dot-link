@@ -169,7 +169,8 @@ test('a location read discovers the forecast capability only under the current f
   const allowed = await follow(original);
   assert.equal(allowed.status, 'complete');
   assert.deepEqual(allowed.capabilities, [{reader: 'get_weather_context', from: 'get_location_context.context.context_id',
-    relation: 'has_forecast_reader', to: 'weather.forecast', provenance: 'derived'}]);
+    relation: 'has_forecast_reader', to: 'weather.forecast', provenance: 'derived',
+    handoff: {arguments: {mode: 'current'}, match: {origin: 'context.fix_id', result: 'location_fix_id'}}}]);
   assert(!JSON.stringify(allowed).includes(original));
   assert.equal(allowed.response_context, undefined);
 

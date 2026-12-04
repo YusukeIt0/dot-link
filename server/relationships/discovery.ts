@@ -8,7 +8,9 @@ export interface RelationshipMapping<S> {
   relation: string;
   to: string;
   provenance: 'observation' | 'provider' | 'owner' | 'derived';
-  /** Check the original read in its source, synchronously, without I/O or issuing another read. */
+  /** Static call instructions and output fields for verifying both reads concern the same subject. */
+  handoff?: {arguments: Readonly<Record<string, string | boolean>>; match: {origin: string; result: string}};
+  /** Check the original read synchronously, without provider requests or issuing another evidence read. */
   authorize: (sources: S, reference: string) => boolean;
 }
 
@@ -26,7 +28,7 @@ const query = z.union([
 const vocabulary = {type: 'string', pattern: symbolPattern};
 export const relationshipTool = {
   name: 'discover_related_context',
-  description: 'Find a relevant next reader when the connection between sources is unclear. Use {} for public reference kinds and directional mappings. Each from path names the reader and output field holding the starting reference. Pass that path and the original identifier, optionally selecting a relation. Mappings point from that reference to the named reader; their order has no significance. A suggestion identifies a reader only. Read that source for fresh evidence with its permissions and response receipts. An unavailable or partial search cannot establish absence. Use a known direct reader immediately when it answers the question.',
+  description: 'Find a next reader when the connection between sources is unclear. Use {} for public mappings. Each from path names the reader and field holding a starting reference. Pass that path and its original identifier to check applicable readers. Complete means the lookup finished. Order implies no ranking. For a handoff, call the suggested reader with handoff.arguments and compare the fields named by match.origin on the original read and match.result on the new read. Use the connection only when both are present and equal. Current-location mappings require the same current fix and cannot identify a historical place. Obtain evidence and response receipts from ordinary reads. Partial or unavailable results cannot establish absence. Go directly to a known reader when possible.',
   inputSchema: {type: 'object', properties: {
     from: vocabulary,
     reference: {type: 'string', format: 'uuid', description: 'Source-issued read identifier for the specified starting kind.'},
@@ -35,7 +37,7 @@ export const relationshipTool = {
   annotations: {readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false},
 };
 
-type Capability = Pick<RelationshipMapping<unknown>, 'from' | 'relation' | 'to' | 'provenance'> & {reader: string};
+type Capability = Pick<RelationshipMapping<unknown>, 'from' | 'relation' | 'to' | 'provenance' | 'handoff'> & {reader: string};
 const mappingLimit = 32;
 
 export function discoverRelationships<S>(raw: unknown, factors: readonly RelationshipFactor<S>[], sources: S) {
@@ -59,7 +61,8 @@ export function discoverRelationships<S>(raw: unknown, factors: readonly Relatio
         }
       }
       const {from, relation, to, provenance} = mapping;
-      capabilities.push({from, relation, to, provenance, reader: factor.tool.name});
+      capabilities.push({from, relation, to, provenance, reader: factor.tool.name,
+        ...(mapping.handoff ? {handoff: mapping.handoff} : {})});
     }
   }
   return {version: 1, status: start && !capabilities.length ? 'unavailable' : 'complete', capabilities};

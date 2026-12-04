@@ -110,12 +110,17 @@ test('a walking plan can lead to the location reader only while the original fix
   const plan = await call('get_mobility_context', f.input());
   const available = await follow(plan.mobility_read_id);
   assert.deepEqual(available.capabilities, [{from: 'get_mobility_context.mobility_read_id', relation: 'has_location_reader',
-    to: 'location.context', provenance: 'derived', reader: 'get_location_context'}]);
+    to: 'location.context', provenance: 'derived', reader: 'get_location_context',
+    handoff: {arguments: {}, match: {origin: 'location_fix_id', result: 'context.fix_id'}}}]);
+  const [location] = available.capabilities;
+  const originFix = (await call(location.reader, location.handoff.arguments)).context.fix_id;
+  assert.equal(originFix, plan.location_fix_id);
   const unavailable = await follow(randomUUID());
   // A new fix can fall inside the response guard's 100 m tolerance but would
   // yield a different snapshot if Dot followed the ordinary location reader.
   f.advance(1000);
   f.update(origin.latitude + 0.00001);
+  assert.notEqual((await call(location.reader, location.handoff.arguments)).context.fix_id, originFix);
   assert.deepEqual(await follow(plan.mobility_read_id), unavailable);
   assert.equal(f.calls(), 1);
   f.advance(31_000);
@@ -127,6 +132,7 @@ test('a walking plan can lead to the location reader only while the original fix
   f.rotate();
   f.enable(true);
   f.update();
+  assert.notEqual((await call(location.reader, location.handoff.arguments)).context.fix_id, latest.location_fix_id);
   assert.deepEqual(await follow(latest.mobility_read_id), unavailable);
   assert.equal(f.calls(), 2, 'discovery does not request a new walking plan');
 });

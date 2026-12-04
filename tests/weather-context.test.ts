@@ -69,23 +69,50 @@ test('only a current weather receipt can lead back to its still-current phone lo
   f.enable();
   f.update();
   f.consent();
-  const atPhone = await call('get_weather_context', {mode: 'current'});
+  const initialLocation = await call('get_location_context', {});
+  const [forecast] = (await call('discover_related_context', {from: 'get_location_context.context.context_id',
+    reference: initialLocation.context.context_id})).capabilities;
+  assert.deepEqual(forecast.handoff, {arguments: {mode: 'current'}, match: {origin: 'context.fix_id', result: 'location_fix_id'}});
+  const atPhone = await call(forecast.reader, forecast.handoff.arguments);
+  assert.equal(atPhone.location_fix_id, initialLocation.context.fix_id, 'adding a forecast does not create a new phone fix');
+  assert.notEqual(atPhone.context_id, initialLocation.context.context_id, 'the enriched response has its own context version');
+  assert.notEqual(initialLocation.context.fix_id, initialLocation.context.context_id, 'the fix identity is separate from a receipt');
   const elsewhere = await call('get_weather_context', specified);
+  assert(!('location_fix_id' in elsewhere));
   const denied = await follow(randomUUID());
   const available = await follow(atPhone.weather_read_id);
   assert.deepEqual(available.capabilities, [{from: 'get_weather_context.weather_read_id', relation: 'has_location_reader',
-    to: 'location.context', provenance: 'derived', reader: 'get_location_context'}]);
+    to: 'location.context', provenance: 'derived', reader: 'get_location_context',
+    handoff: {arguments: {}, match: {origin: 'location_fix_id', result: 'context.fix_id'}}}]);
+  const [next] = available.capabilities;
+  assert.equal((await call(next.reader, next.handoff.arguments)).context.fix_id, atPhone.location_fix_id);
   assert.deepEqual(await follow(elsewhere.weather_read_id), denied, 'specified weather never establishes a phone location');
   assert.equal(f.calls(), 2, 'neither discovery path requests fresh weather');
   f.update(11);
+  assert.notEqual((await call(next.reader, next.handoff.arguments)).context.fix_id, atPhone.location_fix_id);
   assert.deepEqual(await follow(atPhone.weather_read_id), denied);
-  const afterMove = await call('get_weather_context', {mode: 'current'});
+  const afterMove = await call(forecast.reader, forecast.handoff.arguments);
+  assert.notEqual(afterMove.location_fix_id, initialLocation.context.fix_id);
   assert.deepEqual(await follow(afterMove.weather_read_id), available);
   f.consent(false);
   assert.deepEqual(await follow(afterMove.weather_read_id), denied);
   f.consent();
   assert.deepEqual(await follow(afterMove.weather_read_id), denied, 'a new sharing grant cannot revive the earlier read');
   assert.equal(f.calls(), 3);
+  // A current-weather provider can finish after another fix within the same
+  // coarse weather cell. Keep the acquisition fix, even if delivery is allowed.
+  let finish!:(evidence: WeatherEvidence) => void;
+  f.setLoad(() => new Promise(resolve => {finish = resolve;}));
+  const pending = call(forecast.reader, forecast.handoff.arguments);
+  await flush();
+  f.update(11.00001);
+  finish(f.evidence({latitude: 11, longitude: 20}));
+  const earlier = await pending;
+  const latest = await call(next.reader, next.handoff.arguments);
+  assert.notEqual(earlier.location_fix_id, latest.context.fix_id);
+  assert.deepEqual(await follow(earlier.weather_read_id), denied);
+  f.stop();
+  assert.equal((await call('get_location_context', {})).context, null);
 });
 
 test('weather archive captures only eligible acquisitions while specified and automatic current reads remain independent', async t => {

@@ -30,6 +30,10 @@ holds the starting identifier. For example, copy the location read's
 reader for the current fix. The reverse mapping applies to current-location
 forecasts. A forecast for a separately specified place cannot identify the
 phone's location. Walking and terrain reads can point back to their origin.
+Use the static arguments in `handoff` for the suggested reader. The two field
+paths under `match` identify the fix on the original and subsequent reads. If
+either is missing or the identifiers differ, discard the connection. The phone
+may have moved between calls. These mappings apply to the current fix.
 
 A lookup evaluates one step and checks at most 32 matching declarations.
 `partial` means additional mappings may apply. A more specific `relation`
