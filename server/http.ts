@@ -5,7 +5,7 @@ import { switchbotTool, switchbotOperationTool } from './switchbot/tools.ts';
 import { HealthContext, healthEvent, healthTool, healthResponseTool } from './health/context.ts';
 import { decisionFactorResponse, isDecisionFactorTool, type DecisionFactorTool } from './context-guidance.ts';
 import { discoverRelationships, relationshipTool, type RelationshipMapping } from './relationships/discovery.ts';
-import { forecastRelationships, geographicRelationship, healthRelationships, locationRelationships, mobilityRelationships, observedForecastRelationships, retainedGeographyRelationships, selectiveHistoryRelationships, weatherSelections } from './relationships/registration.ts';
+import { forecastRelationships, geographicRelationship, healthRelationships, homeDeviceRelationships, locationRelationships, mobilityRelationships, observedForecastRelationships, retainedGeographyRelationships, selectiveHistoryRelationships, weatherSelections } from './relationships/registration.ts';
 import { PlaceAssociations, savedPlacesTool, proposePlaceTool, placeTraversal } from './relationships/place-associations.ts';
 import { archiveTraversal } from './relationships/archive-traversal.ts';
 import { readRelatedContext, traversalTool, type TraversalProvider } from './relationships/traversal.ts';
@@ -107,7 +107,7 @@ export const decisionFactorReaders = [
     ({places}, id) => places?.responseContext(id), ({places}) => places && placeTraversal),
   registerDecisionFactor(savedHomeDevicesTool, ({home}) => home && (args => home.lookup(args)), undefined,
     ({home}, id) => home?.responseContext(id)),
-  registerDecisionFactor(switchbotTool, ({switchbot}) => switchbot && (args => switchbot.read(args))),
+  registerDecisionFactor(switchbotTool, ({switchbot}) => switchbot && (args => switchbot.read(args)), homeDeviceRelationships),
   registerDecisionFactor(healthTool, ({health}) => health && (args => health.read(args)), healthRelationships),
   registerDecisionFactor(weatherContextTool, ({weather, history}) => weather && (args => weather.read(args, history)),
     [...forecastRelationships, ...observedForecastRelationships, ...weatherSelections]),

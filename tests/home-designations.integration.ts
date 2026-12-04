@@ -154,7 +154,16 @@ test('oppositely assigned households select different meters with identical curr
     const match=bedroom.matches[0];
     assert.equal(match.room,'Bedroom');assert.equal(match.device.name,'Thermometer');
     assert.equal(match.device_name_at_confirmation,redInBedroom?'Red tag':'Blue tag');
-    const observation=await f.tool('get_switchbot_context',{device_ref:match.device.device_ref});
+    const from='get_saved_home_devices.matches[].device.device_ref';
+    const connections=await f.tool('discover_related_context',{from,reference:match.device.device_ref});
+    assert.equal(connections.capabilities.length,1);
+    const [state]=connections.capabilities;
+    assert.equal(state.relation,'has_device_state');assert.equal(state.reader,'get_switchbot_context');
+    assert.deepEqual(state.handoff.arguments,{device_ref:match.device.device_ref});
+    assert.deepEqual((await f.tool('discover_related_context',{from,reference:inventory.devices[0].device_ref})).capabilities,[]);
+    assert.deepEqual(f.reads,[]);
+    const observation=await f.tool(state.reader,state.handoff.arguments);
+    assert.equal(observation.device_ref,match.device.device_ref);
     assert.equal(observation.state.temperature,redInBedroom?21:30);
     assert.deepEqual(f.reads,[redInBedroom?'meter-b':'meter-a']); assert.deepEqual(f.commands,[]);
     const action=await f.tool('respond_to_context',{...match.response_context.arguments,...observation.response_context.arguments,
@@ -209,6 +218,9 @@ test('a saved Home device needs a current operation instruction at dispatch and 
   const open=await f.ask('Open my office blind now.');
   const lookup=async(id:string)=>(await f.tool('get_saved_home_devices',{query:'Office',utterance_id:id})).matches[0];
   const choice=await lookup(open.utterance_id);
+  const capabilities=await f.tool('discover_related_context',{from:'get_saved_home_devices.matches[].device.device_ref',reference:choice.device.device_ref});
+  assert.ok(capabilities.capabilities.some((entry:{relation:string})=>entry.relation==='has_supported_operations'));
+  assert.deepEqual(f.commands,[]);
   const operation={command:'turnOn',device_ref:choice.device.device_ref};
   assert.ok((await f.tool('operate_switchbot_device',operation)).data?.reason);
   const permission={kind:'current_request',utterance_id:open.utterance_id,owner_text:open.instruction_text};
