@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, renameSync, rmSync } from 'node:fs';
 import { request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -9,12 +9,15 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { Bridge } from '../server/bridge.ts';
 import { deviceServer } from '../server/device.ts';
+import { G2DeliveryAvailability } from '../server/g2-availability.ts';
 import { ArchiveAuthority } from '../server/history/archive-authority.ts';
 import { EnvironmentHistory } from '../server/history/environment-history.ts';
 import { mobilityArchiveRecords, weatherArchiveRecords } from '../server/history/environment-fields.ts';
 import { bridgeServer, decisionFactorReaders, registerDecisionFactor } from '../server/http.ts';
 import { decisionFactorTool } from '../server/context-guidance.ts';
 import { LocationContext } from '../server/location.ts';
+import { AssertionStore } from '../server/relationships/assertion-store.ts';
+import { PlaceAssociations, validatePlace } from '../server/relationships/place-associations.ts';
 import { WeatherContext, SATELLITE_TERMS, WEATHER_TERMS } from '../server/weather/context.ts';
 import { rainFrame } from './fixtures/rain-rate.ts';
 import { weatherSource, type WeatherEvidence } from '../server/weather/types.ts';
@@ -37,6 +40,19 @@ async function mcp(url: string, token: string, name: string, args: unknown) {
   assert.equal(response.status, 200);
   const rpc = await response.json();
   return rpc.error ?? rpc.result.structuredContent;
+}
+
+function recordFixtureForecast(history: EnvironmentHistory, owner: string, point: {latitude: number; longitude: number},
+  reference: string, temperature: number, receivedAt: number, validAt: number) {
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const evidence: WeatherEvidence = {status: 'ready', source: weatherSource, data_kind: 'model_forecast',
+    query_point: {latitude: 10, longitude: 20}, as_of: iso(receivedAt), checked_at: iso(receivedAt), retrieved_at: iso(receivedAt),
+    updated_at: iso(receivedAt - 1), retry_at: null, current: null, elevation_m: null, apparent_temperature_c: null, limitations: [],
+    forecast: [{valid_at: iso(validAt), temperature_c: temperature, humidity_percent: null, wind_m_s: null,
+      wind_from_degrees: null, pressure_hpa: null, cloud_percent: null, precipitation: []}]};
+  const write = history.capture(owner, 'weather');
+  assert(write);
+  weatherArchiveRecords(evidence, {mode: 'specified', place: {...point, source: 'map_reference', reference, label: 'Entrance'}}, receivedAt).forEach(write);
 }
 
 test('paired weather grants preserve MET and admit only authorized NOAA summaries to independently guarded history', async t => {
@@ -259,14 +275,8 @@ test('a historical plan selects forecast evidence at its requested point and loc
       limitations: ['A plan, not a journey'], walking: {status: 'available', endpoints: [], candidates: [{distance_m: 500, estimated_seconds: 400}]}}, now);
   assert(rows.length > 0);
   rows.forEach(write('mobility'));
-  const forecast = (point: typeof north, reference: string, temperature: number) => {
-    const evidence: WeatherEvidence = {status: 'ready', source: weatherSource, data_kind: 'model_forecast', query_point: {latitude: 10, longitude: 20},
-      as_of: iso(now), checked_at: iso(now), retrieved_at: iso(now), updated_at: iso(now - 1), retry_at: null, current: null,
-      elevation_m: null, apparent_temperature_c: null, limitations: [], forecast: [{valid_at: iso(valid), temperature_c: temperature,
-        humidity_percent: null, wind_m_s: null, wind_from_degrees: null, pressure_hpa: null, cloud_percent: null, precipitation: []}]};
-    weatherArchiveRecords(evidence, {mode: 'specified', place: {...point, source: 'map_reference', reference, label: 'Entrance'}}, now)
-      .forEach(write('weather'));
-  };
+  const forecast = (point: typeof north, reference: string, temperature: number) =>
+    recordFixtureForecast(relay.environment, owner, point, reference, temperature, now, valid);
   now += 1000;
   forecast(south, 'fixture/south', 33);
   now += 1000;
@@ -297,6 +307,33 @@ test('a historical plan selects forecast evidence at its requested point and loc
     result.evidence.flatMap(entry => entry.forecast.map(sample => sample.temperature_c));
 
   const ref = await planRef();
+  const sealed = relay.environment.sealPlan(ref);
+  assert(sealed);
+  assert.deepEqual([sealed.owner, sealed.latitude, sealed.longitude], [owner, north.latitude, north.longitude]);
+  assert.equal(sealed.requestedAt, iso(plannedAt - 10));
+  assert(sealed.guard());
+  assert.equal(relay.environment.sealPlan(randomUUID()), undefined);
+  assert.equal(relay.environment.bindingStatus(owner, sealed.binding), 'current');
+  assert.equal(relay.environment.readDesignatedPlan('b'.repeat(64), sealed.binding), undefined);
+  const label = 'Fixture exhibition meeting', description = 'Follow the selected northern plan';
+  const withLabel = relay.environment.withPlanLabel(owner, sealed.binding, label, description);
+  assert(withLabel);
+  assert(!Buffer.from(withLabel, 'base64url').includes(Buffer.from(label)));
+  assert.equal(relay.environment.planLabel(owner, sealed.binding), undefined);
+  assert.deepEqual(relay.environment.inspectDesignatedPlan(owner, sealed.binding), {...north, requestedAt: iso(plannedAt - 10)});
+  assert.deepEqual(relay.environment.planLabel(owner, withLabel), {...north, requestedAt: iso(plannedAt - 10), label, description});
+  const grant = relay.authority.capture(owner, 'mobility')!;
+  const file = join(directory, 'archive', 'sources', relay.authority.use(grant, (_key, generation) => generation) + '.sqlite');
+  renameSync(file, file + '.offline');
+  try {
+    assert.equal(relay.environment.bindingStatus(owner, withLabel), 'unavailable');
+    assert.equal(relay.environment.planLabel(owner, withLabel), undefined);
+  } finally { renameSync(file + '.offline', file); }
+  assert.equal(relay.environment.bindingStatus(owner, withLabel), 'current');
+  const designated = relay.environment.readDesignatedPlan(owner, sealed.binding);
+  assert(designated && designated.guard());
+  assert.notEqual(designated.receiptId, ref);
+  assert.equal((await relay.tool('respond_to_context', {disposition: 'silent', archive_read_ids: [designated.receiptId]})).stored_for_g2, false);
   const unknown = await follow(randomUUID(), revised);
   assert.equal(unknown.status, 'unavailable');
   assert.deepEqual(await follow(randomUUID(), revised), unknown);
@@ -376,23 +413,227 @@ test('a historical plan selects forecast evidence at its requested point and loc
   const fresh = await follow(await planRef(), first);
   assert.deepEqual(temperatures(fresh), [26], 'retained weather is accessible under a new read');
   await set('mobility', false);
+  assert.equal(relay.environment.planLabel(owner, withLabel), undefined);
+  assert.equal(relay.environment.withPlanLabel(owner, withLabel, label, description), undefined);
+  assert.equal(relay.environment.bindingStatus(owner, sealed.binding), 'retired');
+  assert.equal(designated.guard(), false);
   assert.deepEqual(await follow(ref, first), unknown);
   assert((await relay.tool('respond_to_context', {disposition: 'silent', ...fresh.response_context.arguments})).data?.reason);
   await set('mobility', true);
+  assert.equal(relay.environment.bindingStatus(owner, withLabel), 'retired');
+  assert.equal(relay.environment.planLabel(owner, withLabel), undefined);
+  assert.equal(relay.environment.readDesignatedPlan(owner, sealed.binding), undefined);
+  assert.equal(relay.environment.sealPlan(ref), undefined);
   assert.deepEqual(await follow(ref, first), unknown);
   const beforeRestart = await planRef();
+  const resealed = relay.environment.sealPlan(beforeRestart);
+  assert(resealed);
   await relay.stop();
   relay = await open();
   assert.deepEqual(await follow(beforeRestart, first), unknown);
+  assert.equal(relay.environment.bindingStatus(owner, sealed.binding), 'retired');
+  const reopened = relay.environment.readDesignatedPlan(owner, resealed.binding);
+  assert(reopened && reopened.guard());
+  assert.deepEqual([reopened.latitude, reopened.longitude], [north.latitude, north.longitude]);
+  assert.notEqual(reopened.receiptId, designated.receiptId);
   const restored = await planRef();
   assert.deepEqual(temperatures(await follow(restored, first)), [26]);
   activeOwner = 'b'.repeat(64);
+  assert.equal(relay.environment.bindingStatus(owner, resealed.binding), 'unavailable');
+  assert.equal(reopened.guard(), false);
   assert.deepEqual(await follow(restored, revised), unknown);
   activeOwner = owner;
   now += 6 * 60_000;
+  assert.equal(relay.environment.bindingStatus(owner, resealed.binding), 'current');
+  const renewed = relay.environment.readDesignatedPlan(owner, resealed.binding);
+  assert(renewed && renewed.guard());
   assert.deepEqual(await follow(restored, revised), unknown);
   assert.deepEqual(temperatures(await follow(await planRef(), first)), [26]);
   now += 8 * 24 * hour;
+  assert.equal(relay.environment.bindingStatus(owner, resealed.binding), 'retired');
+  assert.equal(relay.environment.readDesignatedPlan(owner, resealed.binding), undefined);
+  assert.equal(renewed.guard(), false);
   assert.deepEqual((await plans(['endpoints'])).entries, []);
   assert.equal(providerCalls, 0);
+});
+
+test('the saved-place reader and historical forecast traversal reproduce the exhibition comparison', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'exhibition-comparison-'));
+  const token = {device: randomBytes(32).toString('hex'), mcp: randomBytes(32).toString('hex')};
+  const owner = 'a'.repeat(64), foreign = 'b'.repeat(64);
+  const pairedRuntime = 'c'.repeat(64);
+  const availability = new G2DeliveryAvailability((subject, runtime) => subject === owner && runtime === pairedRuntime);
+  const ownerStatus = (id: string) => id === owner || id === foreign ? 'authorized' as const : 'unavailable' as const;
+  const hour = 3_600_000, start = Date.now() - 6 * hour, valid = start + 4 * hour;
+  const iso = (value: number) => new Date(value).toISOString();
+  let now = start;
+  const master = randomBytes(32);
+  const keys = {async create() { return {key: Buffer.from(master), wrapped: 'fixture-only'}; }, async open() { return Buffer.from(master); }};
+  const archive = new ArchiveAuthority(join(directory, 'archive'), keys, {ownerStatus, now: () => now});
+  const history = new EnvironmentHistory(archive, () => now);
+  const store = new AssertionStore(directory, keys, {namespace: 'places', validate: validatePlace, ownerStatus, now: () => now});
+  const questions = new Map<string, {owner: string; createdAt: number}>();
+  const places = new PlaceAssociations(store, history, id => questions.get(id), () => now);
+  const bridge = new Bridge(join(directory, 'bridge.json'), new WebhookSender(async () => { throw new Error('Unexpected webhook'); }), []);
+  const server = bridgeServer(bridge, token, undefined, undefined, undefined, undefined, undefined, undefined,
+    {authority: archive, environment: history}, availability, undefined, undefined, places);
+  const url = await listen(server);
+  t.after(async () => { await close(server); places.close(); bridge.close(); archive.close(); master.fill(0); rmSync(directory, {recursive: true, force: true}); });
+  const tool = (name: string, args: unknown) => mcp(url, token.mcp, name, args);
+  const lookup = (query: string) => {
+    const utterance_id = randomUUID();
+    questions.set(utterance_id, {owner, createdAt: now});
+    return tool('get_saved_places', {query, utterance_id});
+  };
+  const changeGrant = async (source: 'weather' | 'mobility', enabled: boolean) =>
+    archive.control(owner, (await archive.status(owner)).epoch, {action: 'set', source, enabled});
+  await changeGrant('weather', true);
+  await changeGrant('mobility', true);
+
+  const north = {latitude: 10.0001, longitude: 20.0001}, south = {latitude: 10.0002, longitude: 20.0002};
+  const mapReference = 'fixture-map/entrance';
+  const point = (p: typeof north) => ({kind: 'point', ...p});
+  function recordPlan(p: typeof north) {
+    const at = ++now;
+    const write = history.capture(owner, 'mobility');
+    assert(write);
+    mobilityArchiveRecords({context_id: randomUUID(), walking: true, terrain: false, destination: {
+      ...p, source: 'verified_map_reference', reference: mapReference}}, iso(at - 20), {status: 'finished',
+      requested_at: iso(at - 10), retrieved_at: iso(at), origin: {latitude: 11, longitude: 20}, limitations: [],
+      walking: {status: 'available', endpoints: [], candidates: []}}, at).forEach(write);
+    return at;
+  }
+  const northPlan = recordPlan(north), southPlan = recordPlan(south), wrongPlan = recordPlan({latitude: 71, longitude: north.longitude});
+  const cutoff = ++now;
+  recordFixtureForecast(history, owner, north, mapReference, 26, now, valid);
+  recordFixtureForecast(history, owner, south, mapReference, 33, now, valid);
+  now += hour;
+  recordFixtureForecast(history, owner, north, mapReference, 31, now, valid);
+  const later = now;
+
+  async function plan(at: number) {
+    const page = (await tool('get_factor_history', {start_at: iso(at), end_at: iso(at + 1), fields: {mobility: ['endpoints']}})).sources.mobility;
+    assert.equal(page.entries.length, 1);
+    return {kind: 'plan', plan_ref: page.entries[0].plan_ref};
+  }
+  async function selected(label: string) {
+    const {matches} = await lookup(label);
+    assert.equal(matches.length, 1);
+    return {kind: 'place', place_ref: matches[0].place_ref};
+  }
+  const device = (body?: unknown) => fetch(url + '/api/place-associations', {method: body === undefined ? 'GET' : 'POST',
+    headers: {Authorization: 'Bearer ' + token.device, 'Content-Type': 'application/json',
+      'X-G2-Location-Owner': owner, 'X-G2-Paired-Runtime': pairedRuntime},
+    body: body === undefined ? undefined : JSON.stringify(body)});
+  type Entry = {id: string; version: string};
+  type Target = Awaited<ReturnType<typeof plan | typeof selected>> | ReturnType<typeof point>;
+  async function propose(label: string, description: string, target: Target, who = owner) {
+    const utterance_id = randomUUID();
+    questions.set(utterance_id, {owner: who, createdAt: ++now});
+    return tool('propose_place_association', {utterance_id, label, description, target});
+  }
+  async function confirm(label: string, description: string, target: Target, mode?: {correct: Entry} | {alongside: Entry}): Promise<Entry> {
+    assert.equal((await propose(label, description, target)).status, 'awaiting_owner_confirmation');
+    const panel = await (await device()).json();
+    assert.equal(panel.proposals.length, 1);
+    const proposal = panel.proposals[0].id;
+    const action = mode && 'correct' in mode ? {action: 'correct', ...mode.correct} :
+      {action: 'save', ...(mode && 'alongside' in mode ? {alongside: mode.alongside.id, version: mode.alongside.version} : {})};
+    const response = await device({...action, proposal, revision: panel.revision});
+    assert.equal(response.status, 200);
+    const {entries} = await response.json();
+    const entry = entries.find((e: Entry) => !panel.entries.some((prior: Entry) => prior.id === e.id && prior.version === e.version));
+    assert(entry);
+    return {id: entry.id, version: entry.version};
+  }
+  const meeting = 'Monthly exhibition meetup', venue = 'Ticketed venue entrance', planOnly = 'Walking-only meetup';
+  async function forecast(label: string, known = cutoff) {
+    const place = await selected(label);
+    return tool('read_related_context', {kind: 'saved_place', reference: place.place_ref, via: ['designated_destination', 'forecast_at'],
+      window: {start_at: iso(valid), end_at: iso(valid + 1000), known_at: iso(known)}, fields: ['temperature']});
+  }
+  function editions(page: {evidence: {available_at: string; forecast: {temperature_c: number}[]}[]}) {
+    return [...page.evidence].sort((a, b) => Date.parse(a.available_at) - Date.parse(b.available_at))
+      .flatMap(e => e.forecast.map(sample => sample.temperature_c));
+  }
+  async function expectForecast(label: string, expected: number[], known = cutoff) {
+    const page = await forecast(label, known);
+    assert.equal(page.status, expected.length ? 'complete' : 'empty');
+    assert.deepEqual(editions(page), expected);
+  }
+  let venueEntry = await confirm(venue, 'North entrance listed for the venue', point(north));
+  const venueLink = await confirm(meeting, 'Use the entrance confirmed for the venue', await selected(venue));
+  let planLink = await confirm(meeting, 'Endpoint of the selected walking plan', await plan(northPlan), {alongside: venueLink});
+
+  await t.test('two independent paths agree', async () => {
+    const match = (await lookup(meeting)).matches[0];
+    assert.equal(match.grounds.length, 2);
+    assert.deepEqual(match.grounds.map((g: {kind: string}) => g.kind).sort(), ['place', 'plan']);
+    await expectForecast(meeting, [26]);
+  });
+  await t.test('corrected to the other venue entrance and plan', async () => {
+    venueEntry = await confirm(venue, 'South entrance listed for the venue', point(south), {correct: venueEntry});
+    planLink = await confirm(meeting, 'Revised selected walking plan', await plan(southPlan), {correct: planLink});
+    await expectForecast(meeting, [33]);
+  });
+  await t.test('only venue and entrance are supplied', async () => {
+    venueEntry = await confirm(venue, 'North entrance listed for the venue', point(north), {correct: venueEntry});
+    await confirm('Venue-only meetup', 'Follow the ticketed venue', await selected(venue));
+    await expectForecast('Venue-only meetup', [26]);
+  });
+  await t.test('only designated plan is supplied', async () => {
+    await confirm(planOnly, 'The selected walking endpoint', await plan(southPlan));
+    await expectForecast(planOnly, [33]);
+  });
+  await t.test('disagreeing confirmed origins', async () => {
+    assert.equal((await lookup(meeting)).matches[0].status, 'ambiguous');
+    assert.equal((await forecast(meeting)).status, 'ambiguous');
+    planLink = await confirm(meeting, 'Archived plan with a different requested point', await plan(wrongPlan), {correct: planLink});
+    assert.equal((await forecast(meeting)).status, 'ambiguous', 'only one entrance having a forecast must not settle the disagreement');
+  });
+  await t.test('no explicit tie, two actual plans, same display label', async () => {
+    await confirm('Entrance', 'Venue entrance', point(north));
+    await confirm('Entrance', 'Walking endpoint', await plan(southPlan));
+    const matches = await lookup('Entrance');
+    assert.equal(matches.status, 'ambiguous');
+    assert(matches.matches.filter((m: {grounds: {purpose: string}[]}) => m.grounds.some(g => g.purpose === 'Entrance')).length >= 2);
+    assert.deepEqual((await lookup('Exhibition without a designation')).matches, []);
+  });
+  await t.test('same map reference from wrong coordinates', async () => {
+    await confirm('Different entrance', 'Same map reference at an unforecast point', await plan(wrongPlan));
+    await expectForecast('Different entrance', []);
+  });
+  await t.test('later forecast known now', async () => {
+    planLink = await confirm(meeting, 'Returned to the selected northern plan', await plan(northPlan), {correct: planLink});
+    await expectForecast(meeting, [26, 31], later);
+  });
+  await t.test('route access stopped, independent venue path intact', async () => {
+    await changeGrant('mobility', false);
+    assert.deepEqual((await lookup(meeting)).matches[0].grounds.map((g: {kind: string}) => g.kind), ['place']);
+    await expectForecast(meeting, [26]);
+  });
+  await t.test('route access stopped, only route path supplied', async () => {
+    assert.deepEqual((await lookup(planOnly)).matches, []);
+  });
+  await t.test('forecast consent stopped while fresh', async () => {
+    await changeGrant('weather', false);
+    const page = await forecast(meeting);
+    assert.equal(page.status, 'unavailable');
+    assert.deepEqual(page.evidence, []);
+  });
+  await changeGrant('weather', true);
+  await changeGrant('mobility', true);
+  await confirm('Time-limited meetup', 'Use this archive-backed endpoint', await plan(northPlan));
+  await expectForecast('Time-limited meetup', [26]);
+  await t.test('other owner and expired confirmations', async () => {
+    const unauthorized = await propose('Time-limited meetup', 'Another household’s entrance', point(south), foreign);
+    assert.notEqual(unauthorized.status, 'awaiting_owner_confirmation');
+    assert.deepEqual((await (await device()).json()).proposals, []);
+    now += 8 * 24 * hour;
+    assert.deepEqual((await lookup('Time-limited meetup')).matches, []);
+  });
+  await t.test('forecast expired, independently known place', async () => {
+    assert.equal((await lookup(meeting)).matches[0].grounds.length, 1);
+    await expectForecast(meeting, []);
+  });
 });

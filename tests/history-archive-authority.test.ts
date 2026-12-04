@@ -61,6 +61,39 @@ function keyIdentity(key: Buffer, generation: string) {
   return {fingerprint: createHash('sha256').update(key).digest('hex'), generation};
 }
 
+test('sealed references distinguish authentic retirement from an unavailable key, foreign owner or damaged binding', async t => {
+  const f = fixture(t);
+  const original = f.open();
+  await original.control(owner, (await original.status(owner)).epoch, recordWeather);
+  const scope = 'test-designation';
+  const privateReference = Buffer.from('fixture/private-record-id');
+  const binding = original.sealBinding(activeWeather(original), scope, privateReference);
+  assert(!Buffer.from(binding, 'base64url').includes(privateReference));
+  f.close(original);
+  const a = f.open();
+  const open = () => a.openBinding(owner, 'weather', scope, binding);
+  assert.equal(open(), 'unavailable', 'a locked key cannot erase an otherwise valid relationship');
+  await a.restore();
+  const result = open();
+  assert(typeof result !== 'string');
+  assert.deepEqual(result.plain, privateReference);
+  result.plain.fill(0);
+  assert.equal(a.openBinding(otherOwner, 'weather', scope, binding), 'unavailable');
+  assert.equal(a.openBinding(owner, 'weather', 'another-purpose', binding), 'unavailable');
+  assert.equal(a.openBinding(owner, 'mobility', scope, binding), 'unavailable');
+  const damaged = Buffer.from(binding, 'base64url');
+  damaged[damaged.length - 1] ^= 1;
+  assert.equal(a.openBinding(owner, 'weather', scope, damaged.toString('base64url')), 'unavailable');
+  f.owners.set(owner, 'unavailable');
+  assert.equal(open(), 'unavailable');
+  f.owners.set(owner, 'authorized');
+  assert(typeof open() !== 'string');
+  await a.control(owner, (await a.status(owner)).epoch, eraseWeather);
+  assert.equal(open(), 'retired');
+  await a.control(owner, (await a.status(owner)).epoch, recordWeather);
+  assert.equal(open(), 'retired', 'a new source key cannot restore a deleted binding');
+});
+
 test('first-run status and requests from an unauthorized owner never provision archive keys', async t => {
   const f = fixture(t);
   const a = f.open();

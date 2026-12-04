@@ -83,7 +83,7 @@ export function deviceServer(options: { token: string; origin: string; directory
     }
     try {
       if (path.startsWith('/api/')) {
-        const routes = ['/api/status', '/api/messages', '/api/updates', '/api/g2-availability', '/api/utterances', '/api/timings', '/api/transcribe', '/api/pair', '/api/pair/resume', '/api/pair/revoke', '/api/location/control', '/api/location/update', '/api/location/history', '/api/weather', '/api/health', '/api/switchbot', '/api/factor-history'];
+        const routes = ['/api/status', '/api/messages', '/api/updates', '/api/g2-availability', '/api/utterances', '/api/timings', '/api/transcribe', '/api/pair', '/api/pair/resume', '/api/pair/revoke', '/api/location/control', '/api/location/update', '/api/location/history', '/api/weather', '/api/health', '/api/switchbot', '/api/factor-history', '/api/place-associations'];
         if (request.method === 'OPTIONS' && crossOrigin) {
           const method = request.headers['access-control-request-method'];
           const headers = String(request.headers['access-control-request-headers'] ?? '').toLowerCase().split(',').map(item => item.trim()).filter(Boolean);
@@ -218,8 +218,8 @@ export function deviceServer(options: { token: string; origin: string; directory
             throw error;
           } finally { response.removeListener('close', cancel); }
         }
-        const allowed = (request.method === 'GET' && ['/api/status', '/api/messages', '/api/updates', '/api/factor-history'].includes(path)) ||
-          (request.method === 'POST' && ['/api/g2-availability', '/api/utterances', '/api/timings', '/api/location/control', '/api/location/update', '/api/location/history', '/api/weather', '/api/health', '/api/switchbot', '/api/factor-history'].includes(path));
+        const allowed = (request.method === 'GET' && ['/api/status', '/api/messages', '/api/updates', '/api/factor-history', '/api/place-associations'].includes(path)) ||
+          (request.method === 'POST' && ['/api/g2-availability', '/api/utterances', '/api/timings', '/api/location/control', '/api/location/update', '/api/location/history', '/api/weather', '/api/health', '/api/switchbot', '/api/factor-history', '/api/place-associations'].includes(path));
         if (!allowed) { json(404, { error: 'Not found' }); return; }
         if (request.method === 'POST' && request.headers['content-type'] !== 'application/json') { json(415, { error: 'JSON required' }); return; }
         const body = request.method === 'POST' ? await boundedBody(request, path === '/api/utterances' ? PHOTO_REQUEST_BYTES : 32768) : undefined;
@@ -228,12 +228,12 @@ export function deviceServer(options: { token: string; origin: string; directory
         const disconnected = () => controller.abort();
         response.once('close', disconnected);
         try {
-          const ownerRequired = path.startsWith('/api/location/') || ['/api/weather', '/api/health', '/api/switchbot', '/api/factor-history'].includes(path);
-          const runtimeRoute = ['/api/updates', '/api/g2-availability'].includes(path);
+          const ownerRequired = path.startsWith('/api/location/') || ['/api/weather', '/api/health', '/api/switchbot', '/api/factor-history', '/api/place-associations'].includes(path);
+          const runtimeRoute = ['/api/updates', '/api/g2-availability', '/api/place-associations'].includes(path);
           const locationOwner = (ownerRequired || runtimeRoute || ['/api/status','/api/utterances','/api/messages'].includes(path)) ? (legacy ? createHash('sha256').update(options.token).digest('hex') : options.pairing?.subject(credential, requestOrigin!)) : undefined;
           const runtime = !legacy && runtimeRoute && locationOwner ? createHash('sha256').update(credential).digest('hex') : undefined;
           const companionVersion = runtime && path === '/api/updates' ? requestedRoutingVersion(request.headers.accept) : undefined;
-          if (path === '/api/switchbot' && legacy) { json(403, {error: 'Current pairing required'}); return; }
+          if (['/api/switchbot', '/api/place-associations'].includes(path) && legacy) { json(403, {error: 'Current pairing required'}); return; }
           if (path === '/api/g2-availability' && !runtime) { json(403, {error: 'Current pairing required'}); return; }
           if (ownerRequired && !locationOwner) { json(401, {error: 'Pairing required'}); return; }
           const result = await fetch(`${bridgeURL}${path}`, { method: request.method,
@@ -261,6 +261,7 @@ export function deviceServer(options: { token: string; origin: string; directory
           }
           if (result.ok && (path === '/api/status' || path === '/api/updates')) {
             const target = path === '/api/status' ? data : data.status;
+            if (legacy) delete target.placeAssociationProtocol;
             if (options.deviceName) target.deviceName = options.deviceName;
             if (options.clientVersion) target.clientVersion = options.clientVersion;
             if (options.sttProvider) {

@@ -5,6 +5,7 @@ import { HealthContext, healthEvent, healthTool, healthResponseTool } from './he
 import { decisionFactorResponse, isDecisionFactorTool, type DecisionFactorTool } from './context-guidance.ts';
 import { discoverRelationships, relationshipTool, type RelationshipMapping } from './relationships/discovery.ts';
 import { forecastRelationships, locationRelationships } from './relationships/registration.ts';
+import { PlaceAssociations, savedPlacesTool, proposePlaceTool, placeTraversal } from './relationships/place-associations.ts';
 import { archiveTraversal } from './relationships/archive-traversal.ts';
 import { readRelatedContext, traversalTool, type TraversalProvider } from './relationships/traversal.ts';
 import { WeatherContext, weatherContextTool } from './weather/context.ts';
@@ -52,6 +53,7 @@ export interface FactorSources {
   locations?: LocationContext;
   history?: HistoryReader;
   archives?: EnvironmentHistory;
+  places?: PlaceAssociations;
 }
 type FactorReader = (args: unknown) => unknown;
 export interface FactorRegistration {
@@ -99,6 +101,8 @@ function registeredReceipt(factors: readonly FactorRegistration[], sources: Fact
 }
 
 export const decisionFactorReaders = [
+  registerDecisionFactor(savedPlacesTool, ({places}) => places && (args => places.lookup(args)), undefined,
+    ({places}, id) => places?.responseContext(id), ({places}) => places && placeTraversal),
   registerDecisionFactor(switchbotTool, ({switchbot}) => switchbot && (args => switchbot.read(args))),
   registerDecisionFactor(healthTool, ({health}) => health && (args => health.read(args))),
   registerDecisionFactor(weatherContextTool, ({weather}) => weather && (args => weather.read(args)), forecastRelationships),
@@ -115,12 +119,13 @@ export const decisionFactorReaders = [
   }, undefined, undefined, ({archives}) => archives && archiveTraversal),
 ] as const satisfies readonly FactorRegistration[];
 
-export async function rpc(bridge: Bridge, raw: unknown, notifications?: NotificationInbox, locations?: LocationContext, history?: HistoryReader, weather?: WeatherContext, activation?: SharingActivation | SharingActivation[], health?: HealthContext, archives?: EnvironmentHistory, switchbot?: SwitchBotContext, factors: readonly FactorRegistration[] = decisionFactorReaders): Promise<unknown> {
-  const sources = {bridge, switchbot, health, weather, locations, history, archives};
+export async function rpc(bridge: Bridge, raw: unknown, notifications?: NotificationInbox, locations?: LocationContext, history?: HistoryReader, weather?: WeatherContext, activation?: SharingActivation | SharingActivation[], health?: HealthContext, archives?: EnvironmentHistory, switchbot?: SwitchBotContext, factors: readonly FactorRegistration[] = decisionFactorReaders, places?: PlaceAssociations): Promise<unknown> {
+  const sources = {bridge, switchbot, health, weather, locations, history, archives, places};
   const hasContext = () => !!(switchbot || locations || health || history?.responseGuard || weather || archives) ||
     factors.some(factor => factor.resolveReceipt && factor.bind(sources));
   // Control and conversation tools retain their own response and error formats.
   const controls = [
+    {tool: proposePlaceTool, available: !!places},
     {tool: switchbotOperationTool, available: !!switchbot},
     {tool: chatDeliveryTool, available: !!bridge?.routing},
     {tool: statusTool, available: true}, {tool: pendingTool, available: true},
@@ -210,6 +215,7 @@ export async function rpc(bridge: Bridge, raw: unknown, notifications?: Notifica
         if (control.tool !== contextResponseTool && !control.available) {
           throw new ToolRejection('tool_unavailable', 'The tool is unavailable. Refresh tools/list and use an available tool.');
         }
+        if (name === proposePlaceTool.name && places) return {jsonrpc:'2.0', id, ...await toolResponse(() => places.propose(args))};
         if (name === 'respond_to_location') {
           const value = await locations!.respond(args);
           result = { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value }; break;
@@ -285,7 +291,7 @@ async function body(request: IncomingMessage, limit = 32768): Promise<unknown> {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
-export function bridgeServer(bridge: Bridge, tokens: { mcp: string; device: string; notification?: string; healthAdmin?: string }, notifications?: NotificationInbox, locations?: LocationContext, histories?: LocationHistoryStore, weather?: WeatherContext, activation?: SharingActivation | SharingActivation[], health?: HealthContext, archives?: FactorArchives, availability?: G2DeliveryAvailability, switchbot?: SwitchBotContext, factors: readonly FactorRegistration[] = decisionFactorReaders) {
+export function bridgeServer(bridge: Bridge, tokens: { mcp: string; device: string; notification?: string; healthAdmin?: string }, notifications?: NotificationInbox, locations?: LocationContext, histories?: LocationHistoryStore, weather?: WeatherContext, activation?: SharingActivation | SharingActivation[], health?: HealthContext, archives?: FactorArchives, availability?: G2DeliveryAvailability, switchbot?: SwitchBotContext, factors: readonly FactorRegistration[] = decisionFactorReaders, places?: PlaceAssociations) {
   if (tokens.mcp.length < 32 || tokens.device.length < 32 || tokens.mcp === tokens.device) throw new Error('Use distinct bridge tokens of at least 32 characters');
   if (notifications && (!tokens.notification || tokens.notification.length < 32 || [tokens.mcp, tokens.device].includes(tokens.notification))) throw new Error('Use a distinct notification ingestion token');
   if (health && (!tokens.healthAdmin || tokens.healthAdmin.length < 32 || [tokens.mcp,tokens.device,tokens.notification].includes(tokens.healthAdmin))) throw new Error('Use a distinct health settings token');
@@ -305,7 +311,7 @@ export function bridgeServer(bridge: Bridge, tokens: { mcp: string; device: stri
   const cursor = () => `${instance}:${revision}`;
   const history = (owner?: string) => [...bridge.history(owner), ...bridge.outboundHistory(owner), ...(notifications?.history(owner) ?? [])]
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(-100);
-  const deviceStatus = (owner?: string) => ({ ...bridge.status(), previouslySubscribed: bridge.hasPreviousSubscription(), photoAttachments: 1, ...(archives && owner ? {factorHistoryProtocol: 1} : {}), ...(notifications?.status() ?? {}), ...(locations?.status() ?? {}), ...(histories?.status(owner) ?? {}), ...(weather?.status(owner) ?? {}), ...(health?.status(owner) ?? {}), ...(switchbot?.status(owner) ?? {}) });
+  const deviceStatus = (owner?: string) => ({ ...bridge.status(), previouslySubscribed: bridge.hasPreviousSubscription(), photoAttachments: 1, ...(places && owner ? {placeAssociationProtocol: 1} : {}), ...(archives && owner ? {factorHistoryProtocol: 1} : {}), ...(notifications?.status() ?? {}), ...(locations?.status() ?? {}), ...(histories?.status(owner) ?? {}), ...(weather?.status(owner) ?? {}), ...(health?.status(owner) ?? {}), ...(switchbot?.status(owner) ?? {}) });
   const snapshot = (owner?: string) => ({ revision: cursor(), status: deviceStatus(owner), messages: history(owner) });
   const server = createServer(async (request, response) => {
     response.setHeader('Content-Type', 'application/json; charset=utf-8');
@@ -316,7 +322,7 @@ export function bridgeServer(bridge: Bridge, tokens: { mcp: string; device: stri
     if (request.headers.origin) { send(403, { error: 'Browser origin not enabled' }); return; }
     // This bridge uses static credentials, not OAuth. Missing metadata and
     // other unknown routes must be 404 rather than an authentication challenge.
-    if (!['/mcp', '/api/status', '/api/messages', '/api/updates', '/api/utterances', '/api/timings', ...(availability ? ['/api/g2-availability'] : []), ...(notifications ? ['/api/notifications', '/api/notifications/status'] : []), ...(locations ? ['/api/location/control', '/api/location/update', '/api/location/revoke'] : []), ...(histories ? ['/api/location/history'] : []), ...(weather ? ['/api/weather'] : []), ...(health ? ['/api/health', '/api/health/setup'] : []), ...(switchbot ? ['/api/switchbot'] : []), ...(archives ? ['/api/factor-history'] : [])].includes(request.url ?? '')) {
+    if (!['/mcp', '/api/status', '/api/messages', '/api/updates', '/api/utterances', '/api/timings', ...(availability ? ['/api/g2-availability'] : []), ...(notifications ? ['/api/notifications', '/api/notifications/status'] : []), ...(locations ? ['/api/location/control', '/api/location/update', '/api/location/revoke'] : []), ...(histories ? ['/api/location/history'] : []), ...(weather ? ['/api/weather'] : []), ...(health ? ['/api/health', '/api/health/setup'] : []), ...(switchbot ? ['/api/switchbot'] : []), ...(archives ? ['/api/factor-history'] : []), ...(places ? ['/api/place-associations'] : [])].includes(request.url ?? '')) {
       send(404, { error: 'Not found' }); return;
     }
     const token = request.url === '/api/health/setup' ? (tokens.healthAdmin ?? '') : request.url === '/mcp' ? tokens.mcp : ['/api/notifications', '/api/notifications/status'].includes(request.url ?? '') ? tokens.notification! : tokens.device;
@@ -330,6 +336,18 @@ export function bridgeServer(bridge: Bridge, tokens: { mcp: string; device: stri
         if (!historyOwner || !runtime) { send(403, {error: 'Current pairing required'}); return; }
         const accepted = availability.respond(historyOwner, runtime, await body(request, 1024));
         send(accepted ? 200 : 409, {accepted}); return;
+      }
+      if (places && request.url === '/api/place-associations') {
+        const paired = () => !!(historyOwner && runtime && availability?.currentRuntime(historyOwner, runtime));
+        if (!historyOwner || !paired()) { send(403, {error: 'Current pairing required'}); return; }
+        if (request.method === 'GET' || request.method === 'POST') {
+          const result = request.method === 'GET' ? await places.settings(historyOwner)
+            : await places.control(historyOwner, await body(request, 8192), paired);
+          if (!paired()) { send(403, {error: 'Current pairing required'}); return; }
+          if (request.method === 'POST') changed();
+          send(200, result); return;
+        }
+        send(405, {error: 'Method not allowed'}); return;
       }
       if (archives && request.url === '/api/factor-history') {
         if (!historyOwner) { send(400, {error: 'Device subject required'}); return; }
@@ -432,7 +450,7 @@ export function bridgeServer(bridge: Bridge, tokens: { mcp: string; device: stri
       }
       if (notifications && request.url === '/api/notifications' && request.method === 'POST') { send(200, await notifications.submit(await body(request))); return; }
       if (request.url === '/mcp' && request.method === 'POST') {
-        const result = await rpc(bridge, await body(request), notifications, locations, histories, weather, activation, health, archives?.environment, switchbot, registeredFactors); send(result === undefined ? 202 : 200, result); return;
+        const result = await rpc(bridge, await body(request), notifications, locations, histories, weather, activation, health, archives?.environment, switchbot, registeredFactors, places); send(result === undefined ? 202 : 200, result); return;
       }
       if (request.url === '/mcp') { response.setHeader('Allow', 'POST'); send(405, { error: 'Method not allowed' }); return; }
       send(404, { error: 'Not found' });

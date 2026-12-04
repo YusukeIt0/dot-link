@@ -1,3 +1,4 @@
+import { bindPlaceAssociationPanel } from './place-association-settings.ts';
 import { FactorHistorySettings, historySources, historyPeriods, type HistoryPeriod, type HistorySource } from './factor-history-settings.ts';
 import { SwitchBotSharing, type SwitchBotStatus } from './switchbot-sharing.ts';
 import { HealthSharing, healthStatusKey, type HealthStatus } from './health-sharing.ts';
@@ -269,6 +270,8 @@ el<HTMLSelectElement>('factor-history-period').onchange = event => {
   if (historyPeriods.includes(value)) void archiveSettings.change({action: 'period', period: value});
 };
 renderArchiveSettings();
+const places = bindPlaceAssociationPanel(command => command
+  ? api('/api/place-associations', 'POST', JSON.stringify(command)) : api('/api/place-associations'));
 const weatherSharing = new WeatherSharing({
   target: () => session.token ? session.credentials?.origin ?? location.origin : undefined,
   api: input => session.location('/api/weather', input), changed: () => renderWeatherStatus(),
@@ -397,7 +400,7 @@ el<HTMLInputElement>('location-share').onchange = () => locationSharing.setEnabl
 el<HTMLInputElement>('mobility-share').onchange = () => locationSharing.setMobilityEnabled(el<HTMLInputElement>('mobility-share').checked);
 const connectionTransitions = new ConnectionTransitions({
   session,
-  stopUpdates: () => updates.stop(), cancelPlayback: () => playback.cancel(),
+  stopUpdates: () => { updates.stop(); places.receive(undefined); }, cancelPlayback: () => playback.cancel(),
   stopLocation: () => { historySharing.reset(); weatherSharing.reset(); healthSharing.reset(); switchbotSharing.reset(); archiveSettings.receive(undefined, false); locationSharing.setEnabled(false); }, clearLegacyPairing: () => pairing.forget(),
   resetInteraction: (pairing, newIdentity) => {
     transcriptionController?.abort(); transcriptionController = undefined;
@@ -539,7 +542,7 @@ function showMessage(): void {
 function currentReceipt(): string { return receiptCaption(conversation.visible); }
 function currentNewReplies(): string { return newReplyCaption(conversation.unreadCount); }
 
-interface Snapshot { revision: string; availabilityChallenge?: AvailabilityChallenge; routingDecisions?: RoutingDecision[]; status: { subscribed: boolean; clientVersion?: string; photoAttachments?: number; factorHistoryProtocol?: number; deviceName?: string; sttProvider?: unknown; sttModel?: unknown } & LocationRelayStatus & HistoryStatus & WeatherStatus & HealthStatus & SwitchBotStatus; messages: Message[]; }
+interface Snapshot { revision: string; availabilityChallenge?: AvailabilityChallenge; routingDecisions?: RoutingDecision[]; status: { subscribed: boolean; clientVersion?: string; photoAttachments?: number; factorHistoryProtocol?: number; placeAssociationProtocol?: number; deviceName?: string; sttProvider?: unknown; sttModel?: unknown } & LocationRelayStatus & HistoryStatus & WeatherStatus & HealthStatus & SwitchBotStatus; messages: Message[]; }
 function receiveUpdate(snapshot: Snapshot, initial = false, resumed = false): void {
   if (exited) return;
   connectionDiagnostics.receive(snapshot.routingDecisions);
@@ -561,6 +564,7 @@ function receiveUpdate(snapshot: Snapshot, initial = false, resumed = false): vo
   const supportedHistory = snapshot.status.factorHistoryProtocol === 1;
   const target = session.token ? session.version + ':' + (session.credentials?.origin ?? location.origin) : undefined;
   archiveSettings.receive(target, supportedHistory);
+  places.receive(snapshot.status.placeAssociationProtocol === 1 && session.credentials ? target : undefined);
   const archive = archiveSettings.status();
   if (archivePanel.open && supportedHistory && (resumed || (!archive.settings && !archive.failed)))
     void archiveSettings.refresh();
@@ -617,6 +621,7 @@ const updates = new LiveUpdates<Snapshot>(async (revision, signal) => {
   }
 }, receiveUpdate, error => {
   progress.connectionFailure = connectionFailure(error, navigator.onLine);
+  places.receive(undefined);
   progress.connection = 'offline'; updateRuntime();
 });
 
@@ -981,7 +986,7 @@ function applyLanguage(): void {
   setLanguage(next); document.documentElement.lang = next;
   renderLanguageOptions();
   renderStaticAccessibility();
-  renderLocationStatus(); renderHistoryStatus(); renderWeatherStatus(); renderHealthStatus(); renderSwitchBotStatus(); renderArchiveSettings();
+  renderLocationStatus(); renderHistoryStatus(); renderWeatherStatus(); renderHealthStatus(); renderSwitchBotStatus(); renderArchiveSettings(); places.render();
   for (const { element, key } of staticLabels) {
     // Runtime status/controls may have replaced the initial label.
     if (supportedLanguages.some(locale => element.textContent === message(key, locale))) element.textContent = t(key);
@@ -1236,6 +1241,7 @@ function stopSession(): void {
   exitDiagnostics.record('stop-session');
   stopAvailabilityEvents?.(); glassesAvailability.invalidate();
   void locationSharing.stop();
+  places.receive(undefined);
   exited = true; pageActive = false; session.stop(); clearPhotos(); pendingText = undefined;
   renderConnectionHeader();
   disconnectRetry.stop(); clearTimeout(disconnectRestoreTimer);
@@ -1250,6 +1256,7 @@ function retireSupersededRuntime(): void {
   stopAvailabilityEvents?.(); glassesAvailability.invalidate();
   runtimeNative.retire();
   disconnectRetry.stop(); clearTimeout(disconnectRestoreTimer);
+  places.receive(undefined);
   exited = true; pageActive = false; clearPhotos(); pendingText = undefined;
   session.stop(); updates.stop();
   if (statusTimer) clearInterval(statusTimer); statusTimer = undefined;
@@ -1511,6 +1518,7 @@ window.addEventListener('offline', () => {
     glassesAvailability.cancelReading();
     glassesAvailability.refreshCase(bridge);
   } else glassesAvailability.invalidate();
+  places.receive(undefined);
   progress.connectionFailure = 'phone'; progress.connection = 'offline'; updateRuntime();
 });
 document.addEventListener('visibilitychange', () => { exitDiagnostics.record(document.hidden ? 'hidden' : 'visible'); if (exited) return; standby?.check(); updateRuntime(); if (!document.hidden) { if (!disconnectRestoreReady && bridge) void restoreRelay(bridge); else if (disconnectJournal.pending.length) void disconnectRetry.run(); if (session.token && relayRestored) updates.start(); } });

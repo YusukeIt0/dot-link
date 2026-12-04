@@ -521,3 +521,11 @@ Based on [MET Norway](https://api.met.no/) data under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), normalized and subset by
 Dot Link. Source credit, valid/update/retrieval times and limitations accompany
 results. The companion includes [weather source and privacy details](../public/weather-sources.html).
+
+## Saved place designations
+
+Saving is optional. A suggestion lives briefly in relay memory. The paired owner can inspect the proposed target, correct its description, and explicitly confirm or forget it. A host chat message alone cannot authorize a durable change. The Mac uses a source-specific AES-GCM snapshot and a separate encrypted authority with a Secure Enclave-wrapped key. The first confirmed save creates the key. The snapshot contains owner-confirmed labels, descriptions, the purpose, confirmation time and version, and the point or source reference needed to resolve it. A plan-dependent reference and its labels are additionally sealed under the original mobility grant. No Polar or home device identity is copied into the place store.
+
+Independent designations have no periodic renewal. Source-dependent ones require the original owner's current grant and valid, unexpired evidence. A correction or deletion retires the affected version before old encrypted files are collected. Startup and maintenance retry interrupted cleanup. Restoring an old snapshot alone cannot restore its key or revive a forgotten association. A backup that restores both the earlier authoritative key state and the corresponding data on the same Mac is a separate recovery boundary. Confirmed pairing removal clears the previous owner's saved places. Temporary failure to check pairing or unlock an archive blocks use.
+
+A previously delivered reply remains readable in the paired owner's local conversation history. Reading that history does not send a new question, recreate a relationship or reauthorize its use. Pending confirmations from before forgetting expire, and an old question cannot create a replacement. Only a new owner designation and confirmation can register it again. Local deletion cannot withdraw content already delivered to the external Dot or control the host's memory.

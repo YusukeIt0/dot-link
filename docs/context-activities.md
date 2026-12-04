@@ -176,6 +176,15 @@ Provider acquisition and unchanged device transport need not be repeated solely
 to validate wording. Never edit one person's activity as a substitute for this
 product behavior.
 
+## Owner-confirmed place designations
+
+Use a place once through the ordinary reader whenever that answers the question. Use `get_saved_places` with a particular purpose to find explicit designations. With several authorized pairings, include the current paired question’s `utterance_id`. A direct read from the connected Dot requires a unique authorized owner. A result includes the owner-confirmed purpose, its confirmation time, the origin of each applicable path and its requested point. A match on search text identifies candidates. Only an owner's explicit decision to keep two designations for the same purpose connects them. The same coordinates can support the same forecast lookup while leaving the physical entrances distinct.
+
+A `place_ref` can start `read_related_context` along `designated_destination` and `forecast_at`. A corrected venue reference follows the current designation. A dependent plan requires the original authorized archive row. If its access ends, a new lookup may still find an independently confirmed venue. Different applicable points remain ambiguous even if only one has a forecast. Keep the guards for all material paths. Confirmation time is when the owner designated the place. The forecast's knowledge cutoff describes which forecast editions the Mac had at that time.
+
+For a new designation explicitly requested in a current paired question, `propose_place_association` can prepare a short-lived suggestion. It requires that question's owner and active Dot recipient. A point requires independent owner specification, a plan requires its selected historical reference, and a link requires a selected saved place. Only the authenticated companion can accept, correct or forget. A transcript read supplies neither a new question nor a confirmation. Do not infer a recurring preference from a single trip or propose reinstating a forgotten designation because an old answer mentions it.
+
+
 ## SwitchBot in an existing activity
 
 Use `get_switchbot_context` to discover the linked inventory when indoor context

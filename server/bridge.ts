@@ -217,6 +217,14 @@ export class Bridge {
     return !!this.state.subscription || !!this.state.leaseHistory?.length || this.state.messages.length > 0;
   }
   status() { return { subscribed: !!this.active(), messageCount: this.state.messages.length, sessionId: SESSION }; }
+  /** Opening a transcript never issues or renews this pairing-bound confirmation context. */
+  currentDesignationQuestion(id: string, confirming = false) {
+    const item = this.state.messages.find(message => message.id === id);
+    if (!item?.device_owner || !item.recipient || (!confirming && item.status === 'replied') || item.deliveryNotSent ||
+        item.recipient !== this.deliveryRecipient() || !this.routing?.ownerAuthorized(item.device_owner)) return;
+    const createdAt = Date.parse(item.createdAt), age = this.now() - createdAt;
+    if (age >= 0 && age < 5 * 60_000) return {owner:item.device_owner, createdAt};
+  }
   recentQuestion(receivedAt?: string) {
     const recipient = this.deliveryRecipient(), routing = this.routing;
     if (this.closed || !recipient || !routing) return {match: 'none'};
