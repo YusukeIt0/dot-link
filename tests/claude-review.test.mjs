@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import {mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
-import {spawnSync} from 'node:child_process';
+import {execFileSync, spawnSync} from 'node:child_process';
+import {integrationMarker} from '../scripts/integration-review.mjs';
 const script = resolve('scripts/claude-review.mjs');
 const main = 'a'.repeat(40), head = 'b'.repeat(40);
 // Exercise the env contract of the actual workflow, not a richer test-only env.
@@ -31,10 +32,12 @@ const a = process.argv.slice(2), p = a[1];
 const f = JSON.parse(fs.readFileSync('fixture.json'));
 if(p === 'graphql') {
  const id = a.find(x => x.startsWith('id=')).slice(3);
- const row = f.comments.find(x => x.node_id === id);
+ const row = [...f.comments, ...(f.childComments || [])].find(x => x.node_id === id);
  const actor = user => ({__typename:user.type,login:user.login,databaseId:user.id});
  console.log(JSON.stringify({data:{node:row ? {id,body:row.body,updatedAt:row.updated_at,lastEditedAt:row.editor ? row.updated_at : null,author:actor(row.user),editor:row.editor ? actor(row.editor) : null} : null}})); process.exit(0);
 }
+const endpoint = p.replace('repos/YusukeIt0/dot-link/', '');
+if (Object.hasOwn(f.responses || {}, endpoint)) { console.log(JSON.stringify(f.responses[endpoint])); process.exit(0); }
 if (!a.includes('--input') && f.failRead && p.includes(f.failRead)) { console.error('simulated API failure'); process.exit(1); }
 if(a.includes('--input')) {
  const body = JSON.parse(fs.readFileSync(0, 'utf8'));
@@ -76,6 +79,9 @@ const fs = require('node:fs'), args=process.argv.slice(2);
 const f=JSON.parse(fs.readFileSync('fixture.json'));
 fs.appendFileSync('git.jsonl',JSON.stringify(args)+'\\n');
 if(args.includes('fetch')) { if(f.failFetch) process.exit(1); }
+else if(f.gitDirectory) process.stdout.write(require('node:child_process').execFileSync('git',args,{
+  cwd:f.gitDirectory,env:{...process.env,PATH:process.env.PATH.split(':').slice(1).join(':')}
+}));
 else if(args[0]==='diff') process.stdout.write(f.baseDiff || '');
 else process.exit(2);
 `, {mode:0o700});
@@ -590,6 +596,91 @@ test('child base diff at 500000 bytes is kept in full', t => {
 
 const automaticPR = {issue: {...issue, pull_request: {}}, eventName: 'pull_request_target',
   event: {action: 'ready_for_review', pull_request: pr, sender: user}};
+test('opt-in integration reassesses a real merge using only a currently authenticated child receipt', t => {
+  const dir = mkdtempSync(join(tmpdir(),'dot-review-merge-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const git=(...args)=>execFileSync('git',['-c','core.hooksPath=/dev/null','-c','commit.gpgSign=false',
+    '-c','user.name=Fixture','-c','user.email=fixture@example.invalid',...args],{cwd:dir,encoding:'utf8'}).trim();
+  const commit=(file,text)=>{
+    writeFileSync(join(dir,file),text+'\n');git('add',file);git('commit','-qm',file);return git('rev-parse','HEAD');
+  };
+  git('init','-qb','main');
+  const base=commit('initial','original');
+  const branch='feature/parent', repository=pr.base.repo;
+  git('checkout','-qb',branch);git('checkout','-qb','child');
+  const childHead=commit('reader','certified reader');
+  const tree=git('rev-parse','HEAD^{tree}');
+  git('checkout','-q',branch);git('merge','--no-ff','-qm','integrate','child');
+  const merge=git('rev-parse','HEAD'), parentHead=commit('consumer','consume the reader');
+
+  // Obtain the archived receipt from the ordinary production reporter.
+  const scopeIssue={number:73,title:'Reader',body:'Read selected input',state:'open'};
+  const record={version:1,head:childHead,scope:{approved:true,issue:73,digest:scopeDigest(scopeIssue,[])},
+    requirements:[{id:'R1',expected:'Read selected input'}],product_decisions:[],
+    evidence:[{kind:'automated',result:'pass',requirements:['R1'],reference:'Reader test',details:'Correct input observed.'}]};
+  const author={...policy.trustedMaintainers[0],type:'User'};
+  const childPR={...pr,number:24,head:{sha:childHead,ref:'child',repo:repository},base:{sha:base,ref:branch,repo:repository}};
+  const child=use(t,{...automaticPR,main:base,pr:childPR,scopeIssue,issue:{...issue,number:24,pull_request:{}},
+    comments:[{id:40,user:author,body:[acceptanceMarker,'```json',JSON.stringify(record),'```'].join('\n')}]});
+  const stages={ITEM_NUMBER:'24',GITHUB_RUN_ID:'2345'};
+  const assessment={scope:'aligned',device:'not-required',requirements:[{id:'R1',status:'covered',reason:'Reader test.'}],gaps:[],architecture:[],related:[]};
+  success(child.run('intake',stages));
+  const childInput=child.run('prepare',{...stages,REVIEW_CONTEXT:'1'});success(childInput);
+  success(child.run('report',{...stages,REVIEW_CONTEXT_JSON:childInput.outputs.context,REVIEW_JSON:JSON.stringify({...result,findings:[],assessment})}));
+  assert.equal(latestReceipt(child.read().comments,98765).quality.integration,undefined);
+
+  const childComments=child.read().comments.map(row=>({...row,node_id:'child-'+row.id,
+    issue_url:'https://api.github.com/repos/'+repository.full_name+'/issues/24'}));
+  const source={...childPR,state:'closed',merged:true,merged_at:'2026-10-20T00:00:00Z',labels:[],merge_commit_sha:merge,comments:childComments.length};
+  const jobs=['intake','review','report'].map(name=>({name,run_id:2345,status:'completed',conclusion:'success'}));
+  const jobPath='actions/runs/2345/jobs?filter=latest&per_page=100';
+  const responses={
+    ['git/commits/'+merge]:{sha:merge,parents:[{sha:base},{sha:childHead}],tree:{sha:tree}},
+    ['git/commits/'+childHead]:{sha:childHead,tree:{sha:tree}},
+    ['compare/'+base+'...'+childHead+'?per_page=1']:{status:'ahead',merge_base_commit:{sha:base},base_commit:{sha:base}},
+    ['commits/'+merge+'/pulls?per_page=100']:[[source]],'pulls/24':source,
+    'issues/24/comments?per_page=100':[childComments],'issues/24/events?per_page=100':[[]],
+    'actions/runs/2345':{id:2345,run_attempt:1,repository,path:'.github/workflows/claude-review.yml',status:'completed',conclusion:'success'},
+    [jobPath]:[{jobs,total_count:jobs.length}]
+  };
+  const f=use(t,{...automaticPR,issue:{...issue,pull_request:{},body:integrationMarker},main:base,gitDirectory:dir,
+    pr:{...pr,changed_files:60,base:{...pr.base,sha:base},head:{sha:parentHead,ref:branch,repo:repository}},
+    failDiff:true,responses,childComments});
+  const intake=f.run('intake');success(intake);assert.equal(intake.outputs.accepted,'true');
+  const prepared=f.run('prepare',{REVIEW_CONTEXT:'1'});success(prepared);assert.equal(prepared.outputs.ready,'true');
+  const context=JSON.parse(readFileSync(join(f.dir,'.review/context.json'),'utf8'));
+  assert.deepEqual(context.integration.coverage.segments.map(row=>row.pr),[24]);
+  assert.match(readFileSync(join(f.dir,'.review/changes.diff'),'utf8'),/\+consume the reader/);
+  const attachments=[1,2].map(i=>readFileSync(join(f.dir,'.review/prior-layer-'+i+'.diff'),'utf8')).join('');
+  assert.match(attachments,/\+certified reader/);
+  const report=(grade,context=prepared.outputs.context)=>f.run('report',{REVIEW_PREPARED:'true',REVIEW_CONTEXT_JSON:context,
+    REVIEW_JSON:JSON.stringify({...result,findings:[],assessment:{...assessment,scope:'unknown',requirements:[]},
+      integration_coverage:grade,limitations:'Missing cross-layer evidence.'})});
+  assert.notEqual(report('complete','').status,0);
+  assert.throws(()=>latestReceipt(f.read().comments,98765));
+  assert.notEqual(report('insufficient').status,0);
+  assert.match(f.read().comments.at(-1).body,/Incomplete integration assessment[\s\S]*Missing cross-layer evidence/);
+  assert.throws(()=>latestReceipt(f.read().comments,98765));
+  success(report('complete'));
+  assert.deepEqual(latestReceipt(f.read().comments,98765).quality.integration.segments,[{merge,base,head:childHead}]);
+
+  const completed=f.read().comments;
+  const retry={GITHUB_RUN_ID:'5678'};
+  const unchanged=f.run('intake',retry);success(unchanged);
+  assert.equal(unchanged.outputs.accepted,'false');
+  f.update({responses:{...responses,[jobPath]:[{total_count:jobs.length,jobs:jobs.map(job=>({...job,conclusion:'failure'}))}]}});
+  assert.notEqual(report('complete').status,0);
+  assert.throws(()=>latestReceipt(f.read().comments,98765));
+  // A new run arriving while the old complete comment is still visible must also recheck the child.
+  f.update({comments:completed});
+  const rerun=f.run('intake',retry);success(rerun);assert.equal(rerun.outputs.accepted,'true');
+  const stale=f.run('prepare',{...retry,REVIEW_CONTEXT:'1'});success(stale);
+  assert.equal(stale.outputs.ready,'false');assert.equal(stale.outputs.limit_kind,'integration');
+  success(f.run('report',{...retry,REVIEW_PREPARED:'false',REVIEW_SCOPE_LIMITED:stale.outputs.scope_limited,REVIEW_LIMIT_KIND:stale.outputs.limit_kind}));
+  assert.match(f.read().comments.at(-1).body,/Needs a smaller scope/);
+  assert.throws(()=>latestReceipt(f.read().comments,98765));
+});
+
 function completePR(t, options = {}) {
   const f = use(t, {...automaticPR, ...options});
   success(f.run('intake')); success(f.run('report'));

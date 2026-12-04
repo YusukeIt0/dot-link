@@ -1,3 +1,5 @@
+import {coverageCurrent, wantsIntegration} from './integration-review.mjs';
+import {readIntegrationReceipt} from './integration-review-receipt.mjs';
 import {checksFailureOutput} from './check-output.mjs';
 import {collectCI, ciTarget, assertCI} from './ci-evidence.mjs';
 // Read-only maintainer gate. Does not approve, merge, rerun, or change branch rules.
@@ -65,6 +67,10 @@ async function main() {
   const ciRun = evidence.run, ciJobs = evidence.jobs, ciComparison = evidence.comparison;
   const comments = readComments();
   const pages = path => gh(['api', `repos/${repository}/${path}`, '--paginate', '--slurp']).flat();
+  if (wantsIntegration(pr,pr) && !coverageCurrent(receipt.quality?.integration,
+    range => readIntegrationReceipt(range,{api,pages,readNode,botId}))) {
+    throw new Error('Integration review ranges are incomplete or changed. Request a fresh review.');
+  }
   const priorReviews = collectPriorReviews(pr, comments, api, pages, readNode, botId);
   const scope = scopeRevision(comments, pr.head.sha, api, pages, priorReviews);
   const feedback = reviewDiscussion(pr.number, path => gh(['api', `repos/${repository}/${path}`, '--paginate', '--slurp']).flat());
