@@ -42,13 +42,42 @@ export class PlaceConversation {
   readonly changes=new ChangeSignal();
   private readonly offers=new Map<string,Prepared>();
   private readonly turns=new Map<string,{signature:string;expiresAt:number;result:Promise<Result>}>();
+  private timer?: ReturnType<typeof setTimeout>;
   private readonly bridge:TurnBridge;
   private readonly places:PlaceAssociations;
   private readonly now:()=>number;
   constructor(places:PlaceAssociations,bridge:TurnBridge,now=Date.now){this.places=places;this.bridge=bridge;this.now=now;}
 
+  private expire() {
+    clearTimeout(this.timer);
+    const now=this.now();
+    let next=Infinity, removed=false;
+    for(const [id,turn] of this.turns){
+      if(turn.expiresAt<=now) this.turns.delete(id);
+      else next=Math.min(next,turn.expiresAt);
+    }
+    for(const [id,p] of this.offers){
+      if(p.expiresAt<=now){
+        this.offers.delete(id);
+        this.places.discardConversation(p.owner,id);
+        removed ||= !!p.fallback;
+      }else next=Math.min(next,p.expiresAt);
+    }
+    if(Number.isFinite(next)){
+      this.timer=setTimeout(()=>this.expire(),Math.max(1,next-now));
+      this.timer.unref();
+    }
+    if(removed) this.changes.emit();
+  }
+
+  close(){
+    clearTimeout(this.timer);
+    for(const p of this.offers.values()) this.places.discardConversation(p.owner,p.id);
+    this.offers.clear(); this.turns.clear();
+  }
+
   private once(id:string,request:unknown,expiresAt:number,work:()=>Promise<Result>) {
-    for(const [key,t] of this.turns) if(t.expiresAt<=this.now()) this.turns.delete(key);
+    this.expire();
     const signature=createHash('sha256').update(JSON.stringify(request)).digest('hex');
     const previous=this.turns.get(id);
     if(previous){
@@ -58,6 +87,7 @@ export class PlaceConversation {
     if(this.turns.size>=128) throw rejected();
     const result=work();
     this.turns.set(id,{signature,expiresAt,result});
+    this.expire();
     return result;
   }
 
@@ -90,8 +120,8 @@ export class PlaceConversation {
       if(!current() || previous && !previous.current()) throw rejected();
       const p:Prepared={id:card.id,owner:turn.owner,origin,offer:requested.text,expiresAt:card.expiresAt,
         action:requested.operation,previous};
-      for(const [key,old] of this.offers) if(old.expiresAt<=this.now()) this.offers.delete(key);
       this.offers.set(p.id,p);
+      this.expire();
       if(requested.kind==='instruction') return this.commit(p,current);
       return {status:'ask_in_conversation',offer:p.offer,proposal:p.id};
     });

@@ -392,6 +392,7 @@ export class PlaceAssociations {
 
   async maintain(){
     await this.store.maintain();
+    for(const map of [this.proposals,this.handles,this.reads,this.entryRefs]) for(const [key,value] of map) if(value.expiresAt<=this.now()) map.delete(key);
     const owner=this.store.activeOwner();
     if(!owner) return;
     let state=await this.store.state(owner);
@@ -405,7 +406,6 @@ export class PlaceAssociations {
       if(!dead) break;
       state=await this.change(owner,state.revision,{action:'retire',id:dead.id,version:dead.version});
     }
-    for(const map of [this.proposals,this.handles,this.reads,this.entryRefs]) for(const [key,value] of map) if(value.expiresAt<=this.now()) map.delete(key);
   }
   close(){this.entryRefs.clear();this.proposals.clear();this.handles.clear();this.reads.clear();this.store.close();}
 }

@@ -494,6 +494,6 @@ export function bridgeServer(bridge: Bridge, tokens: { mcp: string; device: stri
     }
   });
   server.once('close', () => { for (const item of activation ? (Array.isArray(activation) ? activation : [activation]) : []) item.close(); notifications?.close(); bridge.close(); unsubscribeBridge(); unsubscribeNotifications?.(); unsubscribeLocations?.(); unsubscribeHistory?.(); unsubscribeWeather?.(); unsubscribeSwitchBot?.(); switchbot?.close(); unsubscribeHealth?.(); health?.close(); weather?.close(); locations?.close(); histories?.close(); for (const wake of [...waiting]) wake(); });
-  server.once('close', () => { unsubscribePlace?.(); unsubscribeAvailability?.(); availability?.close(); bridge.routing?.diagnostics?.close(); });
+  server.once('close', () => { unsubscribePlace?.(); placeConversation?.close(); unsubscribeAvailability?.(); availability?.close(); bridge.routing?.diagnostics?.close(); });
   return server;
 }
