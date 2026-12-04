@@ -2052,3 +2052,14 @@ test('a recovered outgoing ID never acquires the reply on screen after relaunch'
   await app.element('send').click();
   assert.deepEqual(sent, [{id: prior, text}]);
 });
+
+test('places settings describe conversation on current Macs and show the manual save path only on an older Mac', async t => {
+  const app = await launch({nativePairing: deletionPairing(), language: 'en', skipInitialUpdate: true});
+  t.after(app.close);
+  const legacy = app.snapshot();
+  await app.deliver({...legacy, status: {...legacy.status, placeAssociationProtocol: 1}});
+  assert.equal(app.element('place-intro').textContent, catalogs.en['even.places_legacy_intro']);
+  await app.deliver(placeSnapshot(app));
+  assert.equal(app.element('place-intro').textContent, catalogs.en['even.places_intro']);
+  assert.equal(app.element('place-approval').hidden, true);
+});

@@ -23,7 +23,7 @@
     <p id="connection" role="status"></p>
     <p id="reconnect-hint" class="note" role="status" hidden></p>
     <section id="conversation-controls">
-      <section id="place-approval" aria-label="Places for Dot" data-i18n-aria-label="even.places_title" hidden>
+      <section id="place-approval" aria-labelledby="place-approval-prompt" hidden>
         <p id="place-approval-prompt"></p>
         <p id="place-approval-scope" class="note"></p>
         <p id="place-approval-notice" class="note" hidden></p>
@@ -97,12 +97,12 @@
         <p id="switchbot-status" class="note" role="status"></p>
       </div>
       <details id="place-panel" class="display-settings">
-        <summary data-i18n="even.places_title">Places for Dot</summary>
-        <p class="note" data-i18n="even.places_intro">You can confirm a place in conversation with Dot. Manage your saved places here.</p>
+        <summary data-i18n="even.places_title">Saved places</summary>
+        <p class="note" id="place-intro" data-i18n="even.places_intro">Tell Dot on your glasses or in this app which places to remember, change or forget. You can also view or remove saved places here.</p>
         <button type="button" class="secondary" id="place-refresh" data-i18n="even.places_refresh" hidden>Refresh places</button>
         <p class="note" role="status" id="place-status"></p>
         <fieldset id="place-controls" hidden>
-          <legend class="sr-only" data-i18n="even.places_title">Places for Dot</legend>
+          <legend class="sr-only" data-i18n="even.places_title">Saved places</legend>
           <label for="place-proposal" data-i18n="even.places_proposed">Suggestions from Dot</label>
           <select id="place-proposal"></select>
           <p id="place-proposal-empty" class="note" data-i18n="even.places_no_suggestions">No suggestions to confirm.</p>

@@ -602,7 +602,7 @@ function receiveUpdate(snapshot: Snapshot, initial = false, resumed = false): vo
   archiveSettings.receive(target, supportedHistory);
   conversationDeleteSupported = snapshot.status.conversationDeleteProtocol === 1 && !!session.credentials;
   const pairedPlaces = snapshot.status.placeAssociationProtocol === 1 ? pairedPlaceTarget() : undefined;
-  places.receive(pairedPlaces);
+  places.receive(pairedPlaces, snapshot.status.placeConversationProtocol === 1);
   placeApproval.receive(pageActive && !document.hidden ? pairedPlaces : undefined, placeApprovalCard(snapshot.placeApproval));
   placeConversationSupported = snapshot.status.placeConversationProtocol === 1 && !!session.credentials;
   const archive = archiveSettings.status();
