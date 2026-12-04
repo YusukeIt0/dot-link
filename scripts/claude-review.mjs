@@ -172,7 +172,7 @@ function publicQuota(s) {
 }
 function boundedInput(s) {
   const input = JSON.stringify(s.data, null, 2);
-  if (Buffer.byteLength(input) > 150_000) throw new RangeError('Discussion exceeds review input limit');
+  if (Buffer.byteLength(input) > 150_000) throw new RangeError('The discussion exceeds the 150,000-byte review limit.');
   let diff = '';
   if (s.pr && !wantsIntegration(s.issue,s.pr)) {
     diff = gh(['api', `${root}/pulls/${number}`, '-H', 'Accept: application/vnd.github.diff']);
