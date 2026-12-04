@@ -7,6 +7,10 @@ import test, {type TestContext} from 'node:test';
 import { z } from 'zod';
 import type { ArchiveKeyProvider } from '../server/history/archive-key.ts';
 import { AssertionStore } from '../server/relationships/assertion-store.ts';
+import { PlaceAssociations, validatePlace } from '../server/relationships/place-associations.ts';
+import { ArchiveAuthority } from '../server/history/archive-authority.ts';
+import { EnvironmentHistory } from '../server/history/environment-history.ts';
+import { mobilityArchiveRecords } from '../server/history/environment-fields.ts';
 
 const alice = 'a'.repeat(64), bob = 'b'.repeat(64);
 const validate = (target: unknown) => z.object({identity: z.string().max(200)}).strict().parse(target);
@@ -127,6 +131,70 @@ test('bounded storage rejects an oversized entry or additional enrollment while 
   const updated = await store.change(alice, view.revision, {...save('changed'), action: 'correct', id: previous.id, version: previous.version});
   assert.equal(updated.entries.length, 128);
   assert.deepEqual(updated.entries.slice(0, 127), view.entries.slice(0, 127));
+});
+
+test('a different designation stays on the same confirmation card through plan expiry and explicit forgetting', async t => {
+  const f = fixture(t), ownerStatus = (owner: string) => f.status[owner];
+  const archive = new ArchiveAuthority(join(f.dir,'archive'), f.provider, {ownerStatus, now:f.now});
+  const history = new EnvironmentHistory(archive, f.now);
+  const store = new AssertionStore(f.dir, f.provider, {namespace:'designations', validate:validatePlace, ownerStatus, now:f.now});
+  const questions = new Map<string,{owner:string;createdAt:number}>();
+  const places = new PlaceAssociations(store, history, id=>questions.get(id), f.now);
+  t.after(()=>{places.close();archive.close();});
+  const ask = () => {
+    const id=randomUUID(); questions.set(id,{owner:alice,createdAt:f.now()}); return id;
+  };
+  const suggest = (utterance_id:string, label:string, target:object) =>
+    places.propose({utterance_id,label,description:'Synthetic designation',target});
+  const panel = () => places.settings(alice);
+  const confirm = (revision:string, proposal:string) => places.control(alice,{action:'save',revision,proposal},()=>true);
+  const point = (latitude:number) => ({kind:'point',latitude,longitude:20});
+  const forget = async (id:string, version:string) => {
+    const {revision}=await panel();
+    return places.control(alice,{action:'forget',revision,id,version},()=>true);
+  };
+
+  await archive.control(alice,(await archive.status(alice)).epoch,{action:'set',source:'mobility',enabled:true});
+  const at=f.now(), date=new Date(at).toISOString();
+  mobilityArchiveRecords({context_id:randomUUID(),walking:true,terrain:false,destination:{
+    latitude:10,longitude:20,source:'user_provided',reference:'Synthetic plan'}},date,
+    {status:'finished',requested_at:date,retrieved_at:date,origin:{latitude:11,longitude:20},
+      walking:{status:'available',endpoints:[],candidates:[]}},at).forEach(history.capture(alice,'mobility')!);
+  const [entry]=history.reader('mobility').readSelectedHistory({start_at:date,end_at:new Date(at+1).toISOString(),
+    fields:['endpoints'],limit:1}).entries;
+  await suggest(ask(),'Walking plan',{kind:'plan',plan_ref:(entry as {plan_ref:string}).plan_ref});
+  const plan=await panel();
+  await confirm(plan.revision,plan.proposals[0].id);
+  f.setTime(at+7*86400_000-100);
+  const waiting=ask();
+  await suggest(waiting,'Bookshop',point(22));
+  const issued=await panel(), card=issued.proposals[0].id;
+  f.setTime(at+7*86400_000);
+  await places.maintain();
+  const afterExpiry=await panel();
+  assert.equal(afterExpiry.entries.length,0);
+  assert.deepEqual(afterExpiry.proposals.map(p=>p.id),[card]);
+  assert.equal((await store.state(alice)).forgotAt,0);
+  assert.equal((await suggest(waiting,'Bookshop',point(22))).status,'awaiting_owner_confirmation');
+  await assert.rejects(confirm(issued.revision,card));
+  const saved=await confirm(afterExpiry.revision,card);
+
+  f.setTime(f.now()+1);
+  const other=ask(), same=ask();
+  await suggest(other,'Garden',point(47));
+  await suggest(same,'Bookshop',point(23));
+  const beforeForget=await panel();
+  const garden=beforeForget.proposals.find(p=>p.label==='Garden')!;
+  const bookshop=beforeForget.proposals.find(p=>p.label==='Bookshop')!;
+  const [original]=saved.entries;
+  const afterForget=await forget(original.id,original.version);
+  assert.deepEqual(afterForget.proposals.map(p=>p.id),[garden.id]);
+  await assert.rejects(confirm(beforeForget.revision,garden.id));
+  await assert.rejects(confirm(afterForget.revision,bookshop.id));
+  await assert.rejects(suggest(same,'Bookshop',point(23)));
+  await assert.rejects(suggest(other,'Bookshop',point(22)));
+  assert.equal((await suggest(other,'Garden',point(47))).status,'awaiting_owner_confirmation');
+  assert.deepEqual((await confirm(afterForget.revision,garden.id)).entries.map(e=>e.label),['Garden']);
 });
 
 test('only one revision can commit; revoked or unavailable owners and withdrawn in-flight proposals cannot write', async t => {

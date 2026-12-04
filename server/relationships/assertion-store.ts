@@ -26,7 +26,7 @@ export interface AssertionEntry<T> {
 export type AssertionChange<T> =
   | {action: 'save'; label: string; description: string; target: T}
   | {action: 'correct'; id: string; version: string; label: string; description: string; target: T}
-  | {action: 'forget'; id: string; version: string};
+  | {action: 'forget' | 'retire'; id: string; version: string};
 export type AssertionView<T> = {revision: string; forgotAt: number; entries: AssertionEntry<T>[]};
 interface Options<T> {
   namespace: string;
@@ -252,8 +252,7 @@ export class AssertionStore<T> {
         const index = update.action === 'save' ? entries.length :
           entries.findIndex(entry => entry.id === update.id && entry.version === update.version);
         if (index < 0) throw changed();
-        if (update.action === 'forget') entries.splice(index, 1);
-        else {
+        if (update.action === 'save' || update.action === 'correct') {
           if (index === maxEntries) throw new Error('ASSERTION_LIMIT');
           const target = this.options.validate(update.target);
           const encoded = JSON.stringify(target);
@@ -261,7 +260,7 @@ export class AssertionStore<T> {
           entries[index] = {id: update.action === 'correct' ? update.id : randomUUID(), version: randomUUID(),
             label: label.parse(update.label), description: description.parse(update.description), target,
             confirmedAt: (this.options.now ?? Date.now)()};
-        }
+        } else entries.splice(index, 1);
         const next = {...blank(randomUUID()), owner,
           forgotAt: update.action === 'forget' ? Math.max(state.forgotAt, (this.options.now ?? Date.now)()) : state.forgotAt};
         if (entries.length) next.snapshot = this.snapshot(entries);

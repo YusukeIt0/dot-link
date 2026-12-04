@@ -34,7 +34,7 @@ const bad = () => new ToolRejection('invalid_arguments','Use the published field
 const pointText = (p: {latitude:number; longitude:number}) => [p.latitude,p.longitude].join(', ');
 type Entry = AssertionEntry<PlaceTarget>;
 type Question = {owner:string; createdAt:number};
-type Proposal = {owner:string; utterance:string; sourceRef:string; revision:string; label:string; description:string; endpoint:PlaceTarget['endpoint']; detail:string; expiresAt:number; guard:()=>boolean};
+type Proposal = {owner:string; utterance:string; sourceRef:string; revision:string; label:string; description:string; endpoint:PlaceTarget['endpoint']; detail:string; point:string; expiresAt:number; guard:()=>boolean};
 type Path = {point:{latitude:number; longitude:number}; entries:Entry[]; planGuard?:()=>boolean; archiveId?:string};
 type Handle = {pointTag:(point:Path['point'])=>string; owner:string; subject:string; expiresAt:number; versions:string; guard:()=>boolean; recall:()=>boolean};
 const textProp = {type:'string'};
@@ -105,19 +105,19 @@ export class PlaceAssociations {
     return this.dependencyState(owner,entry,entries)==='current';
   }
 
-  private presentation(owner:string, entry:Entry, entries:Entry[], visited:string[]=[]):{label:string;description:string;detail:string}|undefined {
+  private presentation(owner:string, entry:Entry, entries:Entry[], visited:string[]=[]):{label:string;description:string;detail:string;point:string}|undefined {
     if (visited.length >= 4 || visited.includes(entry.id)) return;
     const endpoint = entry.target.endpoint;
     if (endpoint.kind === 'plan') {
       const plan = this.archives?.planLabel(owner, endpoint.binding);
       if (!plan) return;
-      return {label:plan.label, description:plan.description, detail:[plan.requestedAt, pointText(plan)].filter(Boolean).join(' · ')};
+      return {label:plan.label, description:plan.description, detail:[plan.requestedAt, pointText(plan)].filter(Boolean).join(' · '), point:pointText(plan)};
     }
-    if (endpoint.kind === 'point') return {label:entry.label, description:entry.description, detail:pointText(endpoint)};
+    if (endpoint.kind === 'point') return {label:entry.label, description:entry.description, detail:pointText(endpoint), point:pointText(endpoint)};
     const target = entries.find(e => e.id === endpoint.entry);
     const linked = target && this.presentation(owner, target, entries, [...visited,entry.id]);
     if (!linked) return;
-    return {label:entry.label, description:entry.description, detail:[linked.label,linked.description,linked.detail].join(' · ')};
+    return {label:entry.label, description:entry.description, detail:[linked.label,linked.description,linked.detail].join(' · '),point:linked.point};
   }
 
   private resolve(owner:string,subject:string) {
@@ -234,13 +234,23 @@ export class PlaceAssociations {
     if (!q) throw denied();
     const {owner}=q;
     const state=await this.store.state(owner);
+    const sourceRef=target.kind==='point'?pointText(target):target.kind==='plan'?target.plan_ref:target.place_ref;
+    for(const item of this.proposals.values()) {
+      if(item.owner===owner && item.utterance===utterance_id && item.label===label && item.description===description &&
+          item.endpoint.kind===target.kind && item.sourceRef===sourceRef && item.revision===state.revision &&
+          item.expiresAt>this.now() && item.guard()) {
+        return {status:'awaiting_owner_confirmation',expires_at:new Date(item.expiresAt).toISOString()};
+      }
+    }
+    // An identical card carried through an unrelated forget can still be
+    // reviewed. An older question cannot construct or change a suggestion.
     if(q.createdAt<=state.forgotAt) throw denied();
-    let endpoint:PlaceTarget['endpoint'],detail:string;
+    let endpoint:PlaceTarget['endpoint'],detail:string,point:string;
     let sourceGuard=()=>true;
     if(target.kind==='plan'){
       const source=this.archives?.sealPlan(target.plan_ref);
       if(!source || source.owner!==owner || !source.guard()) throw denied();
-      endpoint={kind:'plan',binding:source.binding}; detail=[source.requestedAt,pointText(source)].filter(Boolean).join(' · '); sourceGuard=source.guard;
+      endpoint={kind:'plan',binding:source.binding}; point=pointText(source); detail=[source.requestedAt,point].filter(Boolean).join(' · '); sourceGuard=source.guard;
     }else if(target.kind==='place'){
       const h=this.handles.get(target.place_ref);
       if(!h || h.owner!==owner || !h.guard()) throw denied();
@@ -249,19 +259,13 @@ export class PlaceAssociations {
       const display=this.presentation(owner,entries[0],state.entries);
       if (!display) throw denied();
       endpoint={kind:'place',entry:entries[0].id};
-      detail=[display.label,display.description,display.detail].join(' · '); sourceGuard=h.guard;
-    }else{endpoint=target;detail=pointText(target);}
+      detail=[display.label,display.description,display.detail].join(' · '); point=display.point; sourceGuard=h.guard;
+    }else{endpoint=target;point=pointText(target);detail=point;}
     const guard=()=>this.question(utterance_id,true)?.owner===owner && sourceGuard();
     if(!guard()) throw denied();
     const expiresAt=Math.min(q.createdAt+ttl,this.now()+ttl);
     if(expiresAt<=this.now()) throw denied();
-    const sourceRef=target.kind==='point'?pointText(target):target.kind==='plan'?target.plan_ref:target.place_ref;
-    const proposal={owner,utterance:utterance_id,sourceRef,revision:state.revision,label,description,endpoint,detail,expiresAt,guard};
-    for(const item of this.proposals.values()) if(item.owner===owner && item.utterance===utterance_id && item.label===label && item.expiresAt>this.now() && item.guard()) {
-      // A retry must not create another confirmation card. A changed proposal replaces the old one.
-      if(item.description===description && item.sourceRef===sourceRef && item.detail===detail && item.endpoint.kind===endpoint.kind && item.revision===state.revision)
-        return {status:'awaiting_owner_confirmation',expires_at:new Date(item.expiresAt).toISOString()};
-    }
+    const proposal={owner,utterance:utterance_id,sourceRef,revision:state.revision,label,description,endpoint,detail,point,expiresAt,guard};
     for(const [id,item] of this.proposals) if(item.owner===owner && item.utterance===utterance_id && item.label===label) this.proposals.delete(id);
     remember(this.proposals,proposal,this.now(),24);
     return {status:'awaiting_owner_confirmation',expires_at:new Date(expiresAt).toISOString()};
@@ -276,12 +280,15 @@ export class PlaceAssociations {
         // The paired owner may erase an inaccessible record without reopening its source.
         return [{id:e.id,version:e.version,label:e.target.endpoint.kind==='plan'?'':e.label,description:e.target.endpoint.kind==='plan'?'':e.description,detail:'',kind:e.target.endpoint.kind,confirmedAt:e.confirmedAt}];
       }
-      return [{id:e.id,version:e.version,...display,kind:e.target.endpoint.kind,confirmedAt:e.confirmedAt}];
+      return [{id:e.id,version:e.version,label:display.label,description:display.description,detail:display.detail,kind:e.target.endpoint.kind,confirmedAt:e.confirmedAt}];
     });
     const proposals=[];
     for(const [id,p] of this.proposals) {
       if(p.owner!==owner) continue;
-      if(p.expiresAt<=this.now() || p.revision!==state.revision || !p.guard()){this.proposals.delete(id);continue;}
+      if(p.expiresAt<=this.now() || !p.guard()){this.proposals.delete(id);continue;}
+      // A concurrent change can finish its store write before it advances the
+      // independent cards. A settings refresh cannot discard those cards.
+      if(p.revision!==state.revision) continue;
       proposals.push({id,label:p.label,description:p.description,kind:p.endpoint.kind,detail:p.detail,expiresAt:p.expiresAt});
     }
     return {protocol:1,revision:state.revision,entries,proposals};
@@ -290,8 +297,13 @@ export class PlaceAssociations {
   async control(owner:string,raw:unknown,paired:()=>boolean) {
     const c=command.parse(raw);
     if(c.action==='forget'){
-      await this.store.change(owner,c.revision,{action:'forget',id:c.id,version:c.version},paired);
-      for(const [key,p] of this.proposals) if(p.owner===owner) this.proposals.delete(key);
+      const before=await this.store.state(owner);
+      const forgotten=before.entries.find(e=>e.id===c.id && e.version===c.version);
+      if(before.revision!==c.revision || !forgotten) throw denied();
+      const display=this.presentation(owner,forgotten,before.entries);
+      const after=await this.store.change(owner,c.revision,{action:'forget',id:c.id,version:c.version},paired);
+      const purpose=display?.label.normalize('NFKC').toLowerCase();
+      this.advanceProposals(owner,before.revision,after.revision,p=>!!display && p.label.normalize('NFKC').toLowerCase()!==purpose && p.point!==display.point);
     }else{
       const p=this.proposals.get(c.proposal);
       if(!p || p.owner!==owner || p.revision!==c.revision) throw denied();
@@ -328,6 +340,18 @@ export class PlaceAssociations {
     return this.settings(owner);
   }
 
+  // A new companion revision is still required to confirm. Only already
+  // issued cards with independent evidence can survive the removed entry.
+  private advanceProposals(owner:string, previous:string, revision:string, independent:(p:Proposal)=>boolean) {
+    for (const [id,p] of this.proposals) {
+      if (p.owner!==owner || p.revision!==previous) continue;
+      try {
+        if (p.expiresAt>this.now() && independent(p) && p.guard()) {p.revision=revision;continue;}
+      } catch { /* A closed source cannot certify that its card remains usable. */ }
+      this.proposals.delete(id);
+    }
+  }
+
   async maintain(){
     await this.store.maintain();
     const owner=this.store.activeOwner();
@@ -341,7 +365,9 @@ export class PlaceAssociations {
         return t.kind==='plan'?this.archives?.bindingStatus(owner,t.binding)==='retired':t.kind==='place' && !state.entries.some(x=>x.id===t.entry);
       });
       if(!dead) break;
-      state=await this.store.change(owner,state.revision,{action:'forget',id:dead.id,version:dead.version});
+      const before=state.revision;
+      state=await this.store.change(owner,before,{action:'retire',id:dead.id,version:dead.version});
+      this.advanceProposals(owner,before,state.revision,()=>true);
     }
     for(const map of [this.proposals,this.handles,this.reads]) for(const [key,value] of map) if(value.expiresAt<=this.now()) map.delete(key);
   }
