@@ -133,8 +133,17 @@ temperature from fields the provider did not supply.
 
 Current-location access reuses the location owner's fresh context and revocation
 checks. Explicit-place access requires weather consent but cannot impersonate a
-current location or change the shared fix. Coordinate provenance is required;
-existing Dot search/geographic capabilities resolve place names, not a new geocoder.
+current location or change the shared fix. Explicit places require coordinate
+provenance from the conversation or a geographic reference.
+
+For a question such as “What is the forecast today for the spot where we stopped
+yesterday?”, Dot can select a phone observation from location history and use
+its short-lived `point_ref` with `mode: observed_point`. The result reports the
+original phone measurement time, accuracy and coordinates separately from the
+MET model point and forecast valid times. Reading history alone does not contact
+a provider. This explicit forecast requires both history and weather sharing for
+the same owner. It sends the rounded point to MET and makes no NOAA request. It
+leaves the stored phone observation under the original location history controls.
 
 Weather adds value over Dot's existing search by joining authorized fresh position,
 bounded reusable evidence and meaningful context changes in the same session.
@@ -181,7 +190,8 @@ fixed; they do not trigger network traffic.
 
 `WeatherContext` owns consent, owner/epoch validation and acquisition lifecycle;
 `LocationContext` remains the owner of fresh positions, events and responses.
-`get_weather_context` has strict current and specified-place modes. The device
+The weather reader accepts a current fix, a specified place with provenance or
+a selected past phone observation through its respective mode. The device
 HTTP gateway forwards the authenticated subject to `/api/weather`; MCP cannot
 change consent. Consent storage failure disables only weather at startup.
 

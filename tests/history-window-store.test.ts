@@ -61,7 +61,14 @@ test('durable windows project the same summaries, gaps and successive detail pag
         assert.deepEqual(actual.query, expected.query);
         assert.equal(actual.status, expected.status);
         assert.deepEqual(actual.coverage, expected.coverage);
-        assert.deepEqual(actual.entries, expected.entries);
+        const replayable = actual.entries.map(row => {
+          if (!('point_ref' in row)) return row;
+          const {point_ref, ...projection} = row;
+          assert.equal(detail, 'observations');
+          assert.equal(typeof point_ref, 'string');
+          return projection;
+        });
+        assert.deepEqual(replayable, expected.entries);
         assert.equal(Boolean(actual.next_cursor), Boolean(expected.next_cursor));
         if (!actual.next_cursor || !expected.next_cursor) break;
         actual = h.store.read({cursor: actual.next_cursor});

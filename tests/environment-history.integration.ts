@@ -134,6 +134,9 @@ test('paired weather grants preserve MET and admit only authorized NOAA summarie
   await live();
   const firstKnowledge = iso(now);
   now += 1000; temperature = 25; await live();
+  const parts=async(from:string,reference:string)=> (await tool('discover_related_context',{from,reference})).capabilities;
+  const liveParts=(reference:string)=>parts('get_weather_context.weather_read_id',reference);
+  const archiveParts=(reference:string)=>parts('get_factor_history.sources.weather.response_context.arguments.archive_read_ids[]',reference);
   const readsBeforeHistory = calls;
   const earlier = (await tool('get_factor_history', {...query, known_at: firstKnowledge})).sources.weather;
   assert.deepEqual(earlier.entries.flatMap((entry: {forecast: {temperature_c: number}[]}) => entry.forecast.map(s => s.temperature_c)), [17]);
@@ -142,6 +145,7 @@ test('paired weather grants preserve MET and admit only authorized NOAA summarie
   assert.ok(JSON.stringify(later.entries).includes('"temperature_c":25'));
   assert.equal(calls, readsBeforeHistory);
   const receipt = later.response_context.arguments.archive_read_ids;
+  assert.deepEqual((await archiveParts(receipt[0])).map((m:any)=>m.to),['weather.archived_met']);
   const activity = {activity_id: 'afternoon/forecast-update', disposition: 'announce', text: 'A lighter layer should do for the afternoon.'};
   const sent = await tool('respond_to_context', {...activity, archive_read_ids: receipt});
   assert.equal(sent.stored_for_g2, true);
@@ -176,8 +180,20 @@ test('paired weather grants preserve MET and admit only authorized NOAA summarie
   assert.equal(shared.satellite_precipitation.areas[0].peak_nominal_mm_h, 1.2);
   assert.deepEqual(shared.response_context.arguments.weather_read_ids, [shared.weather_read_id]);
   const providerCalls = [calls, rainReads, rainRefreshes];
+  const liveMappings=await liveParts(shared.weather_read_id);
+  assert.deepEqual(liveMappings.map((m:any)=>m.to),['weather.met_forecast','weather.noaa_rain']);
+  const forecast=liveMappings[0].in_result, satellite=liveMappings[1].in_result;
+  assert(shared[forecast.preferred_response_context].arguments.weather_read_ids.length);
+  assert.deepEqual(shared[satellite.response_context].arguments.weather_read_ids,[shared.weather_read_id]);
+  assert.equal(shared.evidence.forecast[0].temperature_c,25);
+  assert(satellite.fields.includes('satellite_precipitation.areas'));
+  assert.deepEqual([calls,rainReads,rainRefreshes],providerCalls);
   const enabled = await (await device('/api/status')).json();
-  assert.equal((await device('/api/weather', {protocol:1, epoch:enabled.weatherEpoch, enabled:false})).status, 200);
+  const metGrant=await device('/api/weather',{protocol:1,epoch:enabled.weatherEpoch,enabled:true,terms:WEATHER_TERMS});
+  assert.equal(metGrant.status,200);
+  assert.deepEqual((await liveParts(shared.weather_read_id)).map((m:any)=>m.to),['weather.met_forecast']);
+  assert.equal((await tool('respond_to_context',{disposition:'silent',...shared[forecast.preferred_response_context].arguments})).stored_for_g2,false);
+  assert.equal((await device('/api/weather', {protocol:1, epoch:(await metGrant.json()).weatherEpoch, enabled:false})).status, 200);
   assert.ok((await tool('respond_to_context', {disposition:'silent', weather_read_ids:[shared.weather_read_id]})).data?.reason);
   const prior = (await tool('get_factor_history', {...rainQuery, known_at:iso(now - 1)})).sources.weather;
   assert.equal(prior.status, 'empty');
@@ -187,6 +203,10 @@ test('paired weather grants preserve MET and admit only authorized NOAA summarie
   assert.equal(saved.entries[0].first_retrieved_at, iso(rainRetrieved));
   assert.deepEqual(saved.entries[0].satellite_precipitation.areas, shared.satellite_precipitation.areas);
   assert.doesNotMatch(JSON.stringify(saved.entries), /Requested pier|latitude|longitude/);
+  assert.deepEqual(await liveParts(shared.weather_read_id),[]);
+  const [recordedRain]=await archiveParts(saved.response_context.arguments.archive_read_ids[0]);
+  assert.equal(recordedRain.to,'weather.archived_noaa');
+  assert(recordedRain.in_result.fields.includes('sources.weather.entries[].satellite_precipitation.areas'));
   const archiveOnly = {disposition:'silent', archive_read_ids:saved.response_context.arguments.archive_read_ids};
   assert.equal((await tool('respond_to_context', archiveOnly)).stored_for_g2, false);
   assert.equal((await change({action:'delete',source:'weather'})).status, 200);
@@ -270,9 +290,11 @@ test('a historical plan selects forecast evidence at its requested point and loc
   };
   now += 1000;
   const plannedAt = now;
-  const rows = mobilityArchiveRecords({context_id: randomUUID(), destination, walking: true, terrain: false}, iso(now - 20),
+  const rows = mobilityArchiveRecords({context_id: randomUUID(), destination, walking: true, terrain: true}, iso(now - 20),
     {status: 'finished', requested_at: iso(now - 10), retrieved_at: iso(now), origin: {latitude: 11, longitude: 20},
-      limitations: ['A plan, not a journey'], walking: {status: 'available', endpoints: [], candidates: [{distance_m: 500, estimated_seconds: 400}]}}, now);
+      limitations: ['A plan, not a journey'], walking: {status: 'available', endpoints: [], candidates: [
+        {distance_m: 500, estimated_seconds: 400, steps: [{name: 'Footpath'}]}]},
+      terrain: {status: 'available', walking_candidate_index: 0, elevations_m: [21, 24]}}, now);
   assert(rows.length > 0);
   rows.forEach(write('mobility'));
   const forecast = (point: typeof north, reference: string, temperature: number) =>
@@ -290,7 +312,18 @@ test('a historical plan selects forecast evidence at its requested point and loc
     const history = await relay.tool('get_factor_history', {fields: {mobility: fields}, start_at: iso(start), end_at: iso(plannedAt + 1)});
     return history.sources.mobility;
   };
-  assert.equal((await plans(['plan'])).entries[0].plan_ref, undefined, 'an unrequested endpoint cannot seed navigation');
+  const archivedParts = async (page: Awaited<ReturnType<typeof plans>>) => (await relay.tool('discover_related_context', {
+    from: 'get_factor_history.sources.mobility.response_context.arguments.archive_read_ids[]',
+    reference: page.response_context.arguments.archive_read_ids[0],
+  })).capabilities.map((part: {to: string}) => part.to);
+  const summarized = await plans(['plan']);
+  assert.equal(summarized.entries[0].plan_ref, undefined, 'an unrequested endpoint cannot seed navigation');
+  assert.deepEqual(await archivedParts(summarized), ['mobility.archived_plan']);
+  const selected = await plans(['terrain_details', 'steps']);
+  assert.equal(selected.entries.find((entry: any) => entry.steps)?.steps.values[0].name, 'Footpath');
+  assert.equal(selected.entries.find((entry: any) => entry.terrain_details)?.terrain_details.walking_candidate_index, 0);
+  assert.deepEqual(await archivedParts(selected), ['mobility.archived_plan', 'mobility.archived_terrain']);
+  assert.deepEqual(await archivedParts(await plans(['endpoints'])), []);
   const planRef = async () => {
     const page = await plans(['endpoints']);
     assert.equal(page.status, 'available');

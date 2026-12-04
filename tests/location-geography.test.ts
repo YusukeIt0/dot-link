@@ -151,6 +151,12 @@ test('the real cached worker reaches MCP text and structured location context wi
   assert.equal(result.result.structuredContent.context.geography.status,'ready');
   assert.equal(result.result.structuredContent.context.geography.landmarks[0].name,'Synthetic Summit');
   assert.deepEqual(JSON.parse(result.result.content[0].text),result.result.structuredContent);
+  const selection:any=await rpc(bridge,{jsonrpc:'2.0',id:3,method:'tools/call',params:{name:'discover_related_context',
+    arguments:{from:'get_location_context.context.context_id',reference:result.result.structuredContent.context.context_id,relation:'has_map_context'}}},undefined,context);
+  const [map]=selection.result.structuredContent.capabilities;
+  assert(map.in_result.fields.includes('context.geography.landmarks'));
+  assert.equal(result.result.structuredContent.context.geography.release,'2026-10-21.0');
+  assert(!JSON.stringify(map).includes('Synthetic Summit'));
   const message:any=await rpc(bridge,{jsonrpc:'2.0',id:2,method:'tools/call',params:{name:'send_message_to_g2',arguments:{message_id:randomUUID(),text:'Ordinary conversation fixture'}}},undefined,context);
   assert.equal(message.error,undefined);assert.equal(bridge.outboundHistory().length,1);
  }finally{context?.close();await new Promise(resolve=>setTimeout(resolve,300));rmSync(directory,{recursive:true,force:true});}

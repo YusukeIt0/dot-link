@@ -16,22 +16,23 @@ import {normalize, normalizeProfile, RETENTION} from '../server/health/data.ts';
 import {WebhookSender} from '../server/webhook.ts';
 import {HealthSharing} from '../src/health-sharing.ts';
 import {Bridge} from '../server/bridge.ts';
+import {rpc} from '../server/http.ts';
 import {SharingActivation} from '../server/sharing-activation.ts';
 const NOW=Date.parse('2026-11-14T12:00:00Z');
 const settle=()=>new Promise(r=>setImmediate(r));
-async function fixture(t:TestContext,enabled=false,activity=false,heartRate=false,phoneTime?:HealthOptions['phoneTime']) {
+async function fixture(t:TestContext,enabled=false,activity=false,heartRate=false,phoneTime?:HealthOptions['phoneTime'],healthOwner='owner') {
   const dir=mkdtempSync(join(tmpdir(),'health-context-')),path=join(dir,'state.enc'),key=randomBytes(32);let now=NOW,authorized=true;
   const profile=normalizeProfile({height:171,weight:72,birthday:'1992-03-04'},now);
   const observations=normalize('recovery',{recharges:[{date:'2026-11-14',heart_rate_avg:61,breathing_rate_avg:14}]},now);
   if(activity)observations.push(...normalize('activity',[{start_time:'2026-11-14T00:00:00+00:00',daily_activity:123.45,active_duration:'PT2H5M',steps:1000}],now));
   if(heartRate)observations.push(...normalize('heart_rate',[{date:'2026-11-14',heart_rate_samples:Array.from({length:3000},(_,i)=>({sample_time:new Date(i*28*1000).toISOString().slice(11,19),heart_rate:i===2999?150:65}))}],now));
-  new HealthVault(path).write(key,{version:1,connection:{clientId:'fixture',clientSecret:'fixture-secret',accessToken:'fixture-token',userId:123,expiresAt:NOW+86400_000},owner:'owner',enabled,deletedBefore:0,profileDeleted:false,profile,observations});
+  new HealthVault(path).write(key,{version:1,connection:{clientId:'fixture',clientSecret:'fixture-secret',accessToken:'fixture-token',userId:123,expiresAt:NOW+86400_000},owner:healthOwner,enabled,deletedBefore:0,profileDeleted:false,profile,observations});
   let collect=async()=>({observations,profile});let sent=0,profileCalls=0;const texts:string[]=[];
   const api=new PolarAPI();api.collect=async()=>collect();api.profile=async()=>{profileCalls++;return profile;};api.disconnect=async()=>{};
-  const h=new HealthContext(path,{phoneTime,key:async()=>Buffer.from(key),now:()=>now,ownerAuthorized:o=>authorized&&o==='owner',ownerRevoked:()=>!authorized,
+  const h=new HealthContext(path,{phoneTime,key:async()=>Buffer.from(key),now:()=>now,ownerAuthorized:o=>authorized&&o===healthOwner,ownerRevoked:()=>!authorized,
     announce:async(message,guard)=>{await settle();if(!guard())throw new Error('revoked');sent++;texts.push(message.text);return {stored:true};},api,hosts:['example.com'],sender:new WebhookSender(async()=>({status:204,body:''}))});
   t.after(()=>{h.close();rmSync(dir,{recursive:true,force:true});});await h.setup({action:'status'});
-  return {h,path,key,profile,observations,texts,sent:()=>sent,profileCalls:()=>profileCalls,advance:(ms:number)=>{now+=ms;},revoke:()=>{authorized=false;},collect:(f:typeof collect)=>{collect=f;},control:(action:string)=>h.control({protocol:1,epoch:h.status('owner').healthEpoch,action},'owner')};
+  return {h,path,key,profile,observations,texts,sent:()=>sent,profileCalls:()=>profileCalls,advance:(ms:number)=>{now+=ms;},revoke:()=>{authorized=false;},collect:(f:typeof collect)=>{collect=f;},control:(action:string)=>h.control({protocol:1,epoch:h.status(healthOwner).healthEpoch,action},healthOwner)};
 }
 test('OFF is authoritative, consent cannot cross owners, reads expire and revocation blocks responses',async t=>{
   const f=await fixture(t);assert.equal(f.h.read({}).status,'unavailable');
@@ -244,23 +245,53 @@ test('combined phone clock evidence respects history consent and fences pending 
  const history=new LocationHistoryStore(dir,{now:()=>clock,ownerAuthorized:o=>o===owner,announce:async()=>({})});
  t.after(()=>{history.close();rmSync(dir,{recursive:true,force:true});});
  const control=(action:string)=>history.control({protocol:1,epoch:history.status(owner).historyEpoch,action},owner);
- const f=await fixture(t,true,false,true,(dates)=>history.readPhoneTime(dates,owner));
+ let clockReads=0;
+ const f=await fixture(t,true,false,true,(dates,healthOwner)=>{clockReads++;return history.readPhoneTime(dates,healthOwner);},owner);
+ const bridge=new Bridge(join(dir,'clock-bridge.json'),new WebhookSender(async()=>{throw Error('unexpected callback');}),[]);
+ t.after(()=>bridge.close());
+ const call=async(name:string,args:object)=>{const r=await rpc(bridge,{jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}},
+   undefined,undefined,history,undefined,undefined,f.h) as any;assert.equal(r.error,undefined);return r.result.structuredContent;};
+ const mappings=async(reference:string,selected=false)=>(await call('discover_related_context',{reference,
+   from:selected?'get_factor_history.sources.polar.read_id':'get_health_context.read_id'})).capabilities;
+ const catalog=await call('discover_related_context',{});
+ assert(!JSON.stringify(catalog).includes(owner));
+ assert(!JSON.stringify(catalog).includes('2026-11-14'));
+
  const off=f.h.read({categories:['heart_rate']});assert.ok('phone_time_evidence' in off);
  assert.equal(off.phone_time_evidence?.status,'unavailable');
+ assert.deepEqual((await mappings(off.read_id!)).map((m:any)=>m.to),['polar.dated_record']);
  control('enable');clock+=1000;
  history.ingest({latitude:10,longitude:10,accuracy:8,measured_at:new Date(clock).toISOString()},'one',
    {protocol:1,epoch:history.status(owner).historyEpoch,timezone:'Asia/Tokyo',utc_offset_minutes:540},owner);
  const read=f.h.read({categories:['heart_rate']});assert.ok('phone_time_evidence' in read);
  assert.equal(read.phone_time_evidence?.status,'available');
+ const count=clockReads;
+ const parts=await mappings(read.read_id!);
+ assert.deepEqual(parts.map((m:any)=>m.to),['polar.dated_record','polar.phone_clock']);
+ assert.equal(clockReads,count);
+ assert(!JSON.stringify(parts).includes(read.observations[0].id));
+ const page=(await call('get_factor_history',{start_at:'2026-11-14T00:00:00Z',end_at:'2026-11-14T12:00:00Z',fields:{polar:['heart_rate_summary']}})).sources.polar;
+ const [dated,phone]=await mappings(page.read_id,true);
+ assert(dated.in_result.fields.includes('sources.polar.entries[].source_local_date'));
+ assert(phone.in_result.fields.includes('sources.polar.phone_time_evidence.by_source_date[].utc_offset_minutes'));
+ assert.equal(page.entries[0].source_local_date,page.phone_time_evidence.by_source_date[0].source_local_date);
+ assert.equal(page.phone_time_evidence.by_source_date[0].utc_offset_minutes,540);
+ assert.deepEqual(await mappings(page.read_id),[]);
+ assert.deepEqual(await mappings(read.read_id!,true),[]);
  assert.equal(read.heart_rate_metrics?.utc_offset_minutes,null);
  assert.equal(read.observations[0].measured_at,null);
  assert.equal(read.observations[0].heart_rate_summary?.first.time,'00:00:00');
  const pending=f.h.respond({read_id:read.read_id,disposition:'announce',text:'Qualified association'});
  const rejected=assert.rejects(pending);await settle();control('disable');await rejected;
+ assert.deepEqual(await mappings(read.read_id!),[]);assert.deepEqual(await mappings(page.read_id,true),[]);
+ const other=await fixture(t,true,false,true,(dates,healthOwner)=>history.readPhoneTime(dates,healthOwner),'b'.repeat(64));
+ control('enable');
+ const otherRead=other.h.read({categories:['heart_rate']});
+ assert('phone_time_evidence' in otherRead);assert.equal(otherRead.phone_time_evidence?.status,'unavailable');
  assert.equal(f.sent(),0);
  // Health remains usable without history, and old combined receipts stay invalid
  // even after consent is restored.
- control('enable');await assert.rejects(f.h.respond({read_id:read.read_id,disposition:'announce',text:'stale'}));
+ await assert.rejects(f.h.respond({read_id:read.read_id,disposition:'announce',text:'stale'}));
  const again=f.h.read({categories:['heart_rate']});assert.ok('read_id' in again);
  control('delete');await assert.rejects(f.h.respond({read_id:again.read_id,disposition:'announce',text:'deleted'}));
  const fresh=f.h.read({categories:['heart_rate']});assert.ok('read_id' in fresh);

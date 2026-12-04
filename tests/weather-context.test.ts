@@ -65,7 +65,7 @@ test('only a current weather receipt can lead back to its still-current phone lo
     assert.equal(result.error, undefined);
     return result.result.structuredContent;
   };
-  const follow = (reference: string) => call('discover_related_context', {from: 'get_weather_context.weather_read_id', reference});
+  const follow = (reference: string) => call('discover_related_context', {from: 'get_weather_context.weather_read_id', relation:'has_location_reader', reference});
   f.enable();
   f.update();
   f.consent();

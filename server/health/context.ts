@@ -79,7 +79,7 @@ export class HealthContext {
   private ready:Promise<void>;private closed=false;private healthy=true;private fault='';private busy=false;
   private abort?:AbortController;private oauth?:{state:string;client:PolarConnection;expires:number;generation:number;server:Server;timer:ReturnType<typeof setTimeout>};
   private timer:ReturnType<typeof setInterval>;private nextPoll=0;private syncAt?:string;private profileRefreshAt?:string;
-  private reads=new Map<string,{generation:number;revision:string;expires:number;evidenceExpiry:number;phoneTimeAllowed?:PhoneTimeRead['allowed'];archiveLease?:PolarArchiveLease}>();
+  private reads=new Map<string,{generation:number;revision:string;expires:number;evidenceExpiry:number;surface:'live'|'history';hasRecords:boolean;hasClock:boolean;phoneTimeAllowed?:PhoneTimeRead['allowed'];archiveLease?:PolarArchiveLease}>();
   private historyPages=new Map<string,{query:PolarHistoryQuery;offset:number;readId:string;expires:number;phase:'legacy'|'archive';archiveCursor?:string}>();
   private decisions=new Map<string,{signature:string;result:unknown}>();
   private responseTail:Promise<unknown>=Promise.resolve();private subscriptionTail:Promise<unknown>=Promise.resolve();
@@ -254,7 +254,7 @@ export class HealthContext {
     }).map(x=>x.samples&&x.samples.length>96?{...x,samples:x.samples.filter((_,i)=>i%Math.ceil(x.samples!.length/96)===0),samples_total:x.samples.length,samples_reduced:true}:x);
     const dates=observations.filter(x=>(x.category==='heart_rate'||x.category==='activity')&&x.source_local_date).map(x=>x.source_local_date!);
     const phoneTime=dates.length?(this.options.phoneTime?.(dates,this.state.owner!)??{evidence:{status:'unavailable' as const}}):undefined;
-    const receipt=this.registerRead(Math.min(...observations.map(x=>x.retention_anchor+RETENTION)), phoneTime);
+    const receipt=this.registerRead('live',observations.length>0,Math.min(...observations.map(x=>x.retention_anchor+RETENTION)), phoneTime);
     return {status:'available',...receipt,source:'Polar',reference_time:new Date(referenceTime).toISOString(),
       requested_window:{start_at:new Date(cutoff).toISOString(),end_at:new Date(referenceTime).toISOString(),
         heart_rate_selection:'potentially_overlapping_device_dates',exact_heart_rate_utc_filter:false,
@@ -271,10 +271,10 @@ export class HealthContext {
       interpretation_guidance:healthInterpretationGuidance,
       activity_guidance:contextActivityGuidance,response_tool:'respond_to_health',attribution:healthAttributionGuidance};
   }
-  private registerRead(evidenceExpiry:number, phoneTime?:PhoneTimeRead, archiveLease?:PolarArchiveLease, deliveryDeadline=Infinity) {
+  private registerRead(surface:'live'|'history',hasRecords:boolean,evidenceExpiry:number, phoneTime?:PhoneTimeRead, archiveLease?:PolarArchiveLease, deliveryDeadline=Infinity) {
     const now=this.now(), expires=Math.min(now+5*60_000,evidenceExpiry,deliveryDeadline,this.state.connection?.expiresAt??Infinity,phoneTime?.expiresAt??Infinity);
     const read_id=randomUUID();
-    this.reads.set(read_id,{generation:this.generation,revision:this.revision,expires,evidenceExpiry,phoneTimeAllowed:phoneTime?.allowed,archiveLease});
+    this.reads.set(read_id,{generation:this.generation,revision:this.revision,expires,evidenceExpiry,surface,hasRecords,hasClock:phoneTime?.evidence.status==='available' && !!phoneTime.allowed,phoneTimeAllowed:phoneTime?.allowed,archiveLease});
     while (this.reads.size>40) {const oldest=this.reads.keys().next().value!;this.reads.delete(oldest);this.decisions.delete(oldest);}
     return {read_id,response_context:{tool:'respond_to_context',arguments:{health_read_ids:[read_id]},expires_no_later_than:new Date(expires).toISOString()}};
   }
@@ -363,7 +363,7 @@ export class HealthContext {
       attribution:healthAttributionGuidance};
     // UUIDs, the expiry instant and the existing response-tool envelope occupy < 512 bytes.
     if (Buffer.byteLength(JSON.stringify(payload))>48*1024-512) throw new ToolRejection('history_page_too_large','Narrow the Polar field selection for this page.');
-    const receipt=this.registerRead(earliestExpiry,phoneTime,lease,deliveryDeadline);
+    const receipt=this.registerRead('history',entries.length>0,earliestExpiry,phoneTime,lease,deliveryDeadline);
     this.responseGuard(receipt.read_id)();
     const next_cursor=continuation?randomUUID():null;
     if (next_cursor && continuation) {
@@ -372,6 +372,11 @@ export class HealthContext {
     }
     return {...payload,next_cursor,...receipt};
   }
+  materializedRead(id:string,surface:'live'|'history',part:'records'|'clock') {
+    const read=this.reads.get(id);
+    return read?.surface===surface && this.responseGuard(id)() && (part==='records'?read.hasRecords:read.hasClock);
+  }
+
   /** Reused by the combined response; no send or new collection occurs here. */
   responseGuard(readId:string, purpose: 'deliver' | 'recall' = 'deliver') {
     const read=this.reads.get(readId);
