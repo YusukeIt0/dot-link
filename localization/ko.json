@@ -757,5 +757,11 @@
   "even.places_confirm_forget": "Mac에서 이 장소를 잊을까요?\n\n{place}",
   "even.places_inactive": "참조할 출처를 사용할 수 없습니다.",
   "even.places_expires": "{time}까지 확인하세요.",
-  "even.places_choose_proposal": "제안 선택"
+  "even.places_choose_proposal": "제안 선택",
+  "even.conversation_delete": "이 Mac에서 삭제",
+  "even.conversation_delete_question": "이 질문과 답변, 연결된 후속 메시지를 이 Mac에서 삭제할까요? Dot에 있는 대화와 기억은 그대로 남습니다.\n\n{item}",
+  "even.conversation_delete_message": "이 메시지를 이 Mac에서 삭제할까요? Dot에 있는 대화와 기억은 그대로 남습니다.\n\n{item}",
+  "even.conversation_deleting": "이 Mac에서 삭제하는 중…",
+  "even.conversation_deleted": "이 Mac에서 삭제했습니다.",
+  "even.conversation_delete_failed": "삭제 결과를 확인하지 못했습니다. Mac 연결을 확인하고 대화를 다시 살펴보세요."
 }

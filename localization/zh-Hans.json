@@ -757,5 +757,11 @@
   "even.places_confirm_forget": "要在 Mac 上忘记这个地点吗？\n\n{place}",
   "even.places_inactive": "来源目前不可用。",
   "even.places_expires": "请在 {time} 前确认。",
-  "even.places_choose_proposal": "选择建议地点"
+  "even.places_choose_proposal": "选择建议地点",
+  "even.conversation_delete": "从这台 Mac 删除",
+  "even.conversation_delete_question": "要从这台 Mac 删除这个问题、回答及关联的后续消息吗？Dot 中的对话和记忆仍会保留。\n\n{item}",
+  "even.conversation_delete_message": "要从这台 Mac 删除这条消息吗？Dot 中的对话和记忆仍会保留。\n\n{item}",
+  "even.conversation_deleting": "正在从这台 Mac 删除…",
+  "even.conversation_deleted": "已从这台 Mac 删除。",
+  "even.conversation_delete_failed": "未能确认删除结果。请检查 Mac 的连接并重新查看对话。"
 }

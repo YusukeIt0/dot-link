@@ -291,6 +291,12 @@ async function body(request: IncomingMessage, limit = 32768): Promise<unknown> {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
+function viewConversationRow<T extends object>(row: T, ownerActions: boolean) {
+  if (ownerActions || !('delete_ref' in row)) return row;
+  const {delete_ref: _ref, ...visible} = row;
+  return visible;
+}
+
 export function bridgeServer(bridge: Bridge, tokens: { mcp: string; device: string; notification?: string; healthAdmin?: string }, notifications?: NotificationInbox, locations?: LocationContext, histories?: LocationHistoryStore, weather?: WeatherContext, activation?: SharingActivation | SharingActivation[], health?: HealthContext, archives?: FactorArchives, availability?: G2DeliveryAvailability, switchbot?: SwitchBotContext, factors: readonly FactorRegistration[] = decisionFactorReaders, places?: PlaceAssociations) {
   if (tokens.mcp.length < 32 || tokens.device.length < 32 || tokens.mcp === tokens.device) throw new Error('Use distinct bridge tokens of at least 32 characters');
   if (notifications && (!tokens.notification || tokens.notification.length < 32 || [tokens.mcp, tokens.device].includes(tokens.notification))) throw new Error('Use a distinct notification ingestion token');
@@ -309,10 +315,10 @@ export function bridgeServer(bridge: Bridge, tokens: { mcp: string; device: stri
   const unsubscribeHistory = histories?.changes.subscribe(changed);
   const unsubscribeAvailability = availability?.changes.subscribe(changed);
   const cursor = () => `${instance}:${revision}`;
-  const history = (owner?: string) => [...bridge.history(owner), ...bridge.outboundHistory(owner), ...(notifications?.history(owner) ?? [])]
-    .sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(-100);
-  const deviceStatus = (owner?: string) => ({ ...bridge.status(), previouslySubscribed: bridge.hasPreviousSubscription(), photoAttachments: 1, ...(places && owner ? {placeAssociationProtocol: 1} : {}), ...(archives && owner ? {factorHistoryProtocol: 1} : {}), ...(notifications?.status() ?? {}), ...(locations?.status() ?? {}), ...(histories?.status(owner) ?? {}), ...(weather?.status(owner) ?? {}), ...(health?.status(owner) ?? {}), ...(switchbot?.status(owner) ?? {}) });
-  const snapshot = (owner?: string) => ({ revision: cursor(), status: deviceStatus(owner), messages: history(owner) });
+  const history = (owner: string | undefined, ownerActions: boolean) => [...bridge.history(owner), ...bridge.outboundHistory(owner), ...(notifications?.history(owner) ?? [])]
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt)).slice(-100).map(row => viewConversationRow(row, ownerActions));
+  const deviceStatus = (owner?: string) => ({ ...bridge.status(), previouslySubscribed: bridge.hasPreviousSubscription(), photoAttachments: 1, ...(bridge.routing && availability && owner ? {conversationDeleteProtocol: 1} : {}), ...(places && owner ? {placeAssociationProtocol: 1} : {}), ...(archives && owner ? {factorHistoryProtocol: 1} : {}), ...(notifications?.status() ?? {}), ...(locations?.status() ?? {}), ...(histories?.status(owner) ?? {}), ...(weather?.status(owner) ?? {}), ...(health?.status(owner) ?? {}), ...(switchbot?.status(owner) ?? {}) });
+  const snapshot = (owner: string | undefined, ownerActions: boolean) => ({ revision: cursor(), status: deviceStatus(owner), messages: history(owner, ownerActions) });
   const server = createServer(async (request, response) => {
     response.setHeader('Content-Type', 'application/json; charset=utf-8');
     response.setHeader('Cache-Control', 'no-store');
@@ -322,7 +328,7 @@ export function bridgeServer(bridge: Bridge, tokens: { mcp: string; device: stri
     if (request.headers.origin) { send(403, { error: 'Browser origin not enabled' }); return; }
     // This bridge uses static credentials, not OAuth. Missing metadata and
     // other unknown routes must be 404 rather than an authentication challenge.
-    if (!['/mcp', '/api/status', '/api/messages', '/api/updates', '/api/utterances', '/api/timings', ...(availability ? ['/api/g2-availability'] : []), ...(notifications ? ['/api/notifications', '/api/notifications/status'] : []), ...(locations ? ['/api/location/control', '/api/location/update', '/api/location/revoke'] : []), ...(histories ? ['/api/location/history'] : []), ...(weather ? ['/api/weather'] : []), ...(health ? ['/api/health', '/api/health/setup'] : []), ...(switchbot ? ['/api/switchbot'] : []), ...(archives ? ['/api/factor-history'] : []), ...(places ? ['/api/place-associations'] : [])].includes(request.url ?? '')) {
+    if (!['/mcp', '/api/status', '/api/messages', '/api/updates', '/api/utterances', '/api/timings', ...(availability ? ['/api/g2-availability', ...(bridge.routing ? ['/api/conversations/delete'] : [])] : []), ...(notifications ? ['/api/notifications', '/api/notifications/status'] : []), ...(locations ? ['/api/location/control', '/api/location/update', '/api/location/revoke'] : []), ...(histories ? ['/api/location/history'] : []), ...(weather ? ['/api/weather'] : []), ...(health ? ['/api/health', '/api/health/setup'] : []), ...(switchbot ? ['/api/switchbot'] : []), ...(archives ? ['/api/factor-history'] : []), ...(places ? ['/api/place-associations'] : [])].includes(request.url ?? '')) {
       send(404, { error: 'Not found' }); return;
     }
     const token = request.url === '/api/health/setup' ? (tokens.healthAdmin ?? '') : request.url === '/mcp' ? tokens.mcp : ['/api/notifications', '/api/notifications/status'].includes(request.url ?? '') ? tokens.notification! : tokens.device;
@@ -332,13 +338,27 @@ export function bridgeServer(bridge: Bridge, tokens: { mcp: string; device: stri
       const historyOwner = typeof subject === 'string' && /^[a-f0-9]{64}$/.test(subject) ? subject : undefined;
       const pairedRuntime = request.headers['x-g2-paired-runtime'];
       const runtime = typeof pairedRuntime === 'string' && /^[a-f0-9]{64}$/.test(pairedRuntime) ? pairedRuntime : undefined;
+      const paired = () => !!(historyOwner && runtime && availability?.currentRuntime(historyOwner, runtime));
       if (availability && request.url === '/api/g2-availability' && request.method === 'POST') {
         if (!historyOwner || !runtime) { send(403, {error: 'Current pairing required'}); return; }
         const accepted = availability.respond(historyOwner, runtime, await body(request, 1024));
         send(accepted ? 200 : 409, {accepted}); return;
       }
+      if (request.url === '/api/conversations/delete' && request.method === 'POST') {
+        if (!historyOwner || !paired()) { send(403, {error: 'Current pairing required'}); return; }
+        const input = z.object({delete_ref: z.string().max(64)}).strict().parse(await body(request, 256));
+        try {
+          const result = await bridge.deleteConversation(historyOwner, input.delete_ref, paired);
+          locations?.forgetConversation(historyOwner, input.delete_ref);
+          if (!paired()) { send(403, {error: 'Current pairing required'}); return; }
+          send(200, result);
+        } catch (error) {
+          if (!(error instanceof ToolRejection) || error.reason !== 'conversation_delete_unavailable') throw error;
+          send(paired() ? 404 : 403, {error: 'Conversation unavailable'});
+        }
+        return;
+      }
       if (places && request.url === '/api/place-associations') {
-        const paired = () => !!(historyOwner && runtime && availability?.currentRuntime(historyOwner, runtime));
         if (!historyOwner || !paired()) { send(403, {error: 'Current pairing required'}); return; }
         if (request.method === 'GET' || request.method === 'POST') {
           const result = request.method === 'GET' ? await places.settings(historyOwner)
@@ -396,7 +416,7 @@ export function bridgeServer(bridge: Bridge, tokens: { mcp: string; device: stri
         send(200, {...result, ...(histories?.status(owner) ?? {})}); return;
       }
       if (request.url === '/api/messages' && request.method === 'GET') {
-        const messages = history(historyOwner);
+        const messages = history(historyOwner, paired());
         response.once('finish', () => notifications?.markClientResponse(messages.map(n => n.id)));
         send(200, messages); return;
       }
@@ -431,7 +451,7 @@ export function bridgeServer(bridge: Bridge, tokens: { mcp: string; device: stri
           if (authorizedRuntime && !availability!.currentRuntime(historyOwner!, runtime!)) {
             send(401, {error: 'Current pairing required'}); return;
           }
-          const value = snapshot(historyOwner);
+          const value = snapshot(historyOwner, paired());
           response.once('finish', () => notifications?.markClientResponse(value.messages.map(n => n.id)));
           const challenge = historyOwner && runtime ? availability?.challenge(historyOwner, runtime) : undefined;
           const receipt = historyOwner && runtime && availability?.currentRuntime(historyOwner,runtime)
@@ -444,8 +464,9 @@ export function bridgeServer(bridge: Bridge, tokens: { mcp: string; device: stri
       }
       if (request.url === '/api/timings' && request.method === 'POST') { bridge.latency.client(await body(request)); send(204); return; }
       if (request.url === '/api/utterances' && request.method === 'POST') {
-        send(200, await bridge.submit(await body(request, PHOTO_REQUEST_BYTES), historyOwner,
-          { terminalSendFailure: acceptsTerminalSendFailure(request.headers.accept) }));
+        const message = await bridge.submit(await body(request, PHOTO_REQUEST_BYTES), historyOwner,
+          { terminalSendFailure: acceptsTerminalSendFailure(request.headers.accept) });
+        send(200, viewConversationRow(message, paired()));
         return;
       }
       if (notifications && request.url === '/api/notifications' && request.method === 'POST') { send(200, await notifications.submit(await body(request))); return; }

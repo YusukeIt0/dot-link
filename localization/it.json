@@ -757,5 +757,11 @@
   "even.places_confirm_forget": "Dimenticare questo luogo sul Mac?\n\n{place}",
   "even.places_inactive": "La fonte non è disponibile.",
   "even.places_expires": "Conferma entro le {time}.",
-  "even.places_choose_proposal": "Scegli una proposta"
+  "even.places_choose_proposal": "Scegli una proposta",
+  "even.conversation_delete": "Elimina da questo Mac",
+  "even.conversation_delete_question": "Eliminare da questo Mac la domanda, la risposta e i messaggi successivi collegati? La conversazione e i ricordi di Dot vengono conservati.\n\n{item}",
+  "even.conversation_delete_message": "Eliminare questo messaggio da questo Mac? La conversazione e i ricordi di Dot vengono conservati.\n\n{item}",
+  "even.conversation_deleting": "Eliminazione da questo Mac…",
+  "even.conversation_deleted": "Eliminato da questo Mac.",
+  "even.conversation_delete_failed": "Impossibile confermare l’eliminazione. Verifica la connessione al Mac e ricontrolla la conversazione."
 }
