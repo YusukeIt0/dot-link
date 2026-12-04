@@ -23,6 +23,15 @@
     <p id="connection" role="status"></p>
     <p id="reconnect-hint" class="note" role="status" hidden></p>
     <section id="conversation-controls">
+      <section id="place-approval" aria-label="Places for Dot" data-i18n-aria-label="even.places_title" hidden>
+        <p id="place-approval-prompt"></p>
+        <p id="place-approval-scope" class="note"></p>
+        <p id="place-approval-notice" class="note" hidden></p>
+        <div class="place-approval-actions">
+          <button type="button" id="place-approval-accept"></button>
+          <button type="button" id="place-approval-dismiss" class="secondary"></button>
+        </div>
+      </section>
       <div class="conversation-navigation">
         <div class="conversation-history">
           <button id="previous" type="button" class="conversation-icon" aria-label="Previous conversation"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6-6 6 6 6"/></svg></button>
@@ -89,7 +98,7 @@
       </div>
       <details id="place-panel" class="display-settings">
         <summary data-i18n="even.places_title">Places for Dot</summary>
-        <p class="note" data-i18n="even.places_intro">For a one-time question, you can use a place without saving it. To keep it for later, ask Dot to suggest it, then confirm it here.</p>
+        <p class="note" data-i18n="even.places_intro">You can confirm a place in conversation with Dot. Manage your saved places here.</p>
         <button type="button" class="secondary" id="place-refresh" data-i18n="even.places_refresh" hidden>Refresh places</button>
         <p class="note" role="status" id="place-status"></p>
         <fieldset id="place-controls" hidden>
