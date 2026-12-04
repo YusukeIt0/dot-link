@@ -25,6 +25,7 @@ const appOrigin = 'http://127.0.0.1:56101', relayOrigin = 'https://home.example.
 const confirmPath = '/api/home-designations/confirm';
 
 async function household(t:TestContext, includeBlind=false) {
+  let now = Date.now();
   const dir=mkdtempSync(join(tmpdir(),'home-designation-'));
   const servers:Server[]=[];
   const listen=async(server:Server)=>{
@@ -46,11 +47,11 @@ async function household(t:TestContext, includeBlind=false) {
     const event=JSON.parse(body);
     return {status:200,body:event.type==='verification'?JSON.stringify({challenge:event.challenge}):'{}'};
   });
-  const bridge=new Bridge(join(dir,'bridge'),sender,['callback.example.test'],undefined,{routing});
+  const bridge=new Bridge(join(dir,'bridge'),sender,['callback.example.test'],undefined,{routing,now:()=>now});
   const sensors=[{id:'meter-a',name:'Blue tag',temperature:30},{id:'meter-b',name:'Red tag',temperature:21}];
   const reads:string[]=[], commands:string[]=[];
   let waitForInventory: (()=>Promise<void>) | undefined;
-  const home=new SwitchBotContext(join(dir,'switchbot-consent.json'),{ownerAuthorized:id=>pairing.authorizedSubject(id),
+  const home=new SwitchBotContext(join(dir,'switchbot-consent.json'),{now:()=>now,ownerAuthorized:id=>pairing.authorizedSubject(id),
     generation:()=>generation, credentials:async()=>({token:'synthetic',secret:'synthetic',generation}),
     provider:keys=>new SwitchBotProvider(keys,async(url,init)=>{
       const path=new URL(String(url)).pathname.split('/');
@@ -69,13 +70,13 @@ async function household(t:TestContext, includeBlind=false) {
     })});
   const store=new AssertionStore(dir,{async create(){return {wrapped:'test',key:Buffer.from(secret)};},
     async open(value){assert.equal(value,'test');return Buffer.from(secret);}},
-    {namespace:'home',validate:validateHomeTarget,ownerStatus:owner=>pairing.subjectStatus(owner)});
-  const designations=new HomeDesignations(store,home);
+    {namespace:'home',validate:validateHomeTarget,ownerStatus:owner=>pairing.subjectStatus(owner),now:()=>now});
+  const designations=new HomeDesignations(store,home,()=>now);
   t.after(async()=>{
     for(const server of servers.reverse()) { server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve())); }
     designations.close();rmSync(dir,{recursive:true,force:true});
   });
-  const conversation=new HomeDesignationConversation(designations,bridge,owner=>pairing.isSoleAuthorizedSubject(owner));
+  const conversation=new HomeDesignationConversation(designations,bridge,owner=>pairing.isSoleAuthorizedSubject(owner),()=>now);
   const relay=await listen(bridgeServer(bridge,{device,mcp},undefined,undefined,undefined,undefined,undefined,undefined,undefined,
     availability,home,undefined,undefined,conversation));
   const gateway=await listen(deviceServer({token:device,origin:relayOrigin,pairing,directory:dir,bridgeURL:relay,transcribe:async()=>''}));
@@ -107,6 +108,7 @@ async function household(t:TestContext, includeBlind=false) {
   };
   await share(true);
   const ask=async(text:string,reply_to?:string)=>{
+    now++;
     const id=randomUUID();assert.equal((await phone('/api/utterances',{id,text,reply_to})).code,200);
     return {utterance_id:id,instruction_text:text};
   };
@@ -130,7 +132,7 @@ async function household(t:TestContext, includeBlind=false) {
     waitForInventory=async()=>{notify();await done;};
     return {entered,release};
   };
-  return {sensors,reads,commands,rpc,tool,phone,ask,reply,share,pair,legacy:device,holdInventory};
+  return {sensors,reads,commands,rpc,tool,phone,ask,reply,share,pair,legacy:device,holdInventory,advance:(ms:number)=>{now+=ms;}};
 }
 
 test('oppositely assigned households select different meters with identical current names using real public MCP',async t=>{
@@ -242,4 +244,71 @@ test('a saved Home device needs a current operation instruction at dispatch and 
   } finally {pause.release();}
   assert.ok((await pending).data?.reason);
   assert.deepEqual(f.commands,['blind']);
+});
+
+test('a retained one-time instruction can use a fresh reference after five minutes and cannot repeat with another one',async t=>{
+  const f=await household(t,true);
+  const blind=(await f.tool('get_switchbot_context')).devices.find((item:{name:string})=>item.name==='Window blind');
+  const assign=await f.ask('Remember the blind above the office desk.');
+  assert.equal((await f.tool('propose_home_designation',{...assign,action:'save',intent:'explicit_instruction',room:'Office',
+    description:'Blind above the office desk.',device_ref:blind.device_ref})).status,'saved');
+  const standing=await f.ask('For this conversation, open the office blind once when I start work.');
+  const lookup=async()=>{
+    const view=await f.tool('get_saved_home_devices',{query:'Office'});assert.equal(view.status,'available');return view.matches[0].device.device_ref;
+  };
+  const first=await lookup();
+  const permission={utterance_id:standing.utterance_id,owner_text:standing.instruction_text,purpose:'When work starts'};
+  const retain=await f.tool('retain_home_operation_instruction',{...permission,device_ref:first,command:'turnOn'});
+  assert.equal(retain.status,'retained_in_this_conversation');assert.deepEqual(f.commands,[]);
+  f.advance(360_000);
+  const fresh=await lookup();assert.notEqual(first,fresh);
+  const intent={...permission,kind:'standing_instruction',instruction_ref:retain.instruction_ref};
+  const operate=(device_ref:string,command:string,operation_intent:unknown)=>f.tool('operate_switchbot_device',{device_ref,command,operation_intent});
+  assert.ok((await operate(first,'turnOn',intent)).data?.reason);
+  assert.ok((await operate(fresh,'turnOff',intent)).data?.reason);
+  assert.ok((await operate(fresh,'turnOn',{...intent,purpose:'For another purpose'})).data?.reason);
+  assert.deepEqual(f.commands,[]);
+  const accepted=await operate(fresh,'turnOn',intent);assert.equal(accepted.status,'accepted');
+  assert.equal(accepted.physical_execution,'unverified');assert.deepEqual(f.commands,['blind']);
+  assert.deepEqual(await operate(fresh,'turnOn',intent),accepted);
+  assert.ok((await operate(await lookup(),'turnOn',intent)).data?.reason);
+  assert.deepEqual(f.commands,['blind']);
+});
+
+test('deleting a subsequent owner turn cannot revive a formerly retained recurring instruction',async t=>{
+  const f=await household(t,true);
+  const blind=(await f.tool('get_switchbot_context')).devices.find((item:{name:string})=>item.name==='Window blind');
+  const assign=await f.ask('Remember the blind above the office desk.');
+  assert.equal((await f.tool('propose_home_designation',{...assign,action:'save',intent:'explicit_instruction',room:'Office',
+    description:'Blind above the office desk.',device_ref:blind.device_ref})).status,'saved');
+  const standing=await f.ask('During this conversation, open the office blind every time a work session starts.');
+  const lookup=async()=>(await f.tool('get_saved_home_devices',{query:'Office'})).matches[0].device.device_ref;
+  const original={utterance_id:standing.utterance_id,owner_text:standing.instruction_text,purpose:'When a work session starts'};
+  const retained=await f.tool('retain_home_operation_instruction',{...original,device_ref:await lookup(),command:'turnOn',repeat:'as_instructed'});
+  assert.equal(retained.status,'retained_in_this_conversation');
+  f.advance(360_000);
+  const intent={...original,instruction_ref:retained.instruction_ref,kind:'standing_instruction'};
+  const operate=async(device_ref:string)=>f.tool('operate_switchbot_device',{device_ref,command:'turnOn',operation_intent:intent});
+  assert.equal((await operate(await lookup())).status,'accepted');
+  const next=await f.ask('Stop following that instruction.');
+  assert.equal((await f.phone('/api/conversations/delete',{delete_ref:'question:'+next.utterance_id})).value.deleted,true);
+  assert.ok((await operate(await lookup())).data?.reason);
+  assert.deepEqual(f.commands,['blind']);
+});
+
+test('deleting an intervening question cannot make an old instruction or a reply to its offer current',async t=>{
+  const f=await household(t);
+  const [meter]=(await f.tool('get_switchbot_context')).devices;
+  const fields={action:'save',room:'Studio',description:'Blue tag',device_ref:meter.device_ref};
+  const question=await f.ask('Could the blue meter be the studio one?');
+  const offer='Should I remember the blue meter for the studio?';
+  const pending=await f.tool('propose_home_designation',{...fields,...question,intent:'ask',offer});
+  await f.reply(question.utterance_id,offer);
+  const later=await f.ask('Wait before saving that.');
+  assert.equal((await f.phone('/api/conversations/delete',{delete_ref:'question:'+later.utterance_id})).value.deleted,true);
+  assert.ok((await f.tool('propose_home_designation',{...fields,...question,intent:'explicit_instruction'})).data?.reason);
+  const answer=await f.ask('Yes.',question.utterance_id);
+  assert.ok((await f.tool('respond_to_home_designation',{proposal:pending.proposal,answer_id:answer.utterance_id,
+    answer_text:answer.instruction_text,decision:'accept'})).data?.reason);
+  assert.deepEqual((await f.tool('get_saved_home_devices',{query:'Studio',utterance_id:answer.utterance_id})).matches,[]);
 });

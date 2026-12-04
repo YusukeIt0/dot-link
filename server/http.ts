@@ -1,6 +1,6 @@
 import { ContextResponder, contextResponseTool, type RegisteredReceipt } from './context-response.ts';
 import type { SwitchBotContext } from './switchbot/context.ts';
-import { HomeDesignationConversation, savedHomeDevicesTool, proposeHomeDesignationTool, respondToHomeDesignationTool } from './switchbot/designation-conversation.ts';
+import { HomeDesignationConversation, savedHomeDevicesTool, proposeHomeDesignationTool, respondToHomeDesignationTool, retainHomeOperationInstructionTool } from './switchbot/designation-conversation.ts';
 import { switchbotTool, switchbotOperationTool } from './switchbot/tools.ts';
 import { HealthContext, healthEvent, healthTool, healthResponseTool } from './health/context.ts';
 import { decisionFactorResponse, isDecisionFactorTool, type DecisionFactorTool } from './context-guidance.ts';
@@ -133,6 +133,7 @@ export async function rpc(bridge: Bridge, raw: unknown, notifications?: Notifica
   const controls = [
     {tool: proposeHomeDesignationTool, available: !!home},
     {tool: respondToHomeDesignationTool, available: !!home},
+    {tool: retainHomeOperationInstructionTool, available: !!home && !!switchbot},
     {tool: proposePlaceTool, available: !!places},
     {tool: placeAnswerTool, available: !!placeConversation},
     {tool: switchbotOperationTool, available: !!switchbot},
@@ -225,6 +226,7 @@ export async function rpc(bridge: Bridge, raw: unknown, notifications?: Notifica
           throw new ToolRejection('tool_unavailable', 'The tool is unavailable. Refresh tools/list and use an available tool.');
         }
         if (name === proposeHomeDesignationTool.name && home) return {jsonrpc:'2.0',id,...await toolResponse(() => home.propose(args))};
+        if (name === retainHomeOperationInstructionTool.name && home && switchbot) return {jsonrpc:'2.0',id,...await toolResponse(() => home.retainOperation(args,switchbot))};
         if (name === respondToHomeDesignationTool.name && home) return {jsonrpc:'2.0',id,...await toolResponse(() => home.respond(args))};
         if (name === proposePlaceTool.name && places) return {jsonrpc:'2.0', id, ...await toolResponse(() => placeConversation ? placeConversation.propose(args) : places.propose(args))};
         if (name === placeAnswerTool.name && placeConversation) return {jsonrpc:'2.0', id, ...await toolResponse(() => placeConversation.resolve(args))};
@@ -253,7 +255,7 @@ export async function rpc(bridge: Bridge, raw: unknown, notifications?: Notifica
             case 'get_recent_announcements': return bridge.recentAnnouncements(args);
             case 'respond_to_history': return history!.respond!(args);
             case 'respond_to_health': return health!.respond(args);
-            case 'operate_switchbot_device': return switchbot!.operate(args, home ? (owner,intent) => home.operationGuard(owner,intent) : undefined);
+            case 'operate_switchbot_device': return switchbot!.operate(args, home ? (owner,intent,scope) => home.operationGuard(owner,intent,scope) : undefined);
             case 'respond_to_context': {
               let responder = contextResponders.get(bridge);
               if (!responder) {

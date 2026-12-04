@@ -15,7 +15,7 @@ import type {NotificationInbox} from '../server/notifications.ts';
 import type {WeatherContext} from '../server/weather/context.ts';
 
 const names = decisionFactorReaders.map(reader => reader.tool.name);
-const nonFactors = ['propose_home_designation','respond_to_home_designation','propose_place_association', 'discover_related_context', 'read_related_context', 'operate_switchbot_device', 'get_status', 'get_pending_utterances', 'reply_to_g2', 'send_message_to_g2',
+const nonFactors = ['retain_home_operation_instruction','propose_home_designation','respond_to_home_designation','propose_place_association', 'discover_related_context', 'read_related_context', 'operate_switchbot_device', 'get_status', 'get_pending_utterances', 'reply_to_g2', 'send_message_to_g2',
   'get_pending_notifications', 'announce_notification_to_g2', 'set_notification_disposition',
   'respond_to_location', 'respond_to_history', 'respond_to_health', 'respond_to_context', 'get_recent_announcements'];
 const interval = {start_at: '2020-01-01T10:00:00Z', end_at: '2020-01-01T11:00:00Z'};

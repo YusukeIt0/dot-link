@@ -113,7 +113,7 @@ export class Bridge {
   readonly changes = new ChangeSignal();
   // These proofs come only from the current paired input path. A restored
   // transcript can be read, but cannot authorize a new designation.
-  private readonly liveTurns = new Map<string,{paired:()=>boolean; replyTo?:string}>();
+  private readonly liveTurns = new Map<string,{owner:string; paired:()=>boolean; replyTo?:string; precedingTurn?:string; superseded:boolean}>();
   readonly routing?: DeliveryRouting;
   private state: State;
   private path: string;
@@ -239,21 +239,47 @@ export class Bridge {
   authenticatedDesignationTurn(id:string,latestOnly=false) {
     const question=this.currentDesignationQuestion(id,true);
     const item=this.state.messages.find(row=>row.id===id);
-    if (!question || !item || this.closed || !this.liveTurns.get(id)?.paired()) return;
-    if(latestOnly && this.state.messages.filter(row=>row.device_owner===question.owner && row.recipient===item.recipient).at(-1)?.id!==id) return;
+    const proof=this.liveTurns.get(id);
+    if (!question || !item || this.closed || !proof?.paired()) return;
+    if(latestOnly && (proof.superseded || this.state.messages.filter(row=>row.device_owner===question.owner && row.recipient===item.recipient).at(-1)?.id!==id)) return;
     return {...question,text:item.text};
+  }
+
+  /** Retain the original paired instruction while the same recipient and owner turn
+   * remain current. A removed later turn cannot make its predecessor current again. */
+  retainHomeOperationTurn(id: string, ownerText: string) {
+    const turn = this.authenticatedDesignationTurn(id,true);
+    const proof = this.liveTurns.get(id);
+    const recipient = this.deliveryRecipient(), generation = this.conversationGeneration;
+    if (!turn || turn.text !== ownerText || !proof || proof.superseded || !recipient) return;
+    const {owner,createdAt} = turn;
+    let ended = false;
+    const current = () => {
+      if (ended || this.closed) return false;
+      this.refreshErasures();
+      const row = this.state.messages.find(item => item.id === id);
+      ended = this.now() < createdAt || this.liveTurns.get(id) !== proof || proof.superseded ||
+        !proof.paired() || !this.routing?.ownerAuthorized(owner) ||
+        this.conversationGeneration !== generation || this.deliveryRecipient() !== recipient ||
+        !row || row.device_owner !== owner || row.recipient !== recipient || !!row.deliveryNotSent ||
+        (row.reply !== undefined && this.historical(row));
+      return !ended;
+    };
+    return current() ? {owner,current} : undefined;
   }
 
   /** Dot interprets the words. The bridge establishes who said them, what
    * reply was on screen and whether another turn has since intervened. */
   matchesDesignationReply(input:{owner:string;questionId:string;offer:string;answerId:string;answerText:string}) {
     const {owner,questionId,offer,answerId,answerText}=input;
-    const answer=this.authenticatedDesignationTurn(answerId);
+    const answer=this.authenticatedDesignationTurn(answerId,true);
     const origin=this.authenticatedDesignationTurn(questionId);
     if (answer?.owner!==owner || origin?.owner!==owner || answer.text!==answerText || !answerText.trim()) return false;
     const turns=this.state.messages.filter(q=>q.device_owner===owner && q.recipient===this.deliveryRecipient());
     if (turns.at(-1)?.id!==answerId || turns.at(-2)?.id!==questionId) return false;
-    const parent=this.liveTurns.get(answerId)?.replyTo;
+    const proof=this.liveTurns.get(answerId);
+    if(proof?.precedingTurn!==questionId) return false;
+    const parent=proof.replyTo;
     const original=turns.at(-2)!;
     if (parent===questionId) return original.reply===offer && !this.historical(original);
     const followup=this.state.outbound.find(row=>'dot:'+row.message_id===parent && row.utterance_id===questionId && row.device_owner===owner);
@@ -642,6 +668,7 @@ export class Bridge {
         const recipient = this.routing ? (renewed ? previous.recipient ?? previous.id : randomUUID()) : undefined;
         this.save({ ...this.state, subscription: {...sub, recipient}, leaseHistory: this.leaseHistory(kind, sub, params.ttlMs) });
         if (kind === 'created') this.conversationGeneration++;
+        else if (!current) for (const turn of this.liveTurns.values()) turn.superseded = true;
         return { id, refreshBefore: new Date(sub.expiresAt).toISOString(), cursor: null, truncated: false as const };
       });
     } finally { this.pendingChecks.delete(check); }
@@ -688,10 +715,14 @@ export class Bridge {
         ...(photoDigests.length ? { photos, photoDigests } : {}) };
       this.latency.mark(id, 'utterance_created');
       this.save({ ...this.state, messages: [...retained, message] });
-      if (paired?.() && deviceOwner) {
-        const liveIds=new Set(this.state.messages.map(row=>row.id));
-        for(const key of this.liveTurns.keys()) if(!liveIds.has(key)) this.liveTurns.delete(key);
-        this.liveTurns.set(id,{paired,replyTo:reply_to});
+      if (deviceOwner) {
+        const liveIds = new Set(this.state.messages.map(row => row.id));
+        let precedingTurn: string | undefined;
+        for (const [key,turn] of this.liveTurns) {
+          if (turn.owner === deviceOwner && !turn.superseded) { precedingTurn=key; turn.superseded=true; }
+          if (!liveIds.has(key)) this.liveTurns.delete(key);
+        }
+        if (paired?.()) this.liveTurns.set(id,{owner:deviceOwner,paired,replyTo:reply_to,precedingTurn,superseded:false});
       }
       const event = { eventId: `evt_${id}`, name: 'utterance.created', timestamp: message.createdAt,
         // Keep the event schema compatible; photos travel only through the authenticated tool.
