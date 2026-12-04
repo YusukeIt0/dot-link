@@ -99,3 +99,42 @@ test('a question continued in official chat restores with no pending reply, spee
   assert.equal(state.flush(allowed).wake, false);
   assert.equal(state.unreadCount, 0);
 });
+
+test('a formerly eligible reply is still readable after withdrawal without queued wake or new reply', () => {
+  const state = new ConversationState();
+  const reply = message('held', 1000, 'readable text');
+  state.receive([reply], false, () => true);
+  assert.equal(state.unreadCount, 1);
+  const historical = {...reply, historical_only: true};
+  assert.deepEqual(state.receive([historical], false, () => true).announcements, []);
+  assert.equal(state.unreadCount, 0);
+  assert.deepEqual(state.flush(allowed), {display: false, wake: false});
+  state.navigate(1);
+  assert.equal(show(state)?.reply, 'readable text');
+  state.receive([], false, () => true);
+  assert.deepEqual(state.receive([historical], false, () => true).announcements, []);
+  assert.equal(state.unreadCount, 0);
+});
+
+test('confirmed grouped removal preserves other selections and removes the last visible row', () => {
+  const state = new ConversationState();
+  const question = {...message('question', 1000, 'answer'), delete_ref: 'question:one'};
+  const followup = {...message('followup', 2000, 'more'), delete_ref: 'question:one'};
+  const separate = {...message('other', 3000, 'independent'), delete_ref: 'message:two'};
+  state.receive([question, followup, separate], true, () => true); state.flush(allowed); show(state);
+  assert.equal(state.removeConfirmed('question:one').removedVisible, undefined);
+  assert.equal(state.count, 1); assert.equal(state.visible?.id, 'other');
+  assert.equal(state.removeConfirmed('message:two').removedVisible, true);
+  assert.equal(state.count, 0); assert.equal(state.visible, undefined); assert.equal(state.selected, undefined);
+  assert.deepEqual(state.flush(allowed), {display: false, wake: false});
+});
+
+test('a deferred initial display restores a surviving row when its original target was deleted', () => {
+  const state = new ConversationState();
+  const first = message('first', 1000, 'one'), last = message('last', 2000, 'two');
+  state.receive([first, last], true, () => true);
+  state.flush({...allowed, allowed:false});
+  state.receive([first], false, () => true);
+  assert.deepEqual(state.flush(allowed), {display:true, wake:false});
+  assert.equal(show(state)?.id, first.id);
+});

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -12,6 +12,10 @@ import { DeliveryRouting } from '../server/delivery-routing.ts';
 import { deviceServer } from '../server/device.ts';
 import { G2DeliveryAvailability } from '../server/g2-availability.ts';
 import { bridgeServer, decisionFactorReaders } from '../server/http.ts';
+import { NotificationInbox } from '../server/notifications.ts';
+import { ConversationState, type ConversationMessage } from '../src/conversation-state.ts';
+import { conversationText } from '../src/conversation-display.ts';
+import { LocationSharing } from '../src/location-sharing.ts';
 import { PairingAuthority } from '../server/pairing-authority.ts';
 import { AssertionStore } from '../server/relationships/assertion-store.ts';
 import { PlaceAssociations, validatePlace } from '../server/relationships/place-associations.ts';
@@ -31,30 +35,39 @@ async function close(server: Server) {
   await new Promise<void>(resolve => server.close(() => resolve()));
 }
 
-async function fixture(t: TestContext) {
+async function fixture(t: TestContext, legacyQuestion?: string) {
   const directory = mkdtempSync(join(tmpdir(), 'owner-place-http-'));
   let shutdown = async () => {};
   t.after(async()=>{try { await shutdown(); } finally { rmSync(directory,{recursive:true,force:true}); }});
-  const tokens = {device: randomBytes(32).toString('hex'), mcp: randomBytes(32).toString('hex')};
+  if (legacyQuestion) writeFileSync(join(directory,'bridge.json'),JSON.stringify({version:1,messages:[
+    {id:legacyQuestion,text:'Previous-version question without an owner',reply:'Previous-version answer',status:'replied',createdAt:new Date().toISOString()},
+  ]}));
+  const tokens = {notification: randomBytes(32).toString('hex'), device: randomBytes(32).toString('hex'), mcp: randomBytes(32).toString('hex')};
   const pairing = new PairingAuthority(join(directory, 'pairing'));
   const pair = () => {
     const session = pairing.exchange(pairing.issue(relayOrigin).code, appOrigin)!;
     const recovered = pairing.recoverRuntime(session.resumeToken!, appOrigin, {action:'claim', id:randomUUID(), expectedGeneration:0});
-    assert.equal(recovered.kind,'resumed'); return recovered.credentials.token;
+    assert.equal(recovered.kind,'resumed'); return recovered.credentials;
   };
-  const owner = pair();
+  const firstRuntime = pair();
+  let owner=firstRuntime.token, runtimeChecked:(()=>void)|undefined;
   let other: string | undefined;
   const key = randomBytes(32);
   let now = Date.now(), blocked: Promise<void> | undefined, reached: (() => void) | undefined;
   let release: (() => void) | undefined;
   const start = async () => {
+    const notificationReceipts = new Map<string,string>();
     const sender = new WebhookSender(async (_url, body) => {
       const event = JSON.parse(body);
       if (event.type === 'verification') return {status:200,body:JSON.stringify({challenge:event.challenge})};
+      if (event.data?.notification_id) notificationReceipts.set(event.data.notification_id, event.data.recipient_receipt);
       if (event.data?.text === 'Queue barrier') { reached?.(); await blocked; }
       return {status:202,body:'{}'};
     });
-    const availability = new G2DeliveryAvailability((s,r) => pairing.currentRuntime(s,r), undefined, 2000, 7000, 20);
+    const availability = new G2DeliveryAvailability((s,r) => {
+      const current=pairing.currentRuntime(s,r);
+      runtimeChecked?.();return current;
+    }, undefined, 2000, 7000, 20);
     const routing = new DeliveryRouting(join(directory, 'routing'), availability, id => pairing.authorizedSubject(id));
     const bridge = new Bridge(join(directory,'bridge.json'), sender, ['callback.example.test'], undefined, {routing, now:() => now});
     const store = new AssertionStore(directory, {async create(){return {wrapped:'test',key:Buffer.from(key)};}, async open(){return Buffer.from(key);}},
@@ -62,7 +75,8 @@ async function fixture(t: TestContext) {
     const places = new PlaceAssociations(store, undefined, (id, confirming) => bridge.currentDesignationQuestion(id, confirming),
       () => now, candidate => pairing.isSoleAuthorizedSubject(candidate));
     await places.maintain();
-    const relay = bridgeServer(bridge, tokens, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    const inbox = new NotificationInbox(join(directory,'notifications.json'),sender,['callback.example.test'],()=>now,routing);
+    const relay = bridgeServer(bridge, tokens, inbox, undefined, undefined, undefined, undefined, undefined, undefined,
       availability, undefined, decisionFactorReaders, places);
     const url = await listen(relay);
     const gateway = deviceServer({token:tokens.device, origin:relayOrigin, pairing, directory,bridgeURL:url,transcribe:async()=>''});
@@ -77,9 +91,10 @@ async function fixture(t: TestContext) {
         delivery:{mode:'webhook',url:'https://callback.example.test/events',secret:'whsec_'+randomBytes(32).toString('base64')}});
       assert(!sub.error);
     }
-    const phone = (path:string, input?:unknown, token=owner):Promise<{code:number;value:any}> => new Promise((resolve,reject) => {
+    const phone = (path:string, input?:unknown, token=owner, extraHeaders:Record<string,string>={}):Promise<{code:number;value:any}> => new Promise((resolve,reject) => {
       const req = request(device+path,{method:input===undefined?'GET':'POST',headers:{Host:'relay.example.ts.net',Origin:appOrigin,
-        Authorization:'Bearer '+token,'Content-Type':'application/json','X-G2-Location-Owner':'f'.repeat(64)}},res=>{
+        Authorization:'Bearer '+token,'Content-Type':'application/json','X-G2-Location-Owner':'f'.repeat(64),
+        Accept:'application/vnd.dotlink.conversation-history+json',...extraHeaders}},res=>{
         const parts:Buffer[]=[];
         res.on('data',chunk=>parts.push(chunk));res.on('error',reject);
         res.on('end',()=>{const body=Buffer.concat(parts).toString();resolve({code:res.statusCode!,value:body?JSON.parse(body):undefined});});
@@ -89,11 +104,23 @@ async function fixture(t: TestContext) {
     const tool = async (name:string,args:unknown={}) => {
       const result = await rpc('tools/call',{name,arguments:args}); return result.error??result.result.structuredContent;
     };
-    return {availability,phone,tool,async stop(){await close(gateway);await close(relay);places.close();}};
+    async function notification() {
+      const id=randomUUID();
+      const subscribed=await rpc('events/subscribe',{name:'notification.created',arguments:{session_id:'personal-g2'},
+        delivery:{mode:'webhook',url:'https://callback.example.test/notification',secret:'whsec_'+randomBytes(32).toString('base64')}});
+      assert.ok(subscribed.result);
+      const result=await fetch(url+'/api/notifications',{method:'POST',headers:{Authorization:'Bearer '+tokens.notification,'Content-Type':'application/json'},
+        body:JSON.stringify({id,source_app:'Fixture Schedule',title:'Synthetic reminder',body:'An unrelated event',
+          observed_at:new Date(now).toISOString(),source_verification:'accessibility'})});
+      assert.equal(result.status,200);
+      assert.ok(notificationReceipts.has(id));
+      return {notification_id:id,recipient_receipt:notificationReceipts.get(id)};
+    }
+    return {availability,phone,tool,notification,async stop(){await close(gateway);await close(relay);places.close();}};
   };
   let live = await start();
   shutdown = async()=>{release?.();await live.stop();key.fill(0);};
-  const phone = (path:string,input?:unknown,token=owner) => live.phone(path,input,token);
+  const phone = (path:string,input?:unknown,token=owner,headers?:Record<string,string>) => live.phone(path,input,token,headers);
   const tool = (name:string,args:unknown={}) => live.tool(name,args);
   const question = async (text:string,token=owner) => {
     now++;const id=randomUUID();assert.equal((await phone('/api/utterances',{id,text},token)).code,200);return id;
@@ -112,28 +139,36 @@ async function fixture(t: TestContext) {
     assert.equal(result.code,200);return result.value;
   };
   const lookup = (utterance_id?:string) => tool('get_saved_places',{query:label,utterance_id});
-  const whileDelivering = async (args:unknown, beforeCommit?:()=>Promise<void>) => {
+  const whileAvailable = async (action:()=>Promise<any>, beforeCommit?:()=>Promise<void>, state:'available'|'unavailable'='available') => {
     assert.equal((await phone('/api/updates')).code,200);
     let ready!:()=>void;
     const changed = new Promise<void>(resolve=>{ready=resolve;});
     const off=live.availability.changes.subscribe(ready);
-    const result=tool('respond_to_context',args);
+    const result=action();
     try {
       await Promise.race([changed,result.then(value=>{throw Error('No G2 check: '+JSON.stringify(value));})]);
       const challenge=(await phone('/api/updates')).value.availabilityChallenge;
       assert.ok(challenge);
-      assert.equal((await phone('/api/g2-availability',{id:challenge.id,state:'available'})).code,200);
+      assert.equal((await phone('/api/g2-availability',{id:challenge.id,state})).code,200);
       await beforeCommit?.();return await result;
     } finally {off();}
   };
-  return {phone,tool,owner,get other(){return other??=pair();},tokens,question,propose,current,confirm,forget,lookup,whileDelivering,
+  const whileDelivering = (args:unknown, beforeCommit?:()=>Promise<void>) => whileAvailable(()=>tool('respond_to_context',args),beforeCommit);
+  return {phone,tool,get owner(){return owner;},whileAvailable,notification:()=>live.notification(),
+    storedBridge:()=>JSON.parse(readFileSync(join(directory,'bridge.json'),'utf8')),
+    advance:(ms:number)=>{now+=ms;},get other(){return other??=pair().token;},
+    nextRuntimeCheck(){return new Promise<void>(resolve=>{runtimeChecked=()=>{runtimeChecked=undefined;resolve();};});},
+    replaceRuntime(){
+      const fresh=pairing.recoverRuntime(firstRuntime.resumeToken,appOrigin,{action:'claim',id:randomUUID(),expectedGeneration:1});
+      assert.equal(fresh.kind,'resumed'); owner=fresh.credentials.token;
+    },tokens,question,propose,current,confirm,forget,lookup,whileDelivering,
     async restart(){await live.stop();live=await start();},
-    async holdQueue(){
+    async holdQueue(expectedStatus=200){
       const started=new Promise<void>(resolve=>{reached=resolve;});
       blocked=new Promise<void>(resolve=>{release=resolve;});
-      const barrier=question('Queue barrier');
+      now++;const barrier=phone('/api/utterances',{id:randomUUID(),text:'Queue barrier'});
       await started;
-      return async()=>{release!();blocked=undefined;await barrier;};
+      return async()=>{release!();blocked=undefined;assert.equal((await barrier).code,expectedStatus);};
     }};
 }
 
@@ -214,7 +249,7 @@ test('correction and forgetting fence queued and recent evidence without rewriti
     assert.deepEqual((await f.tool('get_recent_announcements')).messages,[]);
     const history=(await f.phone('/api/messages')).value;
     assert.equal(history.find((row:{id:string})=>row.id===initial)?.reply,historicalReply);
-    assert(history.some((row:{reply?:string})=>row.reply===text));
+    assert.equal(history.find((row:{reply?:string})=>row.reply===text)?.historical_only,true);
     assert(!history.some((row:{reply?:string})=>row.reply===queuedText));
     assert(!(await f.phone('/api/messages',undefined,f.other)).value.some((row:{reply?:string})=>row.reply===text));
   }
@@ -247,4 +282,160 @@ test('an unqualified lookup needs one pairing owner throughout use; a paired que
   assert((await f.tool('respond_to_context',{...old,disposition:'silent'})).data?.reason);
   assert.equal((await traverse(direct.place_ref)).status,'unavailable');
   assert.deepEqual((await f.tool('get_recent_announcements')).messages,[]);
+});
+
+const deletion = '/api/conversations/delete';
+type TranscriptRow = ConversationMessage & {delete_ref?:string; historical_only?:true; utterance_id?:string};
+
+test('opening a forgotten designation’s answer never announces it again or reauthorizes its use; explicitly deleting the conversation removes its answers', async t=>{
+  const f=await fixture(t);
+  const otherPlace='Separate auditorium';
+  await f.propose(await f.question('Remember the auditorium.'),12,otherPlace);
+  await f.confirm('save');
+  const question=await f.question('Remember the meeting entrance and tell me where it is.');
+  await f.propose(question);
+  const panel=await f.confirm('save');
+  const entry=panel.entries.find((item:{label:string})=>item.label===label);
+  assert.ok(entry);
+
+  const old=(await f.lookup(question)).matches[0];
+  const reply='The meeting uses the synthetic northern entrance.';
+  const followup='That entrance is the one designated on the ticket.';
+  assert.equal((await f.whileDelivering({...old.response_context.arguments,utterance_id:question,disposition:'announce',text:reply})).stored_for_g2,true);
+  const receipt=(await f.lookup()).matches[0].response_context.arguments;
+  assert.equal((await f.whileDelivering({...receipt,utterance_id:question,disposition:'announce',text:followup})).stored_for_g2,true);
+  const historical=(rows:TranscriptRow[])=>rows.filter(row=>row.id===question || row.utterance_id===question);
+  const before=historical((await f.phone('/api/messages')).value);
+  assert.equal(before.length,2);
+  assert(before.every(row=>row.historical_only!==true));
+  await f.forget(entry);
+  assert.equal((await f.lookup()).status,'empty');
+  assert.deepEqual((await f.tool('get_saved_places',{query:otherPlace})).matches[0].grounds[0].requested_point,{latitude:12,longitude:20});
+
+  // This companion had not previously received these two replies. A history poll
+  // must let the person browse both, without queuing them for display or speech.
+  const rows=historical((await f.phone('/api/updates')).value.messages);
+  assert.deepEqual(rows.map(row=>row.reply).sort(),[reply,followup].sort());
+  assert(rows.every(row=>row.historical_only===true && row.delete_ref==='question:'+question));
+  const even=new ConversationState();
+  const mayAnnounce=()=>true;
+  const received=even.receive(rows,false,mayAnnounce);
+  assert.deepEqual(received.announcements,[]);
+  assert.equal(even.unreadCount,0);
+  assert.deepEqual(even.flush({allowed:true,hidden:true,mayAnnounce}),{display:false,wake:false});
+  for(let index=0;index<rows.length;index++){
+    even.navigate(1);
+    const selected=even.selectedForDisplay()!;
+    even.present(selected.id);
+    assert(conversationText(selected).includes(selected.reply!));
+  }
+  const legacy=historical((await f.phone('/api/messages',undefined,f.owner,{Accept:'application/json'})).value);
+  assert.deepEqual(legacy.map(row=>row.reply).sort(),[reply,followup].sort());
+  const location=new LocationSharing({automatic:false,storage:()=>({getItem:()=>null,setItem:()=>{}}),
+    target:()=>undefined,api:async()=>undefined,changed:()=>{}});
+  for(const row of legacy){
+    assert.equal(row.delete_ref,undefined);
+    assert.equal(row.historical_only,undefined);
+    assert.equal(location.acceptsAnnouncement(row),false);
+    assert(conversationText(row).includes(row.reply!));
+  }
+  assert((await f.propose(question)).data?.reason);
+  assert((await f.tool('respond_to_context',{...receipt,disposition:'silent'})).data?.reason);
+  assert.equal((await f.tool('read_related_context',{kind:'saved_place',reference:old.place_ref,via:['designated_destination'],
+    window:{start_at:'2025-01-01T00:00:00Z',end_at:'2025-01-02T00:00:00Z',known_at:'2025-01-01T00:00:00Z'},fields:['temperature']})).status,'unavailable');
+  await f.restart();
+  const afterRestart=historical((await f.phone('/api/messages')).value);
+  assert(afterRestart.every(row=>row.historical_only===true));
+  assert.equal(afterRestart.length,2);
+  const body={delete_ref:afterRestart.find(row=>row.reply===followup)!.delete_ref};
+  const revision=(await f.phone('/api/updates')).value.revision;
+  const waiting=f.phone('/api/updates',undefined,f.owner,{'X-G2-Revision':revision});
+  assert.deepEqual(await f.phone(deletion,body),{code:200,value:{deleted:true}});
+  const changed=(await waiting).value;
+  assert.notEqual(changed.revision,revision);
+  assert.deepEqual(historical(changed.messages),[]);
+  even.receive(changed.messages,true,mayAnnounce);
+  assert.equal(even.visible,undefined);
+  assert.equal(even.find(question),undefined);
+  assert.deepEqual(historical((await f.phone('/api/messages')).value),[]);
+  const persisted=JSON.stringify(f.storedBridge());
+  for(const text of [reply,followup,'Remember the meeting entrance and tell me where it is.']) assert(!persisted.includes(text));
+  assert.deepEqual(await f.phone(deletion,body),{code:200,value:{deleted:true}});
+  assert.equal((await f.tool('get_saved_places',{query:otherPlace})).matches.length,1);
+});
+
+test('only the current paired owner can erase a group or a standalone message; other conversations, notifications and legacy rows survive retries', async t=>{
+  const legacyId=randomUUID();
+  const f=await fixture(t,legacyId);
+  const qText='An ordinary question to erase.';
+  const q=await f.question(qText);
+  const initial={utterance_id:q,message_id:randomUUID(),text:'An ordinary first answer.'};
+  const next={utterance_id:q,message_id:randomUUID(),text:'A related follow-up.'};
+  const standalone={message_id:randomUUID(),text:'An independent announcement.'};
+  const send=(args:unknown)=>f.tool('send_message_to_g2',args);
+  for(const args of [initial,next,standalone]) assert.equal((await f.whileAvailable(()=>send(args))).stored_for_g2,true);
+  const handoff={utterance_id:q,message_id:randomUUID(),text:'An answer continued in the owner chat.'};
+  const decision=await f.whileAvailable(()=>send(handoff),undefined,'unavailable');
+  assert.equal((await f.tool('claim_owner_chat_delivery',{receipt:decision.receipt})).action,'send_once_in_existing_owner_chat');
+  const n=await f.notification();
+  assert.equal((await f.whileAvailable(()=>f.tool('announce_notification_to_g2',{...n,text:'Unrelated notification.'}))).stored_for_g2,true);
+  const another=await f.question('The other owner’s separate conversation.',f.other);
+  const history=async()=> (await f.phone('/api/messages')).value as TranscriptRow[];
+  const rows=await history();
+  const selected=rows.find(row=>row.reply===next.text);
+  const independent=rows.find(row=>row.reply===standalone.text);
+  assert.equal(selected?.delete_ref,'question:'+q);
+  assert.equal(independent?.delete_ref,'message:'+standalone.message_id);
+  const notification=rows.find(row=>row.kind==='notification');
+  assert.equal(notification?.reply,'Unrelated notification.');
+  assert.equal(notification.delete_ref,undefined);
+  assert(rows.some(row=>row.id===legacyId && !row.delete_ref));
+  assert(!rows.some(row=>row.id===another));
+  const erase={delete_ref:selected!.delete_ref};
+  assert.notEqual((await f.phone(deletion,erase,f.other)).code,200);
+  assert.equal((await f.phone(deletion,erase,f.tokens.device)).code,401);
+  for(const ref of ['question:'+legacyId,'message:'+n.notification_id,notification.id,'question:'+another,'message:'+randomUUID()])
+    assert.notEqual((await f.phone(deletion,{delete_ref:ref})).code,200);
+  assert.deepEqual(await f.phone(deletion,erase),{code:200,value:{deleted:true}});
+  const remaining=await history();
+  assert.deepEqual(remaining.map(row=>row.id).sort(),[legacyId,independent!.id,notification.id].sort());
+  assert((await f.phone('/api/messages',undefined,f.other)).value.some((row:TranscriptRow)=>row.id===another));
+  assert.deepEqual(await f.phone(deletion,{delete_ref:independent!.delete_ref}),{code:200,value:{deleted:true}});
+  // A retry must also stay erased beyond the routing lease and process lifetime.
+  f.advance(366*24*60*60_000);
+  await f.restart();
+  assert.notEqual((await f.phone('/api/utterances',{id:q,text:qText})).code,200);
+  for(const args of [initial,next,standalone,handoff]) {
+    const retry=await send(args);
+    assert.ok(retry.data?.reason);
+  }
+  const claimed=await f.tool('claim_owner_chat_delivery',{receipt:decision.receipt});
+  assert.notEqual(claimed.action,'send_once_in_existing_owner_chat');
+  assert.equal(claimed.text,undefined);
+  assert.deepEqual((await history()).map(row=>row.id).sort(),[legacyId,notification.id].sort());
+  assert.deepEqual(await f.phone(deletion,erase),{code:200,value:{deleted:true}});
+  const newQuestion=await f.question('A fresh question still reaches this relay.');
+  const pending=await f.tool('get_pending_utterances');
+  assert(pending.utterances.some((row:{utterance_id:string})=>row.utterance_id===newQuestion));
+  assert(!pending.utterances.some((row:{utterance_id:string})=>row.utterance_id===q));
+});
+
+test('a runtime replaced while its deletion is waiting cannot remove the conversation', async t=>{
+  const f=await fixture(t);
+  const q=await f.question('A conversation shared across two installations of the same companion.');
+  const row=(await f.phone('/api/messages')).value.find((item:TranscriptRow)=>item.id===q);
+  assert.equal(row.delete_ref,'question:'+q);
+  const release=await f.holdQueue(401);
+  const checked=f.nextRuntimeCheck();
+  const old=f.owner;
+  const erase={delete_ref:row.delete_ref};
+  const waiting=f.phone(deletion,erase,old);
+  try {
+    await checked;
+    f.replaceRuntime();
+  } finally {await release();}
+  assert.notEqual((await waiting).code,200);
+  assert.equal((await f.phone(deletion,erase,old)).code,401);
+  assert((await f.phone('/api/messages')).value.some((item:TranscriptRow)=>item.id===q));
+  assert.deepEqual(await f.phone(deletion,erase),{code:200,value:{deleted:true}});
 });

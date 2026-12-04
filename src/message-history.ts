@@ -5,6 +5,7 @@ export interface HistoryMessage {
   createdAt?: string;
   repliedAt?: string;
   readAt?: string;
+  historical_only?: boolean;
   location_sharing_id?: string;
   location_expires_at?: string;
 }
@@ -18,7 +19,7 @@ export function reconcileHistory<T extends HistoryMessage>(previous: readonly T[
   initial: boolean, mayAnnounce: (message: T) => boolean) {
   const before = new Map(previous.map(message => [message.id, message]));
   const messages = [...snapshot].sort((a, b) => arrival(a) - arrival(b));
-  const replies = initial ? [] : messages.filter(message => message.reply && !before.get(message.id)?.reply && mayAnnounce(message));
+  const replies = initial ? [] : messages.filter(message => message.reply && !message.historical_only && !before.get(message.id)?.reply && mayAnnounce(message));
   return { messages, replies, displayId: initial ? messages.at(-1)?.id : replies[0]?.id };
 }
 
@@ -31,7 +32,7 @@ export class NewReplyQueue {
     for (const message of messages) if (!this.ids.includes(message.id)) this.ids.push(message.id);
   }
   retain(messages: readonly HistoryMessage[]): void {
-    const available = new Set(messages.map(message => message.id));
+    const available = new Set(messages.filter(message => !message.historical_only).map(message => message.id));
     this.ids = this.ids.filter(id => available.has(id));
   }
   seen(id: string): void { this.ids = this.ids.filter(item => item !== id); }
