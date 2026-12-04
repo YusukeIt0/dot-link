@@ -13,6 +13,13 @@ export default defineConfig(({mode}) => {
     define: {'import.meta.env.VITE_APP_VERSION': JSON.stringify(build.displayVersion),
       'import.meta.env.VITE_EXIT_DIAGNOSTICS': JSON.stringify(build.exitDiagnostics ? '1' : '0')},
     plugins: [{name: 'even-build-identity', generateBundle() {
+      for (const [path, fileName] of [
+        ['LICENSE', 'Dot-Link-LICENSE.txt'],
+        ['NOTICE', 'Dot-Link-NOTICE.txt'],
+        ['distribution/licenses/Dot-Link-legacy-MIT.txt', 'Dot-Link-legacy-MIT.txt'],
+      ]) {
+        this.emitFile({type: 'asset', fileName, source: readFileSync(new URL(path, import.meta.url))});
+      }
       this.emitFile({type: 'asset', fileName: 'build-info.txt', source: JSON.stringify(build, null, 2) + '\n'});
     }}],
   };

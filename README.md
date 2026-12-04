@@ -181,4 +181,6 @@ Bug reports, ideas and pull requests are welcome—you do not need to be a devel
 
 ## License
 
-[MIT](LICENSE). Dependencies retain their [own licenses](docs/dependencies.md). Dot Link is independent of OpenAI, Even Realities and Tailscale.
+Dot Link’s own source code and documentation are available under the [Apache License 2.0](LICENSE). See the [project attribution](NOTICE), [third-party licenses and source information](docs/dependencies.md), and [names and artwork policy](TRADEMARKS.md).
+
+The transition starts with the license migration in [#537](https://github.com/YusukeIt0/dot-link/issues/537). The first Mac and Even releases built from that revision are pending. Earlier copies, commits, releases and forks retain their [original MIT permissions](distribution/licenses/Dot-Link-legacy-MIT.txt). Dot Link is independent of OpenAI, Even Realities and Tailscale.

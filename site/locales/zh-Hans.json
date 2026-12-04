@@ -56,7 +56,7 @@
   "step2": "连接你一直在用的 Dot。",
   "step3": "在 Even Hub 打开 Dot Link，并配对设备。",
   "follow": "查看设置指南（英文）",
-  "license": "Dot Link · 基于 MIT 许可证开源。",
+  "license": "Dot Link · 基于 Apache 2.0 许可证开源。",
   "privacy": "数据处理方式（英文）",
   "independent": "本项目独立于 OpenAI、Even Realities 和 Tailscale。",
   "github": "GitHub（英文）",

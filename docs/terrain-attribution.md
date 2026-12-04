@@ -26,4 +26,4 @@ Source: https://github.com/tilezen/joerd/blob/master/docs/attribution.md
 
 Source-specific licenses and details: https://github.com/tilezen/joerd/blob/master/docs/data-sources.md
 
-Terrain data is not covered by the Dot Link source-code MIT license.
+Terrain data is not covered by the Dot Link source license.

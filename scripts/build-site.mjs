@@ -48,6 +48,9 @@ await writeFile(resolve(output, 'sitemap.xml'),
 await copyFile(resolve(root, 'site/style.css'), resolve(output, 'style.css'));
 await copyFile(resolve(root, 'site/analytics.mjs'), resolve(output, 'analytics.mjs'));
 for (const [source, name] of [
+  ['LICENSE', 'Dot-Link-LICENSE.txt'],
+  ['NOTICE', 'Dot-Link-NOTICE.txt'],
+  ['distribution/licenses/Dot-Link-legacy-MIT.txt', 'Dot-Link-legacy-MIT.txt'],
   ['assets/brand/orbit/mark.svg', 'mark.svg'],
   ['assets/brand/linkedin/LI-In-Bug.png', 'LI-In-Bug.png'],
   ['assets/brand/orbit/mac-1024.png', 'mac-1024.png'],

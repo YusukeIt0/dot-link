@@ -6,4 +6,4 @@ Source archive: https://content.linkedin.com/content/dam/me/business/en-us/amp/x
 Used only as a link to the creator's LinkedIn profile. A white CSS layer beneath
 the blue square keeps the "in" lettering white while the outside stays transparent.
 LinkedIn retains ownership of its trademark; this asset is not covered by the
-repository's MIT license. Usage guidelines: https://brand.linkedin.com/in-logo
+repository's source license. Usage guidelines: https://brand.linkedin.com/in-logo
