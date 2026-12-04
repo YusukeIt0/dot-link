@@ -73,26 +73,25 @@ export function integrationInputs({main, base, head, branch}, readReceipt, git =
   // Changes made on main after the original branching point are shown in full.
   // Overlapping upstream paths need reconciliation on a freshly based stack.
   if (upstream.some(path => owners.has(path) || affected.has(path))) limit('Main changed a covered or pending path');
-  const baseFiles = new Set([...upstream,...shared,...(child ? residual : [])]);
+  const baseFiles = new Set([...upstream,...(child ? residual : [])]);
   if (baseFiles.size>50 || fresh.length>50) limit('Integration layer exceeds its file budget');
-  const baseParts = [patch(main,anchor,upstream),patch(anchor,frontier,shared)];
+  const baseParts = [patch(main,anchor,upstream)];
   if (child) baseParts.push(patch(frontier,base,residual));
   const baseDiff = baseParts.join('');
   const diff = patch(child ? base : frontier,head,fresh);
   if (!diff.trim() || Buffer.byteLength(baseDiff)>500_000) limit('Empty current review or oversized integration context');
-  // Supply the previously certified code for cross-file reasoning. Keep each
-  // attachment within the same byte and distinct-path budget as its input
-  // layer. An omitted fixture is named, never silently claimed as fresh input.
+  // Keep previously certified code available for cross-file reasoning. Attach
+  // an earlier change to the same layer as its fresh change when possible.
   const buckets = [
     {files:baseFiles,bytes:Buffer.byteLength(baseDiff),parts:[],included:[]},
     {files:new Set(fresh),bytes:Buffer.byteLength(diff),parts:[],included:[]},
   ];
-  const supporting = [...owners.keys()].filter(name=>!shared.includes(name));
   const auxiliary = name=>/^(tests?\/|docs\/)|\.(md|mdx)$/.test(name);
-  supporting.sort((a,b)=>Number(auxiliary(a))-Number(auxiliary(b)) || (a<b?-1:1));
+  const supporting = [...owners.keys()].filter(name=>!shared.includes(name))
+    .sort((a,b)=>Number(auxiliary(a))-Number(auxiliary(b)) || (a<b?-1:1));
   const omitted = [];
-  for (const name of supporting) {
-    const available = buckets.filter(b=>b.files.has(name) || b.files.size<50).sort((a,b)=>a.bytes-b.bytes);
+  for (const name of [...shared,...supporting]) {
+    const available = buckets.filter(b=>b.files.has(name) || b.files.size<50).sort((a,b)=>Number(b.files.has(name))-Number(a.files.has(name)) || a.bytes-b.bytes);
     const contents = patch(anchor,frontier,[name]);
     if (!contents) continue;
     const size = Buffer.byteLength(contents);
@@ -100,7 +99,7 @@ export function integrationInputs({main, base, head, branch}, readReceipt, git =
     if (!destination) {
       // The reviewer needs the actual runtime and contract changes, including
       // the producers and consumers introduced by separate child PRs.
-      if (!auxiliary(name)) limit('Cannot fit the complete integrated implementation');
+      if (shared.includes(name) || !auxiliary(name)) limit('Cannot fit the complete integrated implementation');
       omitted.push(name);
       continue;
     }

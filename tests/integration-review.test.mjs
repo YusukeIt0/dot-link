@@ -42,7 +42,7 @@ test('an exact prior range is traceable and overlapping and fresh code is reasse
   assert.deepEqual(p.coverage.segments.map(x=>x.pr),[1,2]);
   assert.deepEqual(p.manifest.fresh,['reader']);
   assert.deepEqual(p.manifest.shared.sort(),['dispatch','reader']);
-  assert.match(p.baseDiff,/\+two/);assert.match(p.baseDiff,/\+old/);
+  assert.match(p.attachments.join(''),/\+two/);assert.match(p.attachments.join(''),/\+old/);
   assert.match(p.diff,/\+updated/);assert.match(p.attachments.join(''),/\+new/);
   const proof=integrationReceipt(p.coverage);
   assert.equal(coverageCurrent(proof,f.read),true);
@@ -53,7 +53,7 @@ test('an exact prior range is traceable and overlapping and fresh code is reasse
 test('a final integration reassesses the most recent complete layer and its interactions',t=>{
   const f=fixture(t),p=f.plan(f.main,f.b);
   assert.deepEqual(p.coverage.segments.map(s=>s.pr),[1]);assert.match(p.diff,/\+two/);
-  assert.match(p.baseDiff,/\+one/);assert.deepEqual(p.manifest.fresh,['dispatch','other']);
+  assert.match(p.attachments.join(''),/\+one/);assert.deepEqual(p.manifest.fresh,['dispatch','other']);
 });
 test('missing coverage exposes the entire remaining range as fresh context or stops',t=>{
   const f=fixture(t);
