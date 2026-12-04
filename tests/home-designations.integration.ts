@@ -217,6 +217,43 @@ test('a natural reply authorizes only its own offer; one explicit private fallba
   assert.deepEqual(f.reads,[]);assert.deepEqual(f.commands,[]);
 });
 
+test('a paired reply confirms the studio meter only after the complete prepared temperature answer and question',async t=>{
+  const f=await household(t);
+  const [meter]=(await f.tool('get_switchbot_context')).devices;
+  const fields={room:'Studio',description:'The blue-tagged meter in the studio.',device_ref:meter.device_ref,action:'save',intent:'ask'};
+  const reading=await f.tool('get_switchbot_context',{device_ref:meter.device_ref});
+  const answerText=`The studio is ${reading.state.temperature}°C.`,question='Use this meter for the studio next time?';
+  assert.equal(answerText,'The studio is 30°C.');
+  const exact=answerText+'\n'+question;
+  const advertised=(await f.rpc('tools/list',{})).result.tools.find((tool:{name:string})=>tool.name==='propose_home_designation');
+  assert.ok(advertised.inputSchema.properties.answer_text);
+  for(const [answer_text,offer] of [
+    ['Is the studio comfortable?',question],
+    [answerText,'“'+question+'”'],
+    [answerText,question+' Or the other meter?'],
+  ]){
+    const origin=await f.ask('What is the studio temperature?');
+    const invalid=await f.tool('propose_home_designation',{...fields,...origin,offer,answer_text});
+    assert.ok(invalid.data?.reason);
+    assert.equal(invalid.proposal,undefined);
+  }
+  for(const delivered of [exact.replace('30°C','32°C'),'You previously asked: “'+exact+'”',exact+'\nCheck the bedroom too?',exact]){
+    const origin=await f.ask('What is the studio temperature?');
+    const proposal=await f.tool('propose_home_designation',{...fields,...origin,offer:question,answer_text:answerText});
+    assert.equal(proposal.status,'awaiting_owner_confirmation');
+    assert.equal(proposal.offer,exact);
+    await f.reply(origin.utterance_id,delivered);
+    const reply=await f.ask('Yes, use that one next time.',origin.utterance_id);
+    const result=await f.tool('respond_to_home_designation',{proposal:proposal.proposal,answer_id:reply.utterance_id,
+      answer_text:reply.instruction_text,decision:'accept'});
+    if(delivered===exact) assert.equal(result.status,'saved');
+    else assert.ok(result.data?.reason);
+    const lookup=await f.tool('get_saved_home_devices',{query:'Studio',utterance_id:reply.utterance_id});
+    assert.equal(lookup.matches.length,delivered===exact?1:0);
+  }
+  assert.deepEqual(f.commands,[]);
+});
+
 test('a natural confirmation keeps its original Home proposal when two meters have the same name',async t=>{
   for(const chosen of [0,1]) {
     const f=await household(t);
