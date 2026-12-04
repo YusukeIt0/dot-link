@@ -77,7 +77,8 @@ export class HomeDesignations {
     if(!scope()) throw denied();
     const state=await this.store.state(owner);
     if(!scope()) throw denied();
-    const entries=state.entries.filter(entry=>normalized(entry.label).includes(normalized(query)) &&
+    const term=normalized(query.trim());
+    const entries=state.entries.filter(entry=>(normalized(entry.label).includes(term) || normalized(entry.description).includes(term)) &&
       this.source.bindingStatus(owner,entry.target.device)==='active');
     if(entries.length>8) return {status:'partial',matches:[],guidance:'Narrow the room or purpose to distinguish the matches.'};
     const requests=entries.map(entry=>({target:entry.target.device, versionGuard:()=>
@@ -171,7 +172,23 @@ export class HomeDesignations {
     const allowed=()=>authenticated() && this.proposals.get(proposal)===p && this.now()<p.expiresAt &&
       p.instruction.current() && p.sourceGuard();
     if(!allowed()) throw denied();
-    const result=await this.store.change(owner,p.revision,p.change,allowed);
+    const change=p.change;
+    if(change.action==='save') {
+      const snapshot=this.store.view(owner), requested=change.target.device;
+      if(snapshot.revision!==p.revision) throw denied();
+      const exists=snapshot.entries.some(entry=>{
+        const current=entry.target.device;
+        return normalized(entry.label)===normalized(change.label) && normalized(entry.description)===normalized(change.description) &&
+          current.accountGeneration===requested.accountGeneration && current.grant===requested.grant &&
+          current.id===requested.id && current.kind===requested.kind && current.type===requested.type;
+      });
+      if(exists) {
+        if(!allowed()) throw denied();
+        this.proposals.delete(proposal);
+        return {status:'already_saved',revision:snapshot.revision};
+      }
+    }
+    const result=await this.store.change(owner,p.revision,change,allowed);
     this.proposals.delete(proposal);
     for(const [id,other] of this.proposals) {
       if(other.owner!==owner || other.revision!==p.revision) continue;

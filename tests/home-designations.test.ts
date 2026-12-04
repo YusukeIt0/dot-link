@@ -181,3 +181,27 @@ test('a fallback hides while the store is unavailable and an old screen cannot s
   await assert.rejects(f.chat.fallbackChoice(alice,{action:'confirm',proposal:card.proposal,revision:card.revision},()=>true));
   assert.deepEqual((await f.store.state(alice)).entries.map(entry=>entry.label),['Garden']);
 });
+
+test('a lookup by designated purpose selects the relevant room without reading unrelated sensor state',async t=>{
+  const f=await fixture(t);
+  for(const [index,room,purpose] of [[0,'West room','Orchid temperature'],[1,'East room','Piano humidity']] as const) {
+    await f.chat.propose({...f.utter('Remember the sensor in the '+room+' for '+purpose),...f.save(index,room),description:purpose,intent:'explicit_instruction'});
+  }
+  const before=f.sample();
+  const selection=await f.lookup('PIANO');
+  assert.deepEqual(selection.matches.map(match=>match.room),['East room']);
+  assert.deepEqual(f.sample(),{lists:before.lists+1,observations:before.observations});
+});
+
+test('reaffirming the same room, purpose and device on a fresh turn preserves its original version and evidence',async t=>{
+  const f=await fixture(t);
+  const save=()=>f.chat.propose({...f.utter('From now on use this meter for the study.'),...f.save(0,'Study'),intent:'explicit_instruction'});
+  await save();
+  const original=(await f.lookup('Study')).matches[0];
+  const receipt=f.chat.responseContext(original.response_context.arguments.factor_read_ids.get_saved_home_devices[0])!;
+  const before=await f.store.state(alice);
+  assert.equal((await save()).status,'already_saved');
+  assert.deepEqual(await f.store.state(alice),before);
+  assert.equal((await f.lookup('Study')).matches.length,1);
+  assert.equal(receipt.guard(),true);
+});
