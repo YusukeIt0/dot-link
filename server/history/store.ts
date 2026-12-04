@@ -7,15 +7,21 @@ import { ChangeSignal } from '../changes.ts';
 import { ToolRejection } from '../tool-response.ts';
 import type { LocationFix } from '../../src/location-fix.ts';
 import type { GeographicEvidence } from '../geography/types.ts';
-import { HISTORY_RETENTION_MS, LocationHistoryIndex, grantedExpiry, historyObservationSchema, type HistoryEntry } from './replay.ts';
+import { HISTORY_RETENTION_MS, LocationHistoryIndex, grantedExpiry, historyObservationSchema, type HistoryEntry, type HistoryObservation } from './replay.ts';
 import { installPhoneTimeIndex, readStoredPhoneTime, type PhoneTimeRead } from './phone-time.ts';
 import { historyExpiry } from './retention.ts';
 import { LocationArchive } from './location-archive.ts';
 import { installLocationContinuity, locationContinuity, type LocationArchiveChange } from './location-continuity.ts';
 import type { ArchiveAuthority } from './archive-authority.ts';
+import type { ObservedPoint } from './tool.ts';
 import type { HistoryPageInput } from './factor-tool.ts';
 
 const MAXIMUM = 50_000;
+const pointFingerprint = (point:Pick<HistoryObservation,'id'|'latitude'|'longitude'|'accuracy'|'measured_at'>) =>
+  createHash('sha256').update(JSON.stringify([point.id,point.latitude,point.longitude,point.accuracy,point.measured_at])).digest('hex');
+const MAX_OBSERVED_POINTS = 512;
+type ProjectedPoint = Partial<Pick<HistoryObservation,'id'|'source'|'latitude'|'longitude'|'accuracy'|'measured_at'>> & {geography?:{status:string};point_ref?:string};
+
 const consentSchema = z.object({ version: z.literal(1), owner: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   enabled: z.boolean(), capacityOmitted: z.boolean().default(false), consentAt: z.number().finite(), recordingEpoch: z.number().int().nonnegative(),
   lastSession: z.string().optional() });
@@ -55,6 +61,7 @@ export class LocationHistoryStore {
   private epoch = randomUUID();
   private index: LocationHistoryIndex;
   private reads = new Map<string, {epoch: string; expires: number; evidenceExpiry: number; guard?: () => boolean}>();
+  private readonly points = new Map<string, {expires:number; open:()=>ObservedPoint|undefined}>();
   private readonly archive?: LocationArchive;
   private timer?: ReturnType<typeof setInterval>;
   private closed = false;
@@ -132,8 +139,8 @@ export class LocationHistoryStore {
     }
   }
   reconcileArchive() { this.archive?.reconcile(); }
-  private changed() { this.archive?.clear(); this.epoch = randomUUID(); this.reads.clear(); this.index.setReadable(this.consent.enabled); this.index.invalidate(); this.changes.emit(); }
-  private fail() { this.healthy = false; this.reads.clear(); this.index?.setReadable(false); this.changes.emit(); }
+  private changed() { this.points.clear(); this.archive?.clear(); this.epoch = randomUUID(); this.reads.clear(); this.index.setReadable(this.consent.enabled); this.index.invalidate(); this.changes.emit(); }
+  private fail() { this.points.clear(); this.healthy = false; this.reads.clear(); this.index?.setReadable(false); this.changes.emit(); }
   private authorized() { return !this.closed && this.healthy && this.consent.enabled && !!this.consent.owner && this.ownerAuthorized(this.consent.owner); }
   private checkOwner() {
     if (this.consent.owner && this.ownerRevoked(this.consent.owner)) {
@@ -311,7 +318,9 @@ export class LocationHistoryStore {
       const active = this.archive.active(owner);
       if (active) {
         const page = this.archive.read(input, owner, active, this.consent.capacityOmitted);
-        return {...page.result, ...this.receipt(page.expires, page.evidenceExpiry, page.grantAllowed)};
+        const {protectedPoints, readProtectedPoint} = page;
+        return this.presentPage(page.result,page.expires,page.evidenceExpiry,page.grantAllowed,
+          id => protectedPoints.has(id) ? readProtectedPoint(id) : this.recentPoint(id));
       }
     } catch (error) {
       if (error instanceof ToolRejection || 'cursor' in input) throw error;
@@ -320,6 +329,53 @@ export class LocationHistoryStore {
     }
     return this.readHistory(input, true);
   }
+  private recentPoint(id: string) {
+    const row = this.db.prepare('SELECT data FROM observations WHERE id=? AND expires_at>?').get(id, this.now());
+    if (typeof row?.data !== 'string') return;
+    const {recording_epoch: _, ...raw} = JSON.parse(row.data);
+    return historyObservationSchema.parse(raw);
+  }
+
+  private presentPage<T extends {entries: ProjectedPoint[]}>(page: T, expires: number, evidenceExpiry: number,
+    extra?: () => boolean, load: (id: string) => HistoryObservation | undefined = id => this.recentPoint(id)) {
+    const receipt = this.receipt(expires, evidenceExpiry, extra);
+    const owner = this.consent.owner!, issued = this.now();
+    const recall = this.recallGuard(receipt.history_context_id);
+    for (const row of page.entries) {
+      if (row.source !== 'phone_location' || !row.id || typeof row.latitude !== 'number' ||
+          typeof row.longitude !== 'number' || typeof row.accuracy !== 'number' || !row.measured_at) continue;
+      const id = row.id, geographySelected = row.geography?.status === 'available';
+      // Retain a fingerprint, then read the immutable position from its original store.
+      // A replacement or removed row cannot authorize another provider request or recollection.
+      const expected = pointFingerprint({id, latitude:row.latitude, longitude:row.longitude, accuracy:row.accuracy, measured_at:row.measured_at});
+      const current = () => {
+        try {
+          if (this.now() < issued || this.consent.owner !== owner || !recall()) return;
+          const fix = load(id);
+          return fix?.source === 'phone_location' && pointFingerprint(fix) === expected ? fix : undefined;
+        } catch { return; }
+      };
+      const reference = randomUUID();
+      const guard = () => this.now() < expires && this.points.has(reference) && !!current();
+      const open = (): ObservedPoint | undefined => {
+        const fix = this.now() < expires && current();
+        if (fix) return {owner, measured_at:fix.measured_at, latitude:fix.latitude, longitude:fix.longitude,
+          accuracy:fix.accuracy, geographySelected, expires, guard, recallAllowed:() => !!current()};
+      };
+      this.points.set(reference, {expires, open});
+      row.point_ref = reference;
+    }
+    while (this.points.size > MAX_OBSERVED_POINTS) this.points.delete(this.points.keys().next().value!);
+    return {...page, ...receipt};
+  }
+
+  observedPoint(reference: string) {
+    const point = this.points.get(reference);
+    if (!point) return;
+    if (this.now() >= point.expires) {this.points.delete(reference); return;}
+    return point.open();
+  }
+
   private receipt(expires: number, evidenceExpiry: number, guard?: () => boolean) {
     const id = randomUUID(); this.reads.set(id, {epoch:this.epoch, expires, evidenceExpiry, guard});
     while (this.reads.size > 50) this.reads.delete(this.reads.keys().next().value!);
@@ -334,7 +390,7 @@ export class LocationHistoryStore {
     const now = this.now();
     if (expiresAt <= now) throw failure();
     const expires = Math.min(now + 5 * 60_000, expiresAt);
-    return {...result, ...this.receipt(expires, expiresAt)};
+    return this.presentPage(result,expires,expiresAt);
   }
   recallGuard(contextId: string) {
     const record = this.reads.get(contextId);
@@ -356,5 +412,5 @@ export class LocationHistoryStore {
     const message_id = `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
     return this.announce({message_id, utterance_id: input.utterance_id, text: input.text}, guard);
   }
-  close() { if (this.closed) return; this.closed = true; clearInterval(this.timer); this.archive?.clear(); this.reads.clear(); this.index.clear(); this.db.close(); }
+  close() { if (this.closed) return; this.closed = true; clearInterval(this.timer); this.archive?.clear(); this.reads.clear(); this.points.clear(); this.index.clear(); this.db.close(); }
 }

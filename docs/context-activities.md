@@ -30,17 +30,33 @@ holds the starting identifier. For example, copy the location read's
 reader for the current fix. The reverse mapping applies to current-location
 forecasts. A forecast for a separately specified place cannot identify the
 phone's location. Walking and terrain reads can point back to their origin.
-Use the static arguments in `handoff` for the suggested reader. The two field
-paths under `match` identify the fix on the original and subsequent reads. If
-either is missing or the identifiers differ, discard the connection. The phone
-may have moved between calls. These mappings apply to the current fix.
+Use the returned `handoff.arguments` for the suggested reader. A scoped
+lookup fills `reference_argument` with the original reference. Supply any
+additional required arguments from the person's request or verified evidence.
+For example, walking needs a destination. Compare `match.origin` on the starting
+result with `match.result` on the subsequent read. If either field is missing or
+the values differ, discard the connection. The phone may have moved between calls.
+
+Some mappings identify evidence already present in the original result. Read
+the fields listed under `in_result` and use the indicated response mapping.
+Examples include geographic references from the recorded map release, returned
+walking alternatives and modeled terrain for a candidate, MET forecasts, and
+separately authorized NOAA rain estimates. For Polar, match the source date
+and category and use phone-clock evidence only when available for that date.
+A missing estimate, clock observation or route profile leaves that part unknown.
 
 A lookup evaluates one step and checks at most 32 matching declarations.
 `partial` means additional mappings may apply. A more specific `relation`
 narrows the lookup. An unavailable reference gives no basis for a conclusion
 about the place or the person. A result contains only capability descriptions.
-Use the chosen reader to obtain evidence, attribution, times and the receipts
-for a response. When the appropriate reader is already clear, call it directly.
+Use the original or suggested reader for evidence, attribution, times and receipts. When the appropriate reader is already clear, call it directly.
+
+For a present forecast at a past measured position, select an observation in
+`get_location_history` or request `location: ["position"]` in `get_factor_history`.
+Use its `point_ref` with `get_weather_context` in `observed_point` mode. Add
+`geography` to the history fields when the map context recorded at the time
+matters. Keep the phone measurement time separate from the forecast valid time.
+A place summary alone cannot authorize this lookup.
 
 For a historical walking plan, select `mobility: ["endpoints"]` in
 `get_factor_history`. A retained plan with a requested destination can return a
