@@ -137,6 +137,7 @@ export function readRelatedContext<S>(raw: unknown, providers: readonly Traversa
         for (const edge of matches) {
           if (!budget()) return noEvidence('partial');
           if (!path.guards.every(check => check())) { partial = true; continue; }
+          if (last) subjects.add(key(path.node));
           const step = edge.follow(sources, path.node, last && input.cursor ? {...query, cursor: input.cursor} : query);
           if (step.status === 'unavailable') { unableToRead = true; continue; }
           partial ||= step.status === 'partial';
@@ -158,7 +159,6 @@ export function readRelatedContext<S>(raw: unknown, providers: readonly Traversa
             checks.add(step.guard);
             dependencies.push(...path.receipts, step.receipts);
             const rows = step.evidence ?? [];
-            if (rows.length) subjects.add(key(path.node));
             if (evidence.length + rows.length > maxRows) return noEvidence('partial');
             bytes += Buffer.byteLength(JSON.stringify(rows));
             if (bytes > maxBytes) return noEvidence('partial');
@@ -187,8 +187,8 @@ export function readRelatedContext<S>(raw: unknown, providers: readonly Traversa
     const receipts = combineReceipts(dependencies);
     if (!receipts) return {...noEvidence('partial'), reason: 'receipt_budget', guidance: 'Select a narrower path or interval that accounts for every contributing read.'};
     if (performance.now() > deadline) return noEvidence('partial');
-    const status: Status = partial || unableToRead ? 'partial' : subjects.size > 1 ? 'ambiguous' : evidence.length ? 'complete' : 'empty';
-    return {status, evidence, next_cursor: next, response_context: {tool: 'respond_to_context', arguments: receipts}};
+    const status: Status = subjects.size > 1 ? 'ambiguous' : partial || unableToRead ? 'partial' : evidence.length ? 'complete' : 'empty';
+    return {status, evidence, ...(status === 'ambiguous' && (partial || unableToRead) ? {coverage:'partial'} : {}), next_cursor: next, response_context: {tool: 'respond_to_context', arguments: receipts}};
   } catch (error) {
     if (error instanceof ToolRejection && error.reason === 'invalid_arguments') throw invalid();
     return noEvidence('unavailable');

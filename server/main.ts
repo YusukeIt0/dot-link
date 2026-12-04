@@ -21,6 +21,8 @@ import { LocalGeography } from './geography/loader.ts';
 import { PairingAuthority } from './pairing-authority.ts';
 import { LocationHistoryStore } from './history/store.ts';
 import { ArchiveAuthority } from './history/archive-authority.ts';
+import { AssertionStore } from './relationships/assertion-store.ts';
+import { PlaceAssociations, validatePlace } from './relationships/place-associations.ts';
 import { archiveKeyProvider } from './history/archive-key.ts';
 import { EnvironmentHistory } from './history/environment-history.ts';
 import type { FactorArchives } from './history/archive-controls.ts';
@@ -130,8 +132,29 @@ if (notifications) {
   try { activation.push(new SharingActivation(resolve('.runtime/notification-sharing-activation.json'), bridge, notifications, Date.now, 'notification')); }
   catch { console.error('Notification activation unavailable; ordinary conversation remains available'); }
 }
-const server = bridgeServer(bridge, tokens, notifications, locations, history, weather, activation, health, archives, availability, switchbot);
+let places: PlaceAssociations | undefined;
+let placeTimer: NodeJS.Timeout | undefined;
+if (appExecutable) {
+  try {
+    const store = new AssertionStore(resolve('.runtime/associations'), archiveKeyProvider(appExecutable), {
+      namespace:'places', validate:validatePlace, ownerStatus:owner => pairing.subjectStatus(owner),
+    });
+    places = new PlaceAssociations(store, archives?.environment, (id, confirming) => bridge.currentDesignationQuestion(id, confirming),
+      Date.now, subject => pairing.isSoleAuthorizedSubject(subject));
+    let busy = false;
+    const maintain = async () => {
+      if (busy) return;
+      busy = true;
+      try { await places?.maintain(); } catch { /* A locked source stays unavailable until the next maintenance pass. */ }
+      finally { busy = false; }
+    };
+    void maintain();
+    placeTimer = setInterval(maintain, 60_000);
+    placeTimer.unref();
+  } catch { console.error('Saved places unavailable; ordinary conversation remains available'); }
+}
+const server = bridgeServer(bridge, tokens, notifications, locations, history, weather, activation, health, archives, availability, switchbot, undefined, places);
 server.requestTimeout = 15_000;
 server.headersTimeout = 10_000;
 server.listen(port, '127.0.0.1', () => console.log(`Private Dot bridge listening on 127.0.0.1:${port}; Dot connection not verified`));
-for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => {clearInterval(archiveTimer);archives?.authority.close();weather?.close();history?.close();locations.close();server.close(() => process.exit(0));});
+for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => {clearInterval(placeTimer);places?.close();clearInterval(archiveTimer);archives?.authority.close();weather?.close();history?.close();locations.close();server.close(() => process.exit(0));});

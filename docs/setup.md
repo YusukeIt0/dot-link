@@ -234,6 +234,14 @@ two afternoons?” or “What rain was forecast for Saturday when we planned the
 walk on Thursday?” Dot selects relevant fields from available local records.
 Reading history makes no new provider request. [Storage, access and deletion](privacy.md#history-settings).
 
+## Remember a place for a particular purpose
+
+You can ask about a place once without saving it. On a paired companion and Mac that offer **Sharing settings → Places for Dot**, ask through the companion or glasses to remember a specific designation. For example, “Next time we meet at the exhibition, use the north entrance.” Open **Places for Dot** and review the suggestion, its purpose and the location or dated plan. Confirm only the designation you mean. A suggestion expires after five minutes.
+
+Use **Save as a new place** for a distinct purpose. To change an existing designation, select it and choose **Replace with this suggestion**. Choose **Keep both for the same purpose** only when both sources actually apply. The same name can describe different entrances. You can inspect or forget each designation separately.
+
+An independently specified point stays until you change or forget it or remove its owner pairing. A designated plan depends on access to the original plan. A link to a saved place follows your corrections to that place. Forgetting a designation stops future local use and leaves past replies available to read. A fresh designation and confirmation are required to remember it again. Your Mac cannot erase a conversation or memory already held by the external Dot.
+
 ## Updates
 
 Use **Check for updates** in the Mac app. Automatic updates are currently paused. No GitHub account or token is required. Starting a manual update interrupts the active conversation while the Mac app restarts. After you choose **Update**, Dot Link first refreshes the running app and continues the approved update automatically; you do not need to quit, reopen it, or approve the same update again. A progress window shows download, verification, preparation and installation; after restart it shows connection recovery, then automatically opens Dot Link and closes the progress window. A paused connection stays paused. Percentages are shown only when progress is measured. Closing the progress window does not cancel the update. If the app says **Finish the current settings operation, then click Retry update**, finish that operation and choose **Retry update**.

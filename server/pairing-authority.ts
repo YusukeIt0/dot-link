@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, opendirSync, readFileSync, readdirSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { appOrigin, relayOrigin, type PairingInvite } from '../src/relay-origin.ts';
 import { pairingGeneration, currentPairingGeneration } from './pairing-generation.ts';
@@ -13,6 +13,9 @@ const packagedSource = (origin: string): boolean => {
   try { return appOrigin(origin).startsWith('http://127.0.0.1:'); } catch { return false; }
 };
 const SESSION_LIFETIME = 90 * 24 * 60 * 60 * 1000;
+const validRecord = (value: any) => value && typeof value === 'object' && Number.isFinite(value.expiresAt)
+  && (value.revoked === undefined || typeof value.revoked === 'boolean')
+  && (value.generation === undefined || value.generation === 'initial' || (typeof value.generation === 'string' && /^[a-f0-9]{64}$/.test(value.generation)));
 
 interface RuntimeOwner { id: string; generation: number; origin: string; nonce: string; }
 interface RecoveryRecord { revoked?: boolean; currentSession: string; expiresAt: number; generation?: string; runtimeOwner?: RuntimeOwner; }
@@ -233,6 +236,68 @@ export class PairingAuthority {
    * Older sessions use their session hash; recovery-capable sessions keep their
    * owner through port rotation. Never expose either hash in a status response. */
   authorizedSubject(subject: string): boolean { return this.subjectStatus(subject) === 'authorized'; }
+
+  /** An MCP request without a paired question has no household identity of
+   * its own. Certify the stored owner only when the entire pairing inventory
+   * is readable, stable and contains exactly that one authorized subject. */
+  isSoleAuthorizedSubject(owner: string): boolean {
+    if (!fileName.test(owner + '.json')) return false;
+    try {
+      const kinds = ['recoveries', 'sessions'] as const;
+      const stamp = () => [pairingGeneration(this.directory), ...kinds.map(kind => {
+        const s = lstatSync(join(this.directory, kind), {bigint: true});
+        if (!s.isDirectory()) throw new Error('Invalid pairing directory');
+        return [s.dev, s.ino, s.mtimeNs, s.ctimeNs].join('/');
+      })].join(':');
+      const before = stamp();
+      const generation = pairingGeneration(this.directory);
+      const subjects = new Set<string>(), recoveries = new Set<string>();
+      let count = 0;
+      for (const kind of kinds) {
+        const directory = opendirSync(join(this.directory, kind));
+        try {
+          for (let file = directory.readSync(); file; file = directory.readSync()) {
+            // At most 16 sessions are enrolled. Allow retired files pending
+            // cleanup, but never infer uniqueness from a partial inventory.
+            if (++count > 128 || !file.isFile() || !fileName.test(file.name)) return false;
+            const hash = file.name.slice(0, -5);
+            const fd = openSync(join(directory.path, file.name), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+            let record;
+            try {
+              const info = fstatSync(fd);
+              if (!info.isFile() || info.nlink !== 1 || info.size > 8192) return false;
+              record = JSON.parse(readFileSync(fd, 'utf8'));
+            } finally { closeSync(fd); }
+            if (!validRecord(record)) return false;
+            if (kind === 'recoveries') {
+              if (typeof record.currentSession !== 'string' || !fileName.test(record.currentSession + '.json')) return false;
+              const runtime = record.runtimeOwner;
+              if (runtime !== undefined && (!runtime || !runtimeId(runtime.id) || !runtimeGeneration(runtime.generation) ||
+                  !runtime.generation || !packagedSource(runtime.origin) || typeof runtime.nonce !== 'string' ||
+                  !/^[a-f0-9]{64}$/.test(runtime.nonce))) return false;
+              recoveries.add(hash);
+              subjects.add(hash);
+            } else {
+              if (typeof record.origin !== 'string' || appOrigin(record.origin) !== record.origin) return false;
+              if (record.recoveryHash === undefined) subjects.add(hash);
+              else {
+                if (typeof record.recoveryHash !== 'string' || !fileName.test(record.recoveryHash + '.json')) return false;
+                if (!record.revoked && currentPairingGeneration(record, generation) && record.expiresAt > this.clock() &&
+                    !recoveries.has(record.recoveryHash)) return false;
+              }
+            }
+          }
+        } finally { directory.closeSync(); }
+      }
+      let found = false;
+      for (const subject of subjects) {
+        const status = this.subjectStatus(subject);
+        if (status === 'unavailable' || (status === 'authorized' && subject !== owner)) return false;
+        if (status === 'authorized') found = true;
+      }
+      return found && stamp() === before;
+    } catch { return false; }
+  }
   /** The gateway derives both identifiers from its authenticated session. An old
    * WebView of the same pairing cannot speak for its replacement. */
   currentRuntime(subject: string, sessionHash: string): boolean {
@@ -246,9 +311,6 @@ export class PairingAuthority {
   /** Distinguish confirmed removal/expiry from unreadable state for durable owners. */
   subjectStatus(subject: string): 'authorized' | 'revoked' | 'unavailable' {
     if (!fileName.test(`${subject}.json`)) return 'unavailable';
-    const validRecord = (value: any) => value && typeof value === 'object' && Number.isFinite(value.expiresAt)
-      && (value.revoked === undefined || typeof value.revoked === 'boolean')
-      && (value.generation === undefined || value.generation === 'initial' || (typeof value.generation === 'string' && /^[a-f0-9]{64}$/.test(value.generation)));
     try {
       const generation = pairingGeneration(this.directory);
       let sessionHash = subject;

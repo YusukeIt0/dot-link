@@ -30,6 +30,17 @@ const invalid = () => new ToolRejection('invalid_arguments', 'Choose supported f
 const byteSize = (data: object) => Buffer.byteLength(JSON.stringify(data));
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const instant = z.string().max(40).datetime({offset: true});
+const planBindingPurpose = 'requested-plan-destination';
+const planMetadata = z.object({label: z.string().trim().min(1).max(120), description: z.string().trim().min(1).max(500)}).strict();
+const planVersion = z.object({id: z.string().min(1).max(1024), digest: z.string().regex(/^[a-f0-9]{64}$/),
+  metadata: planMetadata.optional()}).strict();
+
+function designatedPoint(row: ArchiveRecord) {
+  const point = archivedPlanDestination(row);
+  if (!point) return;
+  const time = z.object({requested_at: instant}).safeParse(row.payload);
+  return {...point, ...(time.success ? {requestedAt: time.data.requested_at} : {})};
+}
 
 function remember<T extends Reference>(map: Map<string, T>, value: T, now: number, maximum: number) {
   for (const [id, entry] of map) if (entry.expires <= now) map.delete(id);
@@ -127,11 +138,74 @@ export class EnvironmentHistory {
     try {
       const [row] = this.authority.recordsById(plan.lease, [plan.version.id]);
       if (!row || digest(row) !== plan.version.digest) return;
-      const point = archivedPlanDestination(row);
+      const point = designatedPoint(row);
       if (!point) return;
       const guard = () => this.plans.get(reference) === plan && receipt.guard();
       return {owner: receipt.owner, ...point, receiptId: plan.receiptId, guard};
     } catch { return; }
+  }
+
+  sealPlan(reference: string) {
+    const point = this.planDestination(reference);
+    const plan = this.plans.get(reference);
+    if (!point || !plan) return;
+    const binding = this.sealPlanVersion(plan.lease, plan.version);
+    if (binding) return {owner: point.owner, latitude: point.latitude, longitude: point.longitude,
+      requestedAt: point.requestedAt, binding, guard: point.guard};
+  }
+
+  private sealPlanVersion(lease: ArchiveLease, version: z.infer<typeof planVersion>) {
+    const plain = Buffer.from(JSON.stringify(version));
+    try { return this.authority.sealBinding(lease, planBindingPurpose, plain); }
+    catch { return; }
+    finally { plain.fill(0); }
+  }
+
+  private resolveDesignatedPlan(owner: string, binding: string) {
+    const opened = this.authority.openBinding(owner, 'mobility', planBindingPurpose, binding);
+    if (typeof opened === 'string') return opened;
+    try {
+      const version = planVersion.parse(JSON.parse(opened.plain.toString('utf8')));
+      const [row] = this.authority.recordsById(opened.lease, [version.id]);
+      if (!row || digest(row) !== version.digest) return 'retired';
+      if (this.now() < row.availableAtMs) return 'unavailable';
+      const point = designatedPoint(row);
+      if (!point) return 'unavailable';
+      return {point, lease: opened.lease, version: {id: version.id, digest: version.digest}, metadata: version.metadata, evidenceExpiry: row.expiresAtMs};
+    } catch { return 'unavailable'; }
+    finally { opened.plain.fill(0); }
+  }
+
+  bindingStatus(owner: string, binding: string): 'current' | 'retired' | 'unavailable' {
+    const result = this.resolveDesignatedPlan(owner, binding);
+    return typeof result === 'string' ? result : 'current';
+  }
+
+  inspectDesignatedPlan(owner: string, binding: string) {
+    const result = this.resolveDesignatedPlan(owner, binding);
+    if (typeof result !== 'string') return result.point;
+  }
+
+  withPlanLabel(owner: string, binding: string, label: string, description: string) {
+    const metadata = planMetadata.safeParse({label, description});
+    if (!metadata.success) return;
+    const result = this.resolveDesignatedPlan(owner, binding);
+    if (typeof result !== 'string') return this.sealPlanVersion(result.lease, {...result.version, metadata: metadata.data});
+  }
+
+  planLabel(owner: string, binding: string) {
+    const result = this.resolveDesignatedPlan(owner, binding);
+    if (typeof result !== 'string' && result.metadata) return {...result.point, ...result.metadata};
+  }
+
+  readDesignatedPlan(owner: string, binding: string) {
+    const plan = this.resolveDesignatedPlan(owner, binding);
+    if (typeof plan === 'string') return;
+    const now = this.now();
+    const expires = Math.min(now + lifetime, plan.evidenceExpiry);
+    const receiptId = remember(this.receipts, {lease: plan.lease, issuedAt: now, expires,
+      evidenceExpiry: plan.evidenceExpiry, versions: [plan.version]}, now, 96);
+    return {owner, ...plan.point, receiptId, guard: () => !!this.responseContext(receiptId)};
   }
 
   forecastsForDestination(point: WeatherPoint, owner: string, window: ForecastWindow, fields: readonly string[], cursor?: string): ForecastPage {

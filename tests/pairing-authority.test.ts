@@ -7,6 +7,38 @@ import { tmpdir } from 'node:os';
 import { PairingAuthority } from '../server/pairing-authority.ts';
 import { appOrigin, parseInvite, relayOrigin } from '../src/relay-origin.ts';
 
+test('one pairing owner can be established across recovery rotation only from a complete stable inventory', t => {
+  const root = mkdtempSync(join(tmpdir(),'sole-pairing-owner-'));
+  t.after(() => rmSync(root,{recursive:true,force:true}));
+  const authority = new PairingAuthority(root), origin = 'http://127.0.0.1:55301';
+  const pair = () => authority.exchange(authority.issue('https://relay.example.ts.net').code,origin)!;
+  const first = pair(), owner = authority.subject(first.token,origin)!;
+  const originalPath = join(root,'sessions',createHash('sha256').update(first.token).digest('hex')+'.json');
+  const priorSession = readFileSync(originalPath);
+  const rotated = authority.recoverRuntime(first.resumeToken!,origin,{action:'claim',id:'runtime-1234567890123456',expectedGeneration:0});
+  assert.equal(rotated.kind,'resumed');
+  writeFileSync(originalPath,priorSession); // A stale session file can survive the atomic pointer update.
+  assert.equal(authority.isSoleAuthorizedSubject(owner),true);
+  const second = pair();
+  assert.equal(authority.isSoleAuthorizedSubject(owner),false);
+  assert(authority.revoke(second.token,origin));
+  assert.equal(authority.isSoleAuthorizedSubject(owner),true);
+  const old = join(root,'recoveries',owner+'.json');
+  const record = readFileSync(old);
+  rmSync(old);
+  assert.equal(authority.isSoleAuthorizedSubject(owner),false);
+  writeFileSync(old,record);
+  const opaque = join(root,'sessions','other.next');
+  writeFileSync(opaque,'{}');
+  assert.equal(authority.isSoleAuthorizedSubject(owner),false);
+  rmSync(opaque);
+  const broken = join(root,'sessions','1'.repeat(64)+'.json');
+  writeFileSync(broken,'{');
+  assert.equal(authority.isSoleAuthorizedSubject(owner),false);
+  rmSync(broken);
+  assert.equal(authority.isSoleAuthorizedSubject(owner),true);
+});
+
 test('pairing expires, binds the app origin, consumes once, persists only hashes and can be revoked', t => {
   const root = mkdtempSync(join(tmpdir(), 'g2-pairing-')); t.after(() => rmSync(root, { recursive: true, force: true }));
   let now = Date.now(); const authority = new PairingAuthority(root, () => now);

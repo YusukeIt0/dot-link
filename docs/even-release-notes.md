@@ -6,6 +6,8 @@ Even Hub accepts at most 500 characters of change notes, including the review no
 
 ## Pending release
 
+- Added **Places for Dot** to review, correct or forget a place you asked Dot to remember on a compatible Mac.
+
 Dot Link’s own code and documentation move to Apache License 2.0. The companion includes the project license and attribution alongside third-party notices. Earlier MIT versions keep their original permissions.
 
 ## 0.4.17
