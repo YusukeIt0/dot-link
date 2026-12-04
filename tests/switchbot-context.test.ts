@@ -297,3 +297,98 @@ test('a successful provider read with no shareable measurements records no obser
   assert.equal(result.status, 'no_observations');
   assert.deepEqual(result.state, {});
 });
+
+test('a designation resolves the same hardware across renames and restart without selecting another same-name meter', async t => {
+  const f = fixture(t);
+  let inventory = [{...meter,name:'Meter'},{...meter,id:'SAMPLE-C',name:'Meter'}];
+  f.provider.list = async () => inventory;
+  const calls: string[] = [];
+  const provider = f.provider as {status:(device: SwitchBotDevice) => Promise<{temperature:number}>};
+  provider.status = async d => {calls.push(d.id); return {temperature:d.id===meter.id ? 30 : 21};};
+  await f.control(true,true);
+  const devices = (await f.catalog()).devices!;
+  const first = await f.context.bindDesignation(owner,devices[0].device_ref);
+  const second = await f.context.bindDesignation(owner,devices[1].device_ref);
+  let valid = true;
+  inventory = inventory.map(device => ({...device,name:'Living room'})).reverse();
+  const next = f.restart();
+  t.after(() => next.close());
+  const scoped = await next.resolveDesignation(owner,first.binding,() => valid);
+  assert.equal(scoped.name,'Living room');
+  assert.notEqual(scoped.device_ref,devices[0].device_ref);
+  assert.doesNotMatch(JSON.stringify(scoped), /SAMPLE-|accountGeneration|"grant"/);
+  const reading = await next.read({device_ref:scoped.device_ref});
+  assert.equal(reading.state?.temperature,30);
+  assert.deepEqual(calls,[meter.id]);
+  const evidence = next.responseContext(reading.response_context.arguments.switchbot_read_ids[0]);
+  const otherDevice = await next.resolveDesignation(owner,second.binding,() => true);
+  assert.equal((await next.read({device_ref:otherDevice.device_ref})).state?.temperature,21);
+  valid=false;
+  assert.equal(evidence.guard(),false); assert.equal(evidence.recallAllowed(),false);
+  await assert.rejects(next.read({device_ref:scoped.device_ref}),{reason:'switchbot_reference_expired'});
+  assert.equal((await next.read({device_ref:otherDevice.device_ref})).state?.temperature,21);
+  await assert.rejects(next.resolveDesignation(other,first.binding,() => true),{reason:'switchbot_reference_expired'});
+});
+
+test('a missing, duplicated or replaced inventory record cannot be recovered by name or another device type', async t => {
+  const f=fixture(t);
+  let inventory: SwitchBotDevice[]=[meter];
+  f.provider.list=async()=>inventory;
+  await f.control(true,true);
+  const ref=(await f.catalog()).devices![0].device_ref;
+  const selected=await f.context.bindDesignation(owner,ref);
+  const resolved=await f.context.resolveDesignation(owner,selected.binding,()=>true);
+  const receipt=f.context.responseContext(resolved.response_context.arguments.switchbot_read_ids[0]);
+  for (const different of [[],[{...meter,id:'SAMPLE-D'}],[meter,meter],[{...meter,type:'New type'}]]) {
+    inventory=different;
+    await assert.rejects(f.context.resolveDesignation(owner,selected.binding,()=>true),{reason:'switchbot_reference_expired'});
+  }
+  assert.equal(receipt.guard(),false); assert.equal(receipt.recallAllowed(),false);
+  inventory=[meter];
+  const reappeared=await f.context.resolveDesignation(owner,selected.binding,()=>true);
+  assert.ok(reappeared.device_ref);
+  assert.equal(receipt.recallAllowed(),false);
+  await assert.rejects(f.context.read({device_ref:resolved.device_ref}),{reason:'switchbot_reference_expired'});
+});
+
+test('a saved hardware binding cannot cross a stopped grant or credential rotation, even over restart', async t => {
+  const f=fixture(t);
+  await f.control(true,true);
+  const first=await f.context.bindDesignation(owner,(await f.catalog()).devices![0].device_ref);
+  await f.control(false,false);
+  await f.control(true,true);
+  const fresh=await f.context.bindDesignation(owner,(await f.catalog()).devices![0].device_ref);
+  assert.notEqual(first.binding.grant,fresh.binding.grant);
+  const restart=f.restart(); t.after(()=>restart.close());
+  assert.equal(restart.bindingStatus(owner,first.binding),'retired');
+  assert.equal(restart.bindingStatus(owner,fresh.binding),'active');
+  await assert.rejects(restart.resolveDesignation(owner,first.binding,()=>true),{reason:'switchbot_reference_expired'});
+  f.rotate();
+  assert.equal(restart.bindingStatus(owner,fresh.binding),'retired');
+  await assert.rejects(restart.resolveDesignation(owner,fresh.binding,()=>true),{reason:'switchbot_access_changed'});
+});
+
+test('a saved operation checks the current designation at dispatch and preserves the original retry identity', async t => {
+  const f=fixture(t);
+  await f.control(true,true);
+  const target=await f.context.bindDesignation(owner,(await f.catalog()).devices![1].device_ref);
+  let valid=true, posted=0;
+  const bound=await f.context.resolveDesignation(owner,target.binding,()=>valid);
+  let release!:()=>void, started!:()=>void;
+  const gate=new Promise<void>(done=>{release=done;});
+  const ready=new Promise<void>(done=>{started=done;});
+  const provider=f.provider as {command:(device:SwitchBotDevice,command:string,parameter?:string,beforeSend?:()=>void)=>Promise<void>};
+  provider.command=async (_device,_command,_parameter,beforeSend)=>{started();await gate;beforeSend!();posted++;};
+  const args={device_ref:bound.device_ref,command:'turnOn'};
+  const first=f.context.operate(args);
+  await ready;
+  const retry=f.context.operate(args);
+  valid=false;release();
+  await assert.rejects(first,{reason:'switchbot_reference_expired'});
+  await assert.rejects(retry,{reason:'switchbot_reference_expired'});
+  assert.equal(posted,0);
+  const next=await f.context.resolveDesignation(owner,target.binding,()=>true);
+  provider.command=async (_device,_command,_parameter,beforeSend)=>{beforeSend!();posted++;throw new Error('Synthetic lost acknowledgement');};
+  for(let i=0;i<2;i++) await assert.rejects(f.context.operate({device_ref:next.device_ref,command:'turnOn'}),{reason:'switchbot_command_uncertain'});
+  assert.equal(posted,1);
+});

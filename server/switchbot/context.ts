@@ -10,7 +10,7 @@ import { operationArguments, readArguments } from './tools.ts';
 const ownerId = z.string().regex(/^[a-f0-9]{64}$/);
 const consentSchema = z.discriminatedUnion('enabled', [
   z.object({version: z.literal(1), enabled: z.literal(false)}).strict(),
-  z.object({version: z.literal(1), enabled: z.literal(true), owner: ownerId, generation: z.string().uuid(), operations: z.boolean()}).strict(),
+  z.object({version: z.literal(1), enabled: z.literal(true), owner: ownerId, generation: z.string().uuid(), grant: z.uuid().optional(), operations: z.boolean()}).strict(),
 ]);
 type Consent = z.infer<typeof consentSchema>;
 type Lease = Extract<Consent, {enabled: true}>;
@@ -19,7 +19,14 @@ const controls = z.object({
   protocol: z.literal(1), epoch: z.string().uuid(), enabled: z.boolean(), operations: z.boolean(),
 }).strict();
 const ttl = 5 * 60_000;
-type Receipt = {owner: string; expires: number; lease: Lease};
+const binding = z.object({
+  accountGeneration: z.uuid(), grant: z.uuid(), id: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/),
+  kind: z.enum(['physical','ir']), type: z.string().min(1).max(120),
+}).strict();
+/** Private to the Home source and its encrypted owner assertions. */
+export type SwitchBotBinding = z.infer<typeof binding>;
+export const validateSwitchBotBinding = (value:unknown) => binding.parse(value);
+type Receipt = {owner: string; expires: number; lease: Lease; sourceGuard?: () => boolean};
 type DeviceRead = Receipt & {
   device: SwitchBotDevice;
   attempt?: {command: string; parameter?: string; result: Promise<OperationResult>};
@@ -68,6 +75,7 @@ export class SwitchBotContext {
   private controller = new AbortController();
   private devices = new Map<string, DeviceRead>();
   private reads = new Map<string, Receipt>();
+  private boundDevices = new Map<string, Pick<SwitchBotDevice,'kind'|'type'>>();
 
   constructor(path: string, options: Options) {
     this.path = path;
@@ -82,6 +90,7 @@ export class SwitchBotContext {
         // Earlier companions could grant observations alone. Stop that grant
         // until the owner explicitly shares again under the combined setting.
         if (saved.enabled && !saved.operations) this.save(stopped);
+        else if (saved.enabled && !saved.grant) this.save({...saved, grant: randomUUID()});
         else this.consent = saved;
       }
     } catch { this.storageAvailable = false; }
@@ -91,6 +100,7 @@ export class SwitchBotContext {
     this.controller = new AbortController();
     this.devices.clear();
     this.reads.clear();
+    this.boundDevices.clear();
     if (changeSettings) this.epoch = randomUUID();
     this.changes.emit();
   }
@@ -161,7 +171,9 @@ export class SwitchBotContext {
         if (this.consent.enabled) this.retireEvidence(this.consent);
         throw credentialsUnavailable();
       }
-      this.save({version: 1, enabled: true, owner, generation, operations});
+      const grant = this.consent.enabled && this.consent.owner === owner && this.consent.generation === generation
+        ? this.consent.grant : undefined;
+      this.save({version: 1, enabled: true, owner, generation, grant: grant ?? randomUUID(), operations});
     }
     return this.status(owner);
   }
@@ -201,23 +213,105 @@ export class SwitchBotContext {
     if (code === 'SWITCHBOT_ACCESS_OR_QUOTA') this.retireEvidence(lease);
     throw new ToolRejection(code.toLowerCase(), messages[code] ?? messages.SWITCHBOT_UNAVAILABLE);
   }
-  private registerReceipt(lease: Lease) {
+  private registerReceipt(lease: Lease, sourceGuard?: () => boolean) {
     this.check(lease);
+    if (sourceGuard && !sourceGuard()) throw stale();
     const id = randomUUID(), expires = this.now() + ttl;
-    this.reads.set(id, {owner: lease.owner, lease, expires});
+    this.reads.set(id, {owner: lease.owner, lease, expires, sourceGuard});
     while (this.reads.size > 1024) this.reads.delete(this.reads.keys().next().value!);
     return {tool: 'respond_to_context', arguments: {switchbot_read_ids: [id]}, expires_no_later_than: new Date(expires).toISOString()};
   }
   responseContext(id: string) {
     const read = this.reads.get(id);
-    if (!read || !this.current(read.lease) || read.expires <= this.now()) throw stale();
-    const guard = () => this.reads.has(id) && this.current(read.lease) && this.now() < read.expires;
-    return {owner: read.owner, guard, recallAllowed: () => this.current(read.lease)};
+    if (!read) throw stale();
+    const recallAllowed = () => this.current(read.lease) && (!read.sourceGuard || read.sourceGuard());
+    const guard = () => this.reads.has(id) && this.now() < read.expires && recallAllowed();
+    if (!guard()) throw stale();
+    return {owner: read.owner, guard, recallAllowed};
   }
   private deviceRef(id: string, lease: Lease) {
     const ref = this.devices.get(id);
-    if (!ref || ref.lease !== lease || ref.expires <= this.now()) throw stale();
+    if (!ref || ref.lease !== lease || ref.expires <= this.now() || (ref.sourceGuard && !ref.sourceGuard())) throw stale();
     return ref;
+  }
+  private describe(device: SwitchBotDevice, lease: Lease, sourceGuard?: () => boolean) {
+    const device_ref = randomUUID();
+    this.devices.set(device_ref, {owner:lease.owner, device, lease, expires:this.now()+ttl, sourceGuard});
+    while (this.devices.size > 4096) this.devices.delete(this.devices.keys().next().value!);
+    return {device_ref, name:device.name, type:device.type, kind:device.kind, readable:device.readable,
+      observable_fields:device.statusFields ?? [], status_note:device.statusNote, operations:device.operations};
+  }
+  /** Provider IDs never cross the public tool or companion boundary. A new box
+   * with the same name and an ID reused for another kind are different targets. */
+  private matching(inventory: readonly SwitchBotDevice[], expected: Pick<SwitchBotDevice,'id'|'kind'|'type'>) {
+    const matches = inventory.filter(row => row.id === expected.id);
+    if (matches.length !== 1 || matches[0].kind !== expected.kind || matches[0].type !== expected.type) throw stale();
+    return matches[0];
+  }
+  private async inventory(client: Provider, lease: Lease) {
+    const inventory = await client.list();
+    this.check(lease);
+    if (this.boundDevices.size) {
+      const byId = new Map<string, SwitchBotDevice | undefined>();
+      for (const device of inventory) byId.set(device.id, byId.has(device.id) ? undefined : device);
+      for (const [id,known] of this.boundDevices) {
+        const device = byId.get(id);
+        if (!device || device.kind !== known.kind || device.type !== known.type) this.boundDevices.delete(id);
+      }
+    }
+    return inventory;
+  }
+  private track(device: SwitchBotDevice) {
+    let current = this.boundDevices.get(device.id);
+    if (!current) {
+      current = {kind:device.kind,type:device.type};
+      this.boundDevices.set(device.id,current);
+      if (this.boundDevices.size > 4096) this.boundDevices.delete(this.boundDevices.keys().next().value!);
+    }
+    return () => this.boundDevices.get(device.id) === current;
+  }
+  bindingStatus(owner: string, target: SwitchBotBinding): 'active' | 'unavailable' | 'retired' {
+    this.maintain();
+    if (this.closed || !this.storageAvailable) return 'unavailable';
+    const lease = this.consent;
+    if (!lease.enabled || lease.owner !== owner || lease.generation !== target.accountGeneration || lease.grant !== target.grant)
+      return 'retired';
+    return this.current(lease) ? 'active' : 'unavailable';
+  }
+  /** An explicitly selected, current inventory reference is the sole way to
+   * establish the source binding retained by the owner's designation. */
+  async bindDesignation(owner: string, ref: string) {
+    const lease = this.lease();
+    if (lease.owner !== owner || !lease.grant) throw unavailable();
+    const selected = this.deviceRef(ref,lease);
+    try {
+      const client = await this.client(lease);
+      this.check(lease);
+      const device = this.matching(await this.inventory(client,lease),selected.device);
+      const stillPresent = this.track(device);
+      const guard = () => this.current(lease) && stillPresent() && this.devices.get(ref) === selected &&
+        this.now() < selected.expires && (!selected.sourceGuard || selected.sourceGuard());
+      if (!guard()) throw stale();
+      const binding: SwitchBotBinding = {accountGeneration:lease.generation,grant:lease.grant,
+        id:device.id,kind:device.kind,type:device.type};
+      return {binding,name:device.name,guard};
+    } catch (error) { this.providerError(error,lease); }
+  }
+  /** Rebind only inside this grant using current inventory. Neither the name
+   * nor an owner-provided room description serves as a provider identity. */
+  async resolveDesignation(owner: string, target: SwitchBotBinding, versionGuard: () => boolean) {
+    const lease = this.lease();
+    if (this.bindingStatus(owner,target) !== 'active' || !versionGuard()) throw stale();
+    try {
+      const client = await this.client(lease);
+      this.check(lease);
+      const device = this.matching(await this.inventory(client,lease),target);
+      this.check(lease);
+      if (!versionGuard()) throw stale();
+      const stillPresent = this.track(device);
+      const guard = () => stillPresent() && versionGuard();
+      return {...this.describe(device,lease,guard),response_context:this.registerReceipt(lease,guard)};
+    } catch (error) { this.providerError(error,lease); }
   }
   async read(raw: unknown) {
     const args = readArguments.safeParse(raw === undefined ? {} : raw);
@@ -229,22 +323,19 @@ export class SwitchBotContext {
       this.check(lease);
       if (ref && args.data.device_ref) {
         this.deviceRef(args.data.device_ref, lease);
-        if (!ref.device.readable) throw new ToolRejection('switchbot_status_unsupported', 'This device offers no readable state.');
-        const state = await client.status(ref.device);
+        const selected = ref.sourceGuard ? this.matching(await this.inventory(client,lease),ref.device) : ref.device;
         this.check(lease);
-        return {status: Object.keys(state).length ? 'available' : 'no_observations', source: 'SwitchBot', device_ref: args.data.device_ref, state, status_note: ref.device.statusNote,
-          retrieved_at: new Date(this.now()).toISOString(), response_context: this.registerReceipt(lease)};
+        this.deviceRef(args.data.device_ref,lease);
+        if (!selected.readable) throw new ToolRejection('switchbot_status_unsupported', 'This device offers no readable state.');
+        const state = await client.status(selected);
+        this.check(lease);
+        this.deviceRef(args.data.device_ref,lease);
+        return {status: Object.keys(state).length ? 'available' : 'no_observations', source: 'SwitchBot', device_ref: args.data.device_ref, state, status_note: selected.statusNote,
+          retrieved_at: new Date(this.now()).toISOString(), response_context: this.registerReceipt(lease,ref.sourceGuard)};
       }
-      const inventory = await client.list();
+      const inventory = await this.inventory(client,lease);
       this.check(lease);
-      const expires = this.now() + ttl;
-      const devices = inventory.map(device => {
-        const device_ref = randomUUID();
-        this.devices.set(device_ref, {owner: lease.owner, device, lease, expires});
-        return {device_ref, name: device.name, type: device.type, kind: device.kind, readable: device.readable,
-          observable_fields: device.statusFields ?? [], status_note: device.statusNote, operations: device.operations};
-      });
-      while (this.devices.size > 4096) this.devices.delete(this.devices.keys().next().value!);
+      const devices = inventory.map(device => this.describe(device,lease));
       return {status: 'available', source: 'SwitchBot', devices, operations_enabled: true,
         retrieved_at: new Date(this.now()).toISOString(), response_context: this.registerReceipt(lease)};
     } catch (error) { this.providerError(error, lease); }
@@ -276,18 +367,19 @@ export class SwitchBotContext {
     try {
       const client = await this.client(lease);
       this.check(lease);
-      const inventory = await client.list();
-      const currentDevice = inventory.find(item => item.id === device.id && item.kind === device.kind && item.type === device.type && item.name === device.name);
+      const inventory = await this.inventory(client,lease);
       this.check(lease);
-      this.deviceRef(ref, lease);
-      if (!currentDevice || !currentDevice.operations.some(op => op.command === command)) throw stale();
+      const reference = this.deviceRef(ref, lease);
+      const currentDevice = this.matching(inventory,device);
+      if ((!reference.sourceGuard && currentDevice.name !== device.name) ||
+          !currentDevice.operations.some(op => op.command === command)) throw stale();
       sent = true;
       await client.command(currentDevice, command, parameter, () => {
         this.check(lease);
         this.deviceRef(ref, lease);
       });
       this.check(lease);
-      return {status: 'accepted', physical_execution: 'unverified', response_context: this.registerReceipt(lease)};
+      return {status: 'accepted', physical_execution: 'unverified', response_context: this.registerReceipt(lease,reference.sourceGuard)};
     } catch (error) { this.providerError(error, lease, sent); }
   }
 }
