@@ -111,6 +111,9 @@ export class NoUtteranceSubscriptionError extends Error {
 
 export class Bridge {
   readonly changes = new ChangeSignal();
+  // These proofs come only from the current paired input path. A restored
+  // transcript can be read, but cannot authorize a new designation.
+  private readonly liveTurns = new Map<string,{paired:()=>boolean; replyTo?:string}>();
   readonly routing?: DeliveryRouting;
   private state: State;
   private path: string;
@@ -233,6 +236,29 @@ export class Bridge {
     const createdAt = Date.parse(item.createdAt), age = this.now() - createdAt;
     if (age >= 0 && age < 5 * 60_000) return {owner:item.device_owner, createdAt};
   }
+  authenticatedDesignationTurn(id:string) {
+    const question=this.currentDesignationQuestion(id,true);
+    const item=this.state.messages.find(row=>row.id===id);
+    if (!question || !item || this.closed || !this.liveTurns.get(id)?.paired()) return;
+    return {...question,text:item.text};
+  }
+
+  /** Dot interprets the words. The bridge establishes who said them, what
+   * reply was on screen and whether another turn has since intervened. */
+  matchesDesignationReply(input:{owner:string;questionId:string;offer:string;answerId:string;answerText:string}) {
+    const {owner,questionId,offer,answerId,answerText}=input;
+    const answer=this.authenticatedDesignationTurn(answerId);
+    const origin=this.authenticatedDesignationTurn(questionId);
+    if (answer?.owner!==owner || origin?.owner!==owner || answer.text!==answerText || !answerText.trim()) return false;
+    const turns=this.state.messages.filter(q=>q.device_owner===owner && q.recipient===this.deliveryRecipient());
+    if (turns.at(-1)?.id!==answerId || turns.at(-2)?.id!==questionId) return false;
+    const parent=this.liveTurns.get(answerId)?.replyTo;
+    const original=turns.at(-2)!;
+    if (parent===questionId) return original.reply===offer && !this.historical(original);
+    const followup=this.state.outbound.find(row=>'dot:'+row.message_id===parent && row.utterance_id===questionId && row.device_owner===owner);
+    return !!followup && followup.text===offer && !this.historical(followup);
+  }
+
   recentQuestion(receivedAt?: string) {
     this.refreshErasures();
     const recipient = this.deliveryRecipient(), routing = this.routing;
@@ -633,13 +659,14 @@ export class Bridge {
       return {};
     });
   }
-  async submit(input: unknown, deviceOwner?: string, { terminalSendFailure = false } = {}) {
+  async submit(input: unknown, deviceOwner?: string, { terminalSendFailure = false, paired }: {terminalSendFailure?:boolean; paired?:()=>boolean} = {}) {
     // Previously an utterance queued behind an in-flight subscription. Keep that
     // outcome when nothing is subscribed yet; with an active subscription, never wait.
     if (!this.active() && this.subscribing.size) await Promise.allSettled([...this.subscribing]);
     return this.serial(async () => {
       this.expirePhotos();
-      const { text, id, photos } = z.object({ text: z.string().trim().max(4000), id: z.string().uuid(), photos: photosSchema.optional() })
+      const { text, id, photos, reply_to } = z.object({ text: z.string().trim().max(4000), id: z.string().uuid(), photos: photosSchema.optional(),
+        reply_to:z.string().max(40).optional() })
         .strict().refine(value => !!value.text || !!value.photos?.length).parse(input);
       this.refreshErasures();
       if(this.erasures.owner('question',id)) throw new BridgeResponseError('utterance_unknown');
@@ -660,6 +687,11 @@ export class Bridge {
         ...(photoDigests.length ? { photos, photoDigests } : {}) };
       this.latency.mark(id, 'utterance_created');
       this.save({ ...this.state, messages: [...retained, message] });
+      if (paired?.() && deviceOwner) {
+        const liveIds=new Set(this.state.messages.map(row=>row.id));
+        for(const key of this.liveTurns.keys()) if(!liveIds.has(key)) this.liveTurns.delete(key);
+        this.liveTurns.set(id,{paired,replyTo:reply_to});
+      }
       const event = { eventId: `evt_${id}`, name: 'utterance.created', timestamp: message.createdAt,
         // Keep the event schema compatible; photos travel only through the authenticated tool.
         data: { session_id: SESSION, utterance_id: id, text: photoDigests.length ? `${text}${text ? '\n\n' : ''}[${photoDigests.length} photo(s) attached. Read get_pending_utterances to view the images.]` : text }, cursor: null };

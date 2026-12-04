@@ -465,7 +465,7 @@ export function bridgeServer(bridge: Bridge, tokens: { mcp: string; device: stri
       if (request.url === '/api/timings' && request.method === 'POST') { bridge.latency.client(await body(request)); send(204); return; }
       if (request.url === '/api/utterances' && request.method === 'POST') {
         const message = await bridge.submit(await body(request, PHOTO_REQUEST_BYTES), historyOwner,
-          { terminalSendFailure: acceptsTerminalSendFailure(request.headers.accept) });
+          { terminalSendFailure: acceptsTerminalSendFailure(request.headers.accept), paired });
         send(200, viewConversationRow(message, paired()));
         return;
       }
