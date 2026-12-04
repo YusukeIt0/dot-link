@@ -2,6 +2,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {decisionFactorTool} from '../context-guidance.ts';
 import {ChangeSignal} from '../changes.ts';
+import {composeDesignationOffer} from '../relationships/designation-offer.ts';
 import {ToolRejection} from '../tool-response.ts';
 import type {HomeDesignations} from './designations.ts';
 import {operationPurpose, type SwitchBotOperationIntent} from './tools.ts';
@@ -18,7 +19,7 @@ interface Conversation {
 }
 const uuid=z.uuid(), short=z.string().trim().min(1).max(120);
 const speech=z.string().min(1).max(8000), offer=z.string().trim().min(1).max(500);
-const common={utterance_id:uuid,instruction_text:speech,intent:z.enum(['explicit_instruction','ask','paired_fallback']),offer:offer.optional()};
+const common={utterance_id:uuid,instruction_text:speech,intent:z.enum(['explicit_instruction','ask','paired_fallback']),offer:offer.optional(),answer_text:z.string().trim().min(1).max(4000).optional()};
 const fields={room:short,description:z.string().trim().min(1).max(500),device_ref:uuid};
 const proposal=z.discriminatedUnion('action',[
   z.object({...common,action:z.literal('save'),...fields}).strict(),
@@ -44,8 +45,8 @@ export const savedHomeDevicesTool=decisionFactorTool({
 });
 export const proposeHomeDesignationTool={
   name:'propose_home_designation',
-  description:'Use only for a current authenticated paired owner turn. Save, correct or forget an ongoing Home device assignment immediately only for a clear self-contained instruction to do exactly that; include the verbatim instruction_text and use explicit_instruction. For one-time use, do not save. When the future assignment is unclear, select ask with a short natural offer. Make the room, device and future use or removal clear in the exchange. Resolve an unclear target before preparing a change. Ask that exact offer as the next reply. Select paired_fallback only when an authenticated paired turn genuinely needs a separate one-tap companion confirmation. Do not send an ordinary offer or a declined offer to the companion. A bare yes belongs to respond_to_home_designation after that offer. A suggestion or assignment never authorizes a device command.',
-  inputSchema:{type:'object',properties:{utterance_id:reference,instruction_text:string,intent:{enum:['explicit_instruction','ask','paired_fallback']},offer:string,
+  description:'Use only for a current authenticated paired owner turn. Save, correct or forget an ongoing Home device assignment immediately only for a clear self-contained instruction to do exactly that; include the verbatim instruction_text and use explicit_instruction. For one-time use, do not save. When the future assignment is unclear, select ask with a short natural offer. Make the room, device and future use or removal clear in the exchange. Resolve an unclear target before preparing a change. To include an answer before that question, pass it in answer_text. Send the complete returned offer unchanged with the usual responder, including the source receipts when needed. Select paired_fallback only when an authenticated paired turn genuinely needs a separate one-tap companion confirmation. Do not send an ordinary offer or a declined offer to the companion. A bare yes belongs to respond_to_home_designation after that offer. A suggestion or assignment never authorizes a device command.',
+  inputSchema:{type:'object',properties:{utterance_id:reference,instruction_text:string,intent:{enum:['explicit_instruction','ask','paired_fallback']},offer:string,answer_text:{type:'string',minLength:1,maxLength:4000},
     action:{enum:['save','correct','forget']},room:string,description:string,device_ref:reference,designation_ref:reference},
     required:['utterance_id','instruction_text','intent','action'],additionalProperties:false},
   annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:true,openWorldHint:false},
@@ -111,7 +112,7 @@ export class HomeDesignationConversation {
 
   async propose(raw:unknown) {
     const p=proposal.safeParse(raw); if(!p.success) throw invalid();
-    const {utterance_id,instruction_text,intent,offer,...command}=p.data;
+    const {utterance_id,instruction_text,intent,offer:question,answer_text,...command}=p.data;
     const latest=intent==='explicit_instruction';
     const turn=this.bridge.authenticatedDesignationTurn(utterance_id,true);
     if(!turn || turn.text!==instruction_text || this.now()<turn.createdAt || this.now()>=turn.createdAt+ttl) throw denied();
@@ -122,7 +123,9 @@ export class HomeDesignationConversation {
     const instruction={id:utterance_id,owner:turn.owner,createdAt:turn.createdAt,current};
     this.prune();
     if(this.declined.has(utterance_id) || this.answered.has(utterance_id)) throw denied();
-    if((intent==='ask' && !offer) || (latest && offer)) throw invalid();
+    if((intent!=='ask' && answer_text!==undefined) || (latest && question)) throw invalid();
+    const offer=intent==='ask' && question ? composeDesignationOffer(question,answer_text) : question;
+    if(intent==='ask' && !offer) throw invalid();
     if(latest && this.bridge.answersDesignationOffer(utterance_id)) throw denied();
     if(!this.bridge.claimDesignationDraft(utterance_id,'home',p.data,intent==='ask'?offer:undefined)) throw denied();
     if(intent==='ask' || intent==='paired_fallback') {

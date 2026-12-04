@@ -231,7 +231,7 @@ answer. A sensor reading cannot establish who is in the room.
 For a clear ongoing assignment, correction or forget request in the current
 authenticated typed or spoken turn, use `propose_home_designation` with the
 owner's original words. If future use is unclear, prepare a short confirmation,
-deliver the returned offer in the conversation, and use
+put any answer preceding the question in `answer_text`, send the returned offer unchanged through the appropriate responder, and use
 `respond_to_home_designation` with the actual next answer. A one-off use
 needs no proposal. Only an explicit fallback in the authenticated companion
 conversation can present a separate confirmation. A declined designation
