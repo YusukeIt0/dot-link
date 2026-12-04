@@ -474,12 +474,18 @@ test('an explicit paired designation or correction is complete in the same conve
 test('the next natural reply accepts only the offer actually delivered to that paired participant',async t=>{
   const f=await fixture(t);
   const offer='次も南口で待ち合わせにする？', yes='うん、次もここで';
-  for(const scenario of ['other owner','different displayed answer','old conversation','another topic','declined','accepted'] as const){
+  for(const scenario of ['other owner','different displayed answer','quoted previous offer','two questions','never displayed','old conversation','another topic','declined','accepted'] as const){
     const original=await f.question('今日は南口から行くよ');
     const proposed=await f.tool('propose_place_association',{utterance_id:original,label:'展示の集合口',description:'南口',target,intent:{kind:'offer',text:offer}});
     assert.equal(proposed.status,'ask_in_conversation');
     assert.deepEqual((await f.current()).proposals,[]);
-    await f.whileAvailable(()=>f.tool('reply_to_g2',{utterance_id:original,text:scenario==='different displayed answer'?'お茶を飲む？':offer}));
+    const alternatives={
+      'different displayed answer':'お茶を飲む？',
+      'quoted previous offer':'昨日の質問を引用します。\n'+offer,
+      'two questions':'次は北口にする？\n'+offer,
+    };
+    const displayed=scenario in alternatives?alternatives[scenario as keyof typeof alternatives]:offer;
+    if(scenario!=='never displayed') await f.whileAvailable(()=>f.tool('reply_to_g2',{utterance_id:original,text:displayed}));
     if(scenario==='old conversation'){
       await f.restart();
       await f.phone('/api/messages');
@@ -499,6 +505,62 @@ test('the next natural reply accepts only the offer actually delivered to that p
       assert.equal((await f.current()).entries.length,1);
     }
   }
+});
+
+test('the complete prepared weather answer and final place question can be accepted in a reply or a source-guarded follow-up',async t=>{
+  const answerText='今日は南口なら26℃。', question='次も南口にする？', purpose='展示会の入口';
+  for(const route of ['first reply','guarded follow-up'] as const) await t.test(route,async t=>{
+    const f=await fixture(t);
+    if(route==='guarded follow-up'){
+      await f.propose(await f.question('Remember the meeting entrance.'));
+      await f.confirm('save');
+    }
+    for(const delivery of ['changed temperature','another final question','exact offer'] as const){
+      const origin=await f.question('今日は南口から行くよ');
+      const proposed=await f.tool('propose_place_association',{utterance_id:origin,label:purpose,description:'南口',target,
+        intent:{kind:'offer',text:question,answer_text:answerText}});
+      assert.equal(proposed.status,'ask_in_conversation');
+      assert.equal(proposed.offer,answerText+'\n'+question);
+      const text=delivery==='changed temperature'?proposed.offer.replace('26℃','32℃'):
+        delivery==='another final question'?proposed.offer+'\n北口も調べる？':proposed.offer;
+      let replyTo:string=origin;
+      if(route==='first reply'){
+        await f.whileAvailable(()=>f.tool('reply_to_g2',{utterance_id:origin,text}));
+      }else{
+        await f.whileAvailable(()=>f.tool('reply_to_g2',{utterance_id:origin,text:'展示会への道順を確認したよ。'}));
+        const evidence=(await f.lookup()).matches[0].response_context.arguments;
+        assert.equal((await f.whileDelivering({...evidence,utterance_id:origin,disposition:'announce',text})).stored_for_g2,true);
+        const rows:TranscriptRow[]=(await f.phone('/api/messages')).value;
+        const followup=rows.find(row=>row.utterance_id===origin && row.reply===text);
+        assert.ok(followup);
+        replyTo=followup.id;
+      }
+      const id=randomUUID(),reply='うん、次もここで';
+      assert.equal((await f.phone('/api/utterances',{id,text:reply,reply_to:replyTo})).code,200);
+      const result=await f.tool('resolve_place_reply',{proposal:proposed.proposal,utterance_id:id,reply,choice:'accept'});
+      assert.equal(result.status,delivery==='exact offer'?'saved':'conversation_only',delivery);
+      const saved=(await f.current()).entries.filter((entry:{label:string})=>entry.label===purpose);
+      assert.equal(saved.length,delivery==='exact offer'?1:0,delivery);
+    }
+  });
+});
+
+test('a second question or a quoted question cannot prepare a compound place confirmation',async t=>{
+  const f=await fixture(t);
+  for(const [answerText,question] of [
+    ['北口の予報も調べる？','次も南口にする？'],
+    ['前回の質問は「','次も南口にする？'],
+    ['今日は南口なら26℃。','次も北口？ それとも南口？'],
+    ['今日は南口なら26℃。','「次も南口にする？」'],
+  ]){
+    const origin=await f.question('今日は南口から行くよ');
+    const proposed=await f.tool('propose_place_association',{utterance_id:origin,label,description,target,
+      intent:{kind:'offer',text:question,answer_text:answerText}});
+    assert.notEqual(proposed.status,'ask_in_conversation',question);
+    assert.equal(proposed.proposal,undefined);
+  }
+  assert.deepEqual((await f.current()).entries,[]);
+  assert.deepEqual((await f.current()).proposals,[]);
 });
 
 test('an unidentified host chat or reopening an old turn cannot persist an association',async t=>{

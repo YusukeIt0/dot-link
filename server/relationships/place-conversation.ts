@@ -3,13 +3,14 @@ import {z} from 'zod';
 import type {Bridge} from '../bridge.ts';
 import {ChangeSignal} from '../changes.ts';
 import {ToolRejection} from '../tool-response.ts';
+import {composeDesignationOffer} from './designation-offer.ts';
 import type {PlaceAssociations} from './place-associations.ts';
 
 const uuid=z.uuid();
 const words=z.string().trim().min(1).max(4000);
 const common={operation:z.enum(['save','correct','alongside','forget']).default('save'), designation_ref:uuid.optional()};
 const intent=z.discriminatedUnion('kind',[
-  z.object({kind:z.literal('offer'),text:words,...common}).strict(),
+  z.object({kind:z.literal('offer'),text:words,answer_text:words.optional(),...common}).strict(),
   z.object({kind:z.literal('instruction'),text:words,purpose_words:words.optional(),target_words:words.optional(),...common}).strict(),
 ]);
 const answer=z.object({proposal:uuid,utterance_id:uuid,reply:words,
@@ -19,6 +20,7 @@ const conversationOnly={status:'conversation_only'} as const;
 
 export const placeIntentSchema={type:'object',properties:{
   kind:{enum:['offer','instruction']},text:{type:'string',minLength:1,maxLength:4000},
+  answer_text:{type:'string',maxLength:4000,description:'Optional declarative answer to deliver before this one confirmation question in the same reply. Use the returned complete offer verbatim with the appropriate responder.'},
   purpose_words:{type:'string',description:'Words identifying the purpose in a standalone instruction, when its display label is paraphrased.'},
   target_words:{type:'string',description:'Words identifying the chosen target in that instruction, when its display description is paraphrased.'},
   operation:{enum:['save','correct','alongside','forget']},designation_ref:{type:'string',format:'uuid'}},
@@ -99,6 +101,8 @@ export class PlaceConversation {
     const origin=envelope.utterance_id, turn=this.bridge.authenticatedDesignationTurn(origin,true);
     if(!turn || !this.bridge.currentDesignationQuestion(origin)) return conversationOnly;
     if(requested.kind==='instruction' && this.bridge.answersDesignationOffer(origin)) throw rejected();
+    const displayed=requested.kind==='offer'?composeDesignationOffer(requested.text,requested.answer_text):requested.text;
+    if(displayed===undefined) return conversationOnly;
     const expiresAt=turn.createdAt+300_000;
     const current=()=>this.bridge.authenticatedDesignationTurn(origin,requested.kind==='instruction')?.owner===turn.owner && this.now()<expiresAt;
     const draft={fields:requested.operation==='forget'?{utterance_id:origin}:this.places.parseSuggestion(fields),intent:requested};
@@ -118,10 +122,10 @@ export class PlaceConversation {
           if(purpose===target || !turn.text.includes(purpose) || !turn.text.includes(target)) return conversationOnly;
         }
       }
-      if(!this.bridge.claimDesignationDraft(origin,'place',draft,requested.kind==='offer'?requested.text:undefined)) throw rejected();
+      if(!this.bridge.claimDesignationDraft(origin,'place',draft,requested.kind==='offer'?displayed:undefined)) throw rejected();
       const card=requested.operation==='forget'?{id:randomUUID(),expiresAt}:await this.places.prepareForConversation(fields);
       if(!current() || previous && !previous.current()) throw rejected();
-      const p:Prepared={id:card.id,owner:turn.owner,origin,offer:requested.text,expiresAt:card.expiresAt,
+      const p:Prepared={id:card.id,owner:turn.owner,origin,offer:displayed,expiresAt:card.expiresAt,
         action:requested.operation,previous};
       this.offers.set(p.id,p);
       this.expire();
