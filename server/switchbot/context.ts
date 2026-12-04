@@ -234,6 +234,14 @@ export class SwitchBotContext {
     if (!ref || ref.lease !== lease || ref.expires <= this.now() || (ref.sourceGuard && !ref.sourceGuard())) throw stale();
     return ref;
   }
+  /** Discovery validates a reference the caller already holds without querying the provider. */
+  selectableDevice(id: string, source: 'inventory'|'designation', evidence: 'state'|'operations') {
+    try {
+      const selected = this.deviceRef(id, this.lease());
+      if ((source === 'designation') !== Boolean(selected.sourceGuard)) return false;
+      return evidence === 'state' ? selected.device.readable : selected.device.operations.length > 0;
+    } catch { return false; }
+  }
   private describe(device: SwitchBotDevice, lease: Lease, sourceGuard?: () => boolean) {
     const device_ref = randomUUID();
     this.devices.set(device_ref, {owner:lease.owner, device, lease, expires:this.now()+ttl, sourceGuard});

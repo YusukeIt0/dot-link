@@ -165,3 +165,19 @@ test('a superseded explicit instruction cannot overwrite a subsequent owner turn
   const current=(await f.lookup('Study')).matches[0];
   assert.equal((await f.source.read({device_ref:current.device!.device_ref})).state?.temperature,21);
 });
+
+test('a fallback hides while the store is unavailable and an old screen cannot save after another write', async t => {
+  const f=await fixture(t);
+  const card=await f.chat.propose({...f.utter('Let me confirm the study meter.'),...f.save(0,'Study'),intent:'paired_fallback'});
+  assert.ok('proposal' in card && 'revision' in card);
+  const locked=t.mock.method(f.store,'view',()=>{throw Error('fixture store unavailable');});
+  assert.deepEqual(f.chat.fallback(alice),[]);
+  locked.mock.restore();
+  assert.equal(f.chat.fallback(alice).length,1);
+  const peer=await f.source.bindDesignation(alice,f.refs[1]);
+  await f.store.change(alice,card.revision,{action:'save',label:'Garden',description:'Other confirmed room',
+    target:{device:peer.binding,name:peer.name}});
+  assert.deepEqual(f.chat.fallback(alice),[]);
+  await assert.rejects(f.chat.fallbackChoice(alice,{action:'confirm',proposal:card.proposal,revision:card.revision},()=>true));
+  assert.deepEqual((await f.store.state(alice)).entries.map(entry=>entry.label),['Garden']);
+});

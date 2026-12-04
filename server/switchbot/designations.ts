@@ -113,7 +113,7 @@ export class HomeDesignations {
     const command=parsed.data, signature=JSON.stringify(command);
     for(const [id,item] of this.proposals) {
       if(item.owner===owner && item.instruction.id===instruction.id && item.signature===signature && item.revision===state.revision &&
-          this.now()<item.expiresAt && item.sourceGuard() && item.instruction.current()) return this.review(id,item);
+          this.now()<item.expiresAt && item.sourceGuard() && item.instruction.current()) return this.review(id,item,state.entries);
     }
     if(instruction.createdAt <= state.forgotAt || !instruction.current()) throw denied();
     const previous=command.action==='save' ? undefined : this.selectedEntry(owner,command.designation_ref,state.entries);
@@ -134,25 +134,32 @@ export class HomeDesignations {
       rooms.push(normalized(change.label)); deviceIds.push(change.target.device.id);
     }
     const item:Proposal={owner,instruction,revision:state.revision,signature,expiresAt:instruction.createdAt+ttl,change,sourceGuard,rooms,deviceIds};
+    const latest=this.store.view(owner);
+    if(latest.revision!==state.revision) throw denied();
     const id=this.remember(this.proposals,item,24);
-    return this.review(id,item);
+    return this.review(id,item,latest.entries);
   }
 
-  private review(id:string,p:Proposal) {
+  private review(id:string,p:Proposal,entries:readonly Entry[]) {
     const change=p.change;
-    const existing=change.action==='save'?undefined:this.store.entries(p.owner).find(e=>e.id===change.id && e.version===change.version);
+    const existing=change.action==='save'?undefined:entries.find(e=>e.id===change.id && e.version===change.version);
     const next=p.change.action==='save'||p.change.action==='correct'?p.change:undefined;
     return {proposal:id,revision:p.revision,status:'awaiting_owner_confirmation',action:p.change.action,expiresAt:p.expiresAt,
       ...(existing?{previous:{room:existing.label,description:existing.description,name:existing.target.name}}:{}),
       ...(next?{proposed:{room:next.label,description:next.description,name:next.target.name}}:{})};
   }
   pending(owner:string) {
-    const pending=[];
-    for(const [id,item] of this.proposals) {
-      if(item.owner!==owner) continue;
-      if(this.now()>=item.expiresAt || !item.instruction.current() || !item.sourceGuard()) { this.proposals.delete(id);continue; }
-      pending.push(this.review(id,item));
-    }
+    const pending:ReturnType<HomeDesignations['review']>[]=[];
+    try {
+      const current=this.store.view(owner);
+      for(const [id,item] of this.proposals) {
+        if(item.owner!==owner) continue;
+        if(item.revision!==current.revision || this.now()>=item.expiresAt || !item.instruction.current() || !item.sourceGuard()) {
+          this.proposals.delete(id); continue;
+        }
+        pending.push(this.review(id,item,current.entries));
+      }
+    } catch { return []; } // A locked optional source cannot interrupt ordinary updates.
     return pending;
   }
 
@@ -170,9 +177,12 @@ export class HomeDesignations {
       if(other.owner!==owner || other.revision!==p.revision) continue;
       const unrelated=!other.rooms.some(room=>p.rooms.includes(room)) &&
         (p.change.action!=='forget' || !other.deviceIds.some(device=>p.deviceIds.includes(device)));
-      if(unrelated && other.expiresAt>this.now() && other.instruction.current() && other.sourceGuard())
-        other.revision=result.revision;
-      else this.proposals.delete(id);
+      try {
+        if(unrelated && other.expiresAt>this.now() && other.instruction.current() && other.sourceGuard()) {
+          other.revision=result.revision; continue;
+        }
+      } catch { /* Losing a different proposal never changes this committed outcome. */ }
+      this.proposals.delete(id);
     }
     return {status:p.change.action==='forget'?'forgotten':p.change.action==='correct'?'corrected':'saved',revision:result.revision};
   }

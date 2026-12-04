@@ -410,3 +410,26 @@ test('a changed instruction stops only the bound command before its network disp
   await assert.rejects(operation,{reason:'switchbot_operation_intent_unavailable'});
   assert.equal(posted,0);
 });
+
+test('local discovery distinguishes the issuing reader, available evidence, expiry and current designation version', async t => {
+  const f=fixture(t);
+  await f.control(true,true);
+  const devices=(await f.catalog()).devices!;
+  let current=true;
+  const bound=await f.context.bindDesignation(owner,devices[1].device_ref);
+  const selected=await f.context.resolveDesignation(owner,bound.binding,()=>current);
+  f.provider.list=async()=>assert.fail('Discovery fetched inventory');
+  f.provider.status=async()=>assert.fail('Discovery fetched a status');
+  const selectable=f.context.selectableDevice.bind(f.context);
+  assert.equal(selectable(devices[0].device_ref,'inventory','state'),true);
+  assert.equal(selectable(devices[0].device_ref,'inventory','operations'),false);
+  assert.equal(selectable(devices[1].device_ref,'designation','operations'),false);
+  assert.equal(selectable(selected.device_ref,'inventory','state'),false);
+  assert.equal(selectable(selected.device_ref,'designation','operations'),true);
+  current=false;
+  assert.equal(selectable(selected.device_ref,'designation','operations'),false);
+  f.advance();
+  assert.equal(selectable(devices[1].device_ref,'inventory','operations'),false);
+  f.expired();
+  assert.equal(selectable(selected.device_ref,'designation','state'),false);
+});
