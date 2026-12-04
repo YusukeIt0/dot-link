@@ -118,6 +118,8 @@ export function bindPlaceAssociationPanel(document: Document, confirm: (text:str
   const description = element<HTMLInputElement>('place-description');
   const button = (id: string) => element<HTMLButtonElement>('place-' + id);
   const settings = new PlaceAssociationSettings(request, render);
+  let legacy = false;
+  const renderIntro = () => { element('place-intro').textContent = t(legacy ? 'even.places_legacy_intro' : 'even.places_intro'); };
   let rendered: PlaceList | undefined;
   let editing: Proposal | undefined;
   let expiryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -137,6 +139,7 @@ export function bindPlaceAssociationPanel(document: Document, confirm: (text:str
   }
 
   function render() {
+    renderIntro();
     const {list, pending, notice, supported} = settings.status();
     const changed = list !== rendered;
     rendered = list;
@@ -216,5 +219,10 @@ export function bindPlaceAssociationPanel(document: Document, confirm: (text:str
   proposalSelect.onchange = entrySelect.onchange = render;
   button('refresh').onclick = () => { void settings.refresh(); };
   render();
-  return {receive: (target: string | undefined) => settings.receive(target), render};
+  return {receive(target: string | undefined, conversationAvailable = false) {
+    const previous = legacy;
+    legacy = !!target && !conversationAvailable;
+    if (legacy !== previous) renderIntro();
+    return settings.receive(target);
+  }, render};
 }

@@ -76,7 +76,7 @@ function fixture(read: (route: string, args: unknown) => ReturnType<typeof sampl
   const weather = {read: async (args: unknown) => forecast(args)} as unknown as WeatherContext;
   const archives = {reader: (source: string) => selected('archived ' + source)} as unknown as EnvironmentHistory;
   const invoke = (method: string, params?: unknown) => rpc(bridge, {jsonrpc: '2.0', id: 1, method, params},
-    notifications, locations, history, weather, undefined, health, archives, switchbot, undefined, places, home) as Promise<any>;
+    notifications, locations, history, weather, undefined, health, archives, switchbot, undefined, places, undefined, home) as Promise<any>;
   return {invoke, call: (name: string, args: unknown = query) => invoke('tools/call', {name, arguments: args}), guards, unread};
 }
 

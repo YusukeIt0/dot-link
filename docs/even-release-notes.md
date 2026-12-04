@@ -10,7 +10,7 @@ Even Hub accepts at most 500 characters of change notes, including the review no
 
 - Delete a selected conversation from your Mac in the paired companion. Saved places and your ChatGPT conversation are managed separately.
 
-- Added **Places for Dot** to review, correct or forget a place you asked Dot to remember on a compatible Mac.
+- Tell Dot which place to use next time, change it, or ask Dot to forget it. On a compatible Mac, a reply in the paired conversation can complete the change. Saved places are also available in **Saved places**.
 
 Dot Link’s own code and documentation move to Apache License 2.0. The companion includes the project license and attribution alongside third-party notices. Earlier MIT versions keep their original permissions.
 

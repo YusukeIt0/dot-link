@@ -3,7 +3,7 @@ import type { ApprovalCard } from './designation-approval.ts';
 
 type Description = {label: string; description: string; detail: string};
 type Approval = Description & {
-  id: string; revision: string; action: 'save' | 'correct' | 'alongside';
+  id: string; revision: string; action: 'save' | 'correct' | 'alongside' | 'forget';
   kind: 'point' | 'plan' | 'place'; expiresAt: number; previous?: Description;
 };
 
@@ -19,13 +19,25 @@ function approval(value: unknown, now: number): Approval | undefined {
   if (typeof item.id !== 'string' || !item.id || typeof item.revision !== 'string' || !item.revision ||
       typeof item.expiresAt !== 'number' || !Number.isFinite(item.expiresAt) || item.expiresAt <= now ||
       !['point', 'plan', 'place'].includes(item.kind ?? '')) return;
-  if (item.action === 'save' ? item.previous !== undefined :
-      !['correct', 'alongside'].includes(item.action ?? '') || !described(item.previous)) return;
+  switch (item.action) {
+    case 'save':
+      if (item.previous !== undefined) return;
+      break;
+    case 'correct':
+    case 'alongside':
+      if (!described(item.previous)) return;
+      break;
+    case 'forget':
+      if (item.previous !== undefined && (!described(item.previous) || item.previous.label !== item.label ||
+          item.previous.description !== item.description || item.previous.detail !== item.detail)) return;
+      break;
+    default: return;
+  }
   return item as Approval;
 }
 
-const prompt = {save: 'even.places_confirm_save', correct: 'even.places_confirm_correct', alongside: 'even.places_confirm_alongside'} as const;
-const positive = {save: 'even.places_save', correct: 'even.places_correct', alongside: 'even.places_alongside'} as const;
+const prompt = {save: 'even.places_confirm_save', correct: 'even.places_confirm_correct', alongside: 'even.places_confirm_alongside', forget: 'even.places_confirm_forget'} as const;
+const positive = {save: 'even.places_save', correct: 'even.places_correct', alongside: 'even.places_alongside', forget: 'even.places_forget'} as const;
 const retention = {point: 'even.places_point', plan: 'even.places_plan', place: 'even.places_reference'} as const;
 const describe = (item: Description) => [item.label, item.description, item.detail].filter(Boolean).join(' · ');
 
@@ -35,5 +47,5 @@ export function placeApprovalCard(value: unknown): ApprovalCard | undefined {
   return {id: item.id, revision: item.revision, expiresAt: item.expiresAt, source: 'place',
     prompt: () => message(prompt[item.action], getLanguage(), {
       place: describe(item), current: item.previous ? describe(item.previous) : '',
-    }), scope: () => t(retention[item.kind]), positive: () => t(positive[item.action])};
+    }), scope: () => t(item.action === 'forget' ? 'even.places_erasure' : retention[item.kind]), positive: () => t(positive[item.action])};
 }

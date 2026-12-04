@@ -603,7 +603,7 @@ function receiveUpdate(snapshot: Snapshot, initial = false, resumed = false): vo
   archiveSettings.receive(target, supportedHistory);
   conversationDeleteSupported = snapshot.status.conversationDeleteProtocol === 1 && !!session.credentials;
   const pairedPlaces = snapshot.status.placeAssociationProtocol === 1 ? pairedPlaceTarget() : undefined;
-  places.receive(pairedPlaces);
+  places.receive(pairedPlaces, snapshot.status.placeConversationProtocol === 1);
   const pendingPlace = pairedPlaces ? placeApprovalCard(snapshot.placeApproval) : undefined;
   const pendingHome = snapshot.status.homeConversationProtocol === 1 ? homeApprovalCard(snapshot.homeApproval) : undefined;
   // Both sources start the same five-minute window at the owner's turn.

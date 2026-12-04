@@ -91,3 +91,24 @@ test('a lost acknowledgement refreshes the source and retries only after a fresh
   await f.get('-dismiss').onclick!();
   assert.equal(requests, 2); assert.equal(f.get('').hidden, true);
 });
+
+test('forgetting names only the current target, leaves the conversation readable and takes one explicit choice', async t => {
+  setLanguage('en');
+  const requests: ApprovalChoice[] = [];
+  const f = fixture(async (_owner, choice) => { requests.push(choice); });
+  t.after(() => f.receive());
+  const card = {...suggestion(), action: 'forget', id: 'retired-place'};
+  for (const incomplete of [{...card, detail: ''}, {...card, label: ' '}, {...card, previous: saved}, {...card, expiresAt: 1}]) {
+    f.receive('first', incomplete); assert.equal(f.get('').hidden, true);
+  }
+  f.receive('first', card);
+  assert.match(f.get('-prompt').textContent!, /Forget.*Morning meeting.*<South gate>/s);
+  assert.match(f.get('-scope').textContent!, /Past conversations remain viewable/);
+  assert.match(f.get('-accept').textContent!, /Forget/);
+  const stale = f.get('-accept').onclick!;
+  f.receive('first', {...card, revision: 'current'});
+  await stale(); assert.deepEqual(requests, []);
+  await f.get('-accept').onclick!();
+  assert.deepEqual(requests, [{source: 'place', action: 'approve', proposal: card.id, revision: 'current'}]);
+  f.receive('first', card); assert.equal(f.get('').hidden, true);
+});
