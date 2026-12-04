@@ -33,6 +33,17 @@ async function inspect(directory) {
   }
 }
 await inspect(root);
+for (const [path, source] of [
+  ['Dot-Link-LICENSE.txt', 'LICENSE'],
+  ['Dot-Link-NOTICE.txt', 'NOTICE'],
+  ['Dot-Link-legacy-MIT.txt', 'distribution/licenses/Dot-Link-legacy-MIT.txt'],
+  ['THIRD_PARTY_NOTICES.txt', 'public/THIRD_PARTY_NOTICES.txt'],
+]) {
+  const expected = createHash('sha256').update(await readFile(source)).digest('hex');
+  if (!files.some(file => file.path === path && file.sha256 === expected)) {
+    throw new Error(`Missing or stale license text in companion: ${path}`);
+  }
+}
 if (!files.some(file => file.path === manifest.entrypoint)) throw new Error('Missing entrypoint');
 await mkdir('.runtime/release', {recursive:true,mode:0o700});
 const output = resolve(`.runtime/release/dot-link-${manifest.version}${release ? '' : '-beta'}.ehpk`);

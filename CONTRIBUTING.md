@@ -21,3 +21,7 @@ Changes to `main` go through a PR with the existing `test` check passing and
 the branch up to date. Force pushes and deletion of `main` are disabled,
 including for administrators. A separate approving reviewer is not required;
 dotsweeper review is not a required merge check.
+
+## Licensing contributions
+
+For contributions intentionally submitted for inclusion after the Apache-2.0 transition, Section 5 of the [Apache License](LICENSE) applies unless you explicitly state otherwise. Submit only material you have authority to contribute and identify third-party material and its terms. Earlier submissions retain the terms under which they were made.

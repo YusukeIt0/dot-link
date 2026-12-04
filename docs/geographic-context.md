@@ -236,7 +236,7 @@ automated tests and does not accept an arbitrary live phone coordinate. Other
 examples are `bangkok`, `tokyo`, `yosemite`, `berlin`, `nairobi` and `amazon`.
 Attribution and data licensing follow [Overture's theme-specific source
 requirements](https://docs.overturemaps.org/attribution/); cached data is separate
-from Dot Link's MIT-licensed code.
+from Dot Link's own source code.
 
 ## Model-case validation
 

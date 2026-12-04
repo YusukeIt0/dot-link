@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 const doc = readFileSync('docs/dependencies.md', 'utf8');
@@ -21,9 +22,28 @@ test('bundled runtime versions in the third-party table match their pins', () =>
 });
 
 test('npm dependency rows defer to package.json so Dependabot updates cannot leave stale versions', () => {
-  for (const [name, dependency] of [['Even Hub SDK', '@evenrealities/even_hub_sdk'], ['hyparquet', 'hyparquet'],
+  for (const [name, dependency] of [['Even Hub SDK', '@evenrealities/even_hub_sdk'], ['@evenrealities/pretext', '@evenrealities/pretext'],
+    ['h5wasm', 'h5wasm'], ['hyparquet', 'hyparquet'],
     ['ipaddr.js', 'ipaddr.js'], ['zod', 'zod'], ['standardwebhooks', 'standardwebhooks']]) {
     assert.ok(pkg.dependencies[dependency], `${dependency} is a direct dependency`);
     assert.equal(row(name), '`package.json` (exact pin)', name);
+  }
+});
+
+test('project metadata and copyright match the published license texts', () => {
+  const lock = JSON.parse(readFileSync('package-lock.json', 'utf8'));
+  assert.equal(pkg.license, 'Apache-2.0');
+  assert.equal(lock.packages[''].license, pkg.license);
+  const digest = createHash('sha256').update(readFileSync('LICENSE')).digest('hex');
+  assert.equal(digest, 'cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30');
+  for (const path of ['NOTICE', 'distribution/licenses/Dot-Link-legacy-MIT.txt']) {
+    assert.match(readFileSync(path, 'utf8'), /Copyright \(c\) 2026 Dot Link contributors/);
+  }
+});
+
+test('frontend notices identify the bundled SDK and pretext versions', () => {
+  const notices = readFileSync('public/THIRD_PARTY_NOTICES.txt', 'utf8');
+  for (const name of ['@evenrealities/even_hub_sdk', '@evenrealities/pretext']) {
+    assert.ok(notices.includes(name + ' ' + pkg.dependencies[name]));
   }
 });

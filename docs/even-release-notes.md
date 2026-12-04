@@ -4,6 +4,10 @@ Version history describes app changes. Check Even Hub for the version currently 
 
 Even Hub accepts at most 500 characters of change notes, including the review note.
 
+## Pending release
+
+Dot Link’s own code and documentation move to Apache License 2.0. The companion includes the project license and attribution alongside third-party notices. Earlier MIT versions keep their original permissions.
+
 ## 0.4.17
 
 - Added Italiano and Español to the phone interface and glasses status messages.
