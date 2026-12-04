@@ -1,4 +1,4 @@
-import {randomUUID} from 'node:crypto';
+import {createHmac, randomBytes, randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {decisionFactorTool} from '../context-guidance.ts';
 import type {EnvironmentHistory} from '../history/environment-history.ts';
@@ -36,13 +36,13 @@ type Entry = AssertionEntry<PlaceTarget>;
 type Question = {owner:string; createdAt:number};
 type Proposal = {owner:string; utterance:string; sourceRef:string; revision:string; label:string; description:string; endpoint:PlaceTarget['endpoint']; detail:string; expiresAt:number; guard:()=>boolean};
 type Path = {point:{latitude:number; longitude:number}; entries:Entry[]; planGuard?:()=>boolean; archiveId?:string};
-type Handle = {owner:string; subject:string; expiresAt:number; versions:string; guard:()=>boolean; recall:()=>boolean};
+type Handle = {pointTag:(point:Path['point'])=>string; owner:string; subject:string; expiresAt:number; versions:string; guard:()=>boolean; recall:()=>boolean};
 const textProp = {type:'string'};
 const uuidProp = {type:'string',format:'uuid'};
 
 export const savedPlacesTool = decisionFactorTool({
   name:'get_saved_places',
-  description:'Find owner-confirmed place designations by a short relevant label. When answering a paired question, supply its current utterance_id to select the right owner. A direct lookup works only when the relay can establish one authorized pairing owner. Treat names as search terms. Each match identifies a separate purpose; inspect its distinct grounds, coordinates, provenance and confirmation time. Ordinary conversation needs no saved place. Never revive a forgotten designation from a past conversation. Use a fresh place_ref with read_related_context when historical weather at its designated point matters. Report conflicting destinations before selecting a forecast.',
+  description:"Find owner-confirmed place designations by a short relevant label. When answering a paired question, supply its current utterance_id to select the right owner. A direct lookup works only when the relay can establish one authorized pairing owner. Treat names as search terms. Each match identifies a separate purpose; inspect its distinct grounds, coordinates, provenance and confirmation time. Ordinary conversation needs no saved place. Never revive a forgotten designation from a past conversation. Use a fresh place_ref with read_related_context when historical weather at its designated point matters. Match each forecast row's applies_to_point to a ground's point_tag from that lookup. A tag identifies spatial applicability within that lookup only. Report conflicting destinations before selecting a forecast.",
   inputSchema:{type:'object',properties:{query:{type:'string',minLength:1,maxLength:120},utterance_id:uuidProp},required:['query'],additionalProperties:false},
   annotations:{readOnlyHint:true,destructiveHint:false,idempotentHint:true,openWorldHint:false},
 });
@@ -144,9 +144,11 @@ export class PlaceAssociations {
     const versions=this.signature(owner,subject);
     const current=()=>{try{return scoped() && this.store.activeOwner()===owner && this.signature(owner,subject)===versions;}catch{return false;}};
     const expiresAt=this.now()+ttl;
-    const handle:Handle={owner,subject,versions,expiresAt,recall:current,guard:()=>this.now()<expiresAt && current() && paths.every(p=>!p.planGuard || p.planGuard())};
+    const key=randomBytes(32);
+    const pointTag=(point:Path['point'])=>createHmac('sha256',key).update(JSON.stringify([point.latitude,point.longitude])).digest('hex').slice(0,32);
+    const handle:Handle={pointTag,owner,subject,versions,expiresAt,recall:current,guard:()=>this.now()<expiresAt && current() && paths.every(p=>!p.planGuard || p.planGuard())};
     if (!paths.length || !handle.guard()) throw denied();
-    return {place_ref:remember(this.handles,handle,this.now(),96),receipt:remember(this.reads,handle,this.now(),96)};
+    return {pointTag,place_ref:remember(this.handles,handle,this.now(),96),receipt:remember(this.reads,handle,this.now(),96)};
   }
 
   responseContext(id:string) {
@@ -163,7 +165,7 @@ export class PlaceAssociations {
     const receipt=remember(this.reads,handle,this.now(),96);
     const entries=this.store.entries(handle.owner);
     const partial=entries.some(e=>e.target.subject===handle.subject && this.dependencyState(handle.owner,e,entries)==='unavailable');
-    return {owner:handle.owner,subject:handle.subject,paths,partial,guard:handle.guard,receipt};
+    return {owner:handle.owner,subject:handle.subject,paths,pointTag:handle.pointTag,partial,guard:handle.guard,receipt};
   }
 
   lookup(raw:unknown) {
@@ -190,7 +192,8 @@ export class PlaceAssociations {
     const entries=this.store.entries(owner);
     const term=parsed.data.query.normalize('NFKC').toLowerCase();
     const deadline = performance.now() + 1000;
-    const bounded = () => ({status:'partial',matches:[],guidance:'The search did not finish within its work budget.'});
+    const limited = (guidance:string) => scoped() ? {status:'partial',matches:[],guidance} : unavailable();
+    const bounded = () => limited('The search did not finish within its work budget.');
     let incomplete = false;
     const subjects = new Set<string>();
     for (const entry of entries) {
@@ -199,19 +202,19 @@ export class PlaceAssociations {
       if (display?.label.normalize('NFKC').toLowerCase().includes(term)) subjects.add(entry.target.subject);
       if (!display && this.dependencyState(owner,entry,entries)==='unavailable') incomplete = true;
     }
-    if (subjects.size>8) return {status:'partial',matches:[],guidance:'Narrow the purpose to distinguish the matches.'};
+    if (subjects.size>8) return limited('Narrow the purpose to distinguish the matches.');
     const matches=[];
     for(const subject of subjects){
       const paths=this.resolve(owner,subject);
-      if(paths.length>8) return {status:'partial',matches:[],guidance:'Too many independent designations to support this answer.'};
+      if(paths.length>8) return limited('Too many independent designations to support this answer.');
       if(!paths.length) continue;
-      const {place_ref,receipt}=this.handle(owner,subject,paths,scoped);
+      const {place_ref,receipt,pointTag}=this.handle(owner,subject,paths,scoped);
       const archive=[...new Set(paths.flatMap(p=>p.archiveId ? [p.archiveId]:[]))];
       const grounds=paths.map(({entries:chain, point})=>{
         const e=chain[0], display=this.presentation(owner,e,entries);
         if (!display) throw denied();
         return {purpose:display.label,description:display.description,kind:e.target.endpoint.kind,
-          provenance:'owner_confirmation',confirmed_at:new Date(e.confirmedAt).toISOString(),requested_point:point,
+          provenance:'owner_confirmation',confirmed_at:new Date(e.confirmedAt).toISOString(),requested_point:point,point_tag:pointTag(point),
           via:chain.map(link=>({kind:link.target.endpoint.kind,confirmed_at:new Date(link.confirmedAt).toISOString()}))};
       });
       matches.push({place_ref,grounds,status:new Set(paths.map(p=>pointText(p.point))).size>1?'ambiguous':'available',
@@ -350,11 +353,11 @@ export const placeTraversal:TraversalProvider<FactorSources>={
   roots:[{kind:'saved_place',field:'get_saved_places.matches[].place_ref',open({places},ref){
     const selected=places?.open(ref);
     if(!selected) return;
-    return {kind:'saved_place',owner:selected.owner,identity:selected.subject,value:{paths:selected.paths,partial:selected.partial},guard:selected.guard,
+    return {kind:'saved_place',owner:selected.owner,identity:selected.subject,value:{paths:selected.paths,pointTag:selected.pointTag,partial:selected.partial},guard:selected.guard,
       receipts:{factor_read_ids:{get_saved_places:[selected.receipt]}}};
   }}],
   edges:[{from:'saved_place',relation:'designated_destination',to:'requested_point',follow(_sources,node){
-    const {paths,partial}=node.value as {paths:Path[];partial:boolean};
+    const {paths,pointTag,partial}=node.value as {paths:Path[];pointTag:Handle['pointTag'];partial:boolean};
     const points=new Map<string,Path[]>();
     for (const path of paths) {
       const key=JSON.stringify([path.point.latitude,path.point.longitude]);
@@ -364,7 +367,7 @@ export const placeTraversal:TraversalProvider<FactorSources>={
     }
     return {status:partial?'partial':'complete',nodes:[...points].map(([identity,support])=>{
       const archive=[...new Set(support.flatMap(p=>p.archiveId?[p.archiveId]:[]))];
-      return {kind:'requested_point',identity,owner:node.owner,value:support[0].point,
+      return {kind:'requested_point',identity,owner:node.owner,value:{...support[0].point,point_tag:pointTag(support[0].point)},
         guard:()=>node.guard() && support.every(p=>!p.planGuard || p.planGuard()),
         receipts:{...node.receipts,...(archive.length?{archive_read_ids:archive}:{})}};
     })};

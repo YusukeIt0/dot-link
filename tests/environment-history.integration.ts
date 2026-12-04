@@ -586,8 +586,19 @@ test('the saved-place reader and historical forecast traversal reproduce the exh
     await expectForecast(planOnly, [33]);
   });
   await t.test('disagreeing confirmed origins', async () => {
-    assert.equal((await lookup(meeting)).matches[0].status, 'ambiguous');
-    assert.equal((await forecast(meeting)).status, 'ambiguous');
+    const match = (await lookup(meeting)).matches[0];
+    assert.equal(match.status, 'ambiguous');
+    const page = await tool('read_related_context', {kind:'saved_place', reference:match.place_ref,
+      via:['designated_destination','forecast_at'], window:{start_at:iso(valid),end_at:iso(valid + 1000),known_at:iso(cutoff)},
+      fields:['temperature']});
+    assert.equal(page.status, 'ambiguous');
+    const anchors = new Map<string, string>(match.grounds.map((g:{point_tag:string;kind:string}) => [g.point_tag, g.kind]));
+    assert.equal(anchors.size, 2);
+    const assigned = Object.fromEntries(page.evidence.toReversed().map((row:{applies_to_point:string; forecast:{temperature_c:number}[]}) =>
+      [anchors.get(row.applies_to_point), row.forecast[0].temperature_c]));
+    assert.deepEqual(assigned, {place:26, plan:33});
+    const fresh = (await lookup(meeting)).matches[0];
+    assert(fresh.grounds.every((g:{point_tag:string}) => !anchors.has(g.point_tag)), 'tags cannot join separate lookups');
     planLink = await confirm(meeting, 'Archived plan with a different requested point', await plan(wrongPlan), {correct: planLink});
     assert.equal((await forecast(meeting)).status, 'ambiguous', 'only one entrance having a forecast must not settle the disagreement');
   });
