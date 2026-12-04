@@ -197,6 +197,46 @@ test('a different designation stays on the same confirmation card through plan e
   assert.deepEqual((await confirm(afterForget.revision,garden.id)).entries.map(e=>e.label),['Garden']);
 });
 
+for (const action of ['save','correct','alongside'] as const) {
+  test(action + ' preserves independent cards from an answered question and discards conflicts and changed links', async t => {
+    const f=fixture(t);
+    const store=new AssertionStore(f.dir,f.provider,{namespace:'places',validate:validatePlace,ownerStatus:id=>f.status[id],now:f.now});
+    const current=new Set<string>(), answered=new Set<string>();
+    const places=new PlaceAssociations(store,undefined,(id,confirming)=>
+      current.has(id) && (confirming || !answered.has(id)) ? {owner:alice,createdAt:190} : undefined,f.now,owner=>owner===alice);
+    t.after(()=>places.close());
+    const ask=()=>{const id=randomUUID();current.add(id);return id;};
+    const point=(latitude:number)=>({kind:'point',latitude,longitude:20});
+    const suggest=(utterance_id:string,label:string,target:object)=>places.propose({utterance_id,label,description:'Owner designation',target});
+    const saveCard=(revision:string,proposal:string)=>places.control(alice,{action:'save',revision,proposal},()=>true);
+    await suggest(ask(),'Earlier place',point(19));
+    const initial=await places.settings(alice);
+    const [old]=(await saveCard(initial.revision,initial.proposals[0].id)).entries;
+    const ref=places.lookup({query:'Earlier place'}).matches[0].place_ref;
+
+    const question=ask();
+    await suggest(question,'North entrance',point(17));
+    await suggest(question,'Meeting point',point(17));
+    await suggest(question,'MEETING POINT',point(19));
+    await suggest(ask(),'ticket gate',point(22));
+    await suggest(ask(),'From earlier place',{kind:'place',place_ref:ref});
+    const before=await places.settings(alice);
+    const card=(label:string)=>before.proposals.find(p=>p.label===label)!.id;
+    assert.equal(before.proposals.length,4);
+    const first=card('North entrance'), second=card('MEETING POINT'), duplicate=card('ticket gate'), link=card('From earlier place');
+    answered.add(question);
+    await assert.rejects(suggest(question,'Another place',point(16)));
+    const change=action==='save' ? {} : action==='correct' ? {id:old.id,version:old.version} : {alongside:old.id,version:old.version};
+    const after=await places.control(alice,{action:action==='correct'?'correct':'save',proposal:first,revision:before.revision,
+      label:'Ticket gate',...change},()=>true);
+    assert.deepEqual(after.proposals.map(p=>p.id),action==='save'?[second,link]:[second]);
+    await assert.rejects(saveCard(before.revision,second));
+    for(const rejected of [first,duplicate,...(action==='save'?[]:[link])]) await assert.rejects(saveCard(after.revision,rejected));
+    const final=await saveCard(after.revision,second);
+    assert(final.entries.some(e=>e.label==='MEETING POINT' && e.detail==='19, 20'));
+  });
+}
+
 test('only one revision can commit; revoked or unavailable owners and withdrawn in-flight proposals cannot write', async t => {
   const f = fixture(t);
   let pause!: () => void, resume!: () => void;

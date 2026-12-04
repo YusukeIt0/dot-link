@@ -4,7 +4,7 @@ import {decisionFactorTool} from '../context-guidance.ts';
 import type {EnvironmentHistory} from '../history/environment-history.ts';
 import type {FactorSources} from '../http.ts';
 import {ToolRejection} from '../tool-response.ts';
-import {AssertionStore, type AssertionEntry} from './assertion-store.ts';
+import {AssertionStore, type AssertionChange, type AssertionEntry} from './assertion-store.ts';
 import type {TraversalProvider} from './traversal.ts';
 
 const id = z.uuid();
@@ -32,6 +32,7 @@ const ttl = 5 * 60_000;
 const denied = () => new ToolRejection('place_access_changed','This designation or its source changed. Reconsider the currently available evidence.');
 const bad = () => new ToolRejection('invalid_arguments','Use the published fields and an authorized starting reference.');
 const pointText = (p: {latitude:number; longitude:number}) => [p.latitude,p.longitude].join(', ');
+const purposeKey = (name:string) => name.normalize('NFKC').toLowerCase();
 type Entry = AssertionEntry<PlaceTarget>;
 type Question = {owner:string; createdAt:number};
 type Proposal = {owner:string; utterance:string; sourceRef:string; revision:string; label:string; description:string; endpoint:PlaceTarget['endpoint']; detail:string; point:string; expiresAt:number; guard:()=>boolean};
@@ -190,7 +191,7 @@ export class PlaceAssociations {
     };
     if (!scoped()) return unavailable();
     const entries=this.store.entries(owner);
-    const term=parsed.data.query.normalize('NFKC').toLowerCase();
+    const term=purposeKey(parsed.data.query);
     const deadline = performance.now() + 1000;
     const limited = (guidance:string) => scoped() ? {status:'partial',matches:[],guidance} : unavailable();
     const bounded = () => limited('The search did not finish within its work budget.');
@@ -199,7 +200,7 @@ export class PlaceAssociations {
     for (const entry of entries) {
       if (performance.now() > deadline) return bounded();
       const display = this.presentation(owner,entry,entries);
-      if (display?.label.normalize('NFKC').toLowerCase().includes(term)) subjects.add(entry.target.subject);
+      if (display && purposeKey(display.label).includes(term)) subjects.add(entry.target.subject);
       if (!display && this.dependencyState(owner,entry,entries)==='unavailable') incomplete = true;
     }
     if (subjects.size>8) return limited('Narrow the purpose to distinguish the matches.');
@@ -266,7 +267,7 @@ export class PlaceAssociations {
     const expiresAt=Math.min(q.createdAt+ttl,this.now()+ttl);
     if(expiresAt<=this.now()) throw denied();
     const proposal={owner,utterance:utterance_id,sourceRef,revision:state.revision,label,description,endpoint,detail,point,expiresAt,guard};
-    for(const [id,item] of this.proposals) if(item.owner===owner && item.utterance===utterance_id && item.label===label) this.proposals.delete(id);
+    for(const [id,item] of this.proposals) if(item.owner===owner && item.utterance===utterance_id && purposeKey(item.label)===purposeKey(label)) this.proposals.delete(id);
     remember(this.proposals,proposal,this.now(),24);
     return {status:'awaiting_owner_confirmation',expires_at:new Date(expiresAt).toISOString()};
   }
@@ -301,9 +302,9 @@ export class PlaceAssociations {
       const forgotten=before.entries.find(e=>e.id===c.id && e.version===c.version);
       if(before.revision!==c.revision || !forgotten) throw denied();
       const display=this.presentation(owner,forgotten,before.entries);
-      const after=await this.store.change(owner,c.revision,{action:'forget',id:c.id,version:c.version},paired);
-      const purpose=display?.label.normalize('NFKC').toLowerCase();
-      this.advanceProposals(owner,before.revision,after.revision,p=>!!display && p.label.normalize('NFKC').toLowerCase()!==purpose && p.point!==display.point);
+      const purpose=display && purposeKey(display.label);
+      await this.change(owner,c.revision,{action:'forget',id:c.id,version:c.version},paired,
+        p=>!!display && purposeKey(p.label)!==purpose && p.point!==display.point);
     }else{
       const p=this.proposals.get(c.proposal);
       if(!p || p.owner!==owner || p.revision!==c.revision) throw denied();
@@ -334,22 +335,29 @@ export class PlaceAssociations {
       }
       const data={label:name,description:detail,target};
       const op=c.action==='correct'?{action:'correct' as const,id:c.id,version:c.version,...data}:{action:'save' as const,...data};
-      await this.store.change(owner,c.revision,op,allowed);
-      this.proposals.delete(c.proposal);
+      const purposes=new Set([purposeKey(p.label),purposeKey(c.label??p.label)]);
+      if(existing) {
+        const previous=this.presentation(owner,existing,entries);
+        if(previous) purposes.add(purposeKey(previous.label));
+      }
+      await this.change(owner,c.revision,op,allowed,other=>other!==p && !purposes.has(purposeKey(other.label)));
     }
     return this.settings(owner);
   }
 
-  // A new companion revision is still required to confirm. Only already
-  // issued cards with independent evidence can survive the removed entry.
-  private advanceProposals(owner:string, previous:string, revision:string, independent:(p:Proposal)=>boolean) {
+  // A fresh companion revision is required after every write. Preserve the card
+  // ID only if its purpose and original source still support that confirmation.
+  private async change(owner:string, previous:string, update:AssertionChange<PlaceTarget>,
+    allowed:()=>boolean=()=>true, independent:(p:Proposal)=>boolean=()=>true) {
+    const state=await this.store.change(owner,previous,update,allowed);
     for (const [id,p] of this.proposals) {
       if (p.owner!==owner || p.revision!==previous) continue;
       try {
-        if (p.expiresAt>this.now() && independent(p) && p.guard()) {p.revision=revision;continue;}
+        if (p.expiresAt>this.now() && independent(p) && p.guard()) {p.revision=state.revision;continue;}
       } catch { /* A closed source cannot certify that its card remains usable. */ }
       this.proposals.delete(id);
     }
+    return state;
   }
 
   async maintain(){
@@ -365,9 +373,7 @@ export class PlaceAssociations {
         return t.kind==='plan'?this.archives?.bindingStatus(owner,t.binding)==='retired':t.kind==='place' && !state.entries.some(x=>x.id===t.entry);
       });
       if(!dead) break;
-      const before=state.revision;
-      state=await this.store.change(owner,before,{action:'retire',id:dead.id,version:dead.version});
-      this.advanceProposals(owner,before,state.revision,()=>true);
+      state=await this.change(owner,state.revision,{action:'retire',id:dead.id,version:dead.version});
     }
     for(const map of [this.proposals,this.handles,this.reads]) for(const [key,value] of map) if(value.expiresAt<=this.now()) map.delete(key);
   }
