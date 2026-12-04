@@ -7,6 +7,9 @@ import {publicReviewDecision} from './review-quota.mjs';
 import {marker as watchMarker} from './check-pinned-runtimes.mjs';
 import {hash, reviewInput, acceptanceMarker, trustedUser, dependencyBot, gatherContext, validateAssessment, acceptanceBlockers, scopeRevision, reviewDiscussion, authenticateComments, commentRevisionQuery} from './review-evidence.mjs';
 
+import {integrationInputs, integrationReceipt, coverageCurrent, wantsIntegration} from './integration-review.mjs';
+import {readIntegrationReceipt} from './integration-review-receipt.mjs';
+
 const repo = process.env.GITHUB_REPOSITORY;
 if (repo !== 'YusukeIt0/dot-link') throw new Error('This workflow is restricted to public Dot Link');
 const mode = process.argv[2];
@@ -29,6 +32,14 @@ if (['intake', 'report'].includes(mode) && !process.env.REVIEW_WRITE_TOKEN) {
   throw new Error('Configure the dotsweeper bot identity and publishing credential');
 }
 const owned = row => String(row.user?.id) === botId && row.user?.login === 'dotsweeper[bot]' && row.user?.type === 'Bot' && row.body?.startsWith(marker);
+function readSegment(range) {
+  return readIntegrationReceipt(range, {
+    api: path => get(`${root}/${path}`),
+    pages: path => JSON.parse(gh(['api', `${root}/${path}`, '--paginate', '--slurp'])).flat(),
+    readNode: id => JSON.parse(gh(['api','graphql','-f',`query=${commentRevisionQuery}`,'-F',`id=${id}`])).data.node,
+    botId,
+  });
+}
 function comments() {
   const pages = JSON.parse(gh(['api', `${endpoint}/comments?per_page=100`, '--paginate', '--slurp']));
   return authenticateComments(pages.flat(), id => JSON.parse(gh(['api', 'graphql', '-f',
@@ -86,6 +97,7 @@ function finishWithoutFindings(s, d) {
   console.log(`Review disposition: ${d.state}`);
 }
 class InvalidResult extends Error {}
+class IncompleteIntegration extends InvalidResult {}
 const actionsBot = {id: 41898282, login: 'github-actions[bot]'};
 function watchIssueRequest(actor, s) {
   return actor.id === actionsBot.id && actor.login === actionsBot.login && !s.pr && s.issue.state === 'open' &&
@@ -132,6 +144,8 @@ function equivalentCompletedReview(s) {
   const jobs = JSON.parse(gh(['api', `${root}/actions/runs/${receipt.runId}/jobs?filter=latest&per_page=100`,
     '--paginate', '--slurp'])).flatMap(page => page.jobs);
   try { assertReviewRun(receipt, run, jobs); } catch { return null; }
+  if (wantsIntegration(s.issue,s.pr) &&
+      !coverageCurrent(receipt.quality?.integration,readSegment)) return null;
   return receipt;
 }
 // Public requests share durable daily bounds before the model or comment is claimed (docs/ai-review.md).
@@ -160,9 +174,11 @@ function boundedInput(s) {
   const input = JSON.stringify(s.data, null, 2);
   if (Buffer.byteLength(input) > 150_000) throw new RangeError('Discussion exceeds review input limit');
   let diff = '';
-  if (s.pr) {
+  if (s.pr && !wantsIntegration(s.issue,s.pr)) {
     diff = gh(['api', `${root}/pulls/${number}`, '-H', 'Accept: application/vnd.github.diff']);
-    if (!diff.trim() || Buffer.byteLength(diff) > 500_000 || s.pr.changed_files > 50) throw new RangeError('Change exceeds review input limit or is empty');
+    if (!diff.trim()) throw new RangeError('The PR has no reviewable change.');
+    if (Buffer.byteLength(diff)>500_000) throw new RangeError('The PR diff exceeds 500,000 bytes.');
+    if (s.pr.changed_files>50) throw new RangeError('The PR changes more than 50 files.');
   }
   return {input, diff};
 }
@@ -182,7 +198,9 @@ function render(s) {
   if (!s.pr) {
     try { triage = validateTriage(result.triage, safeText); } catch { throw new InvalidResult('Invalid triage'); }
   }
-  const files = s.pr ? new Set(get(`${root}/pulls/${number}/files?per_page=100`).map(row => row.filename)) : null;
+  const files = s.pr ? new Set((wantsIntegration(s.issue,s.pr)
+    ? JSON.parse(gh(['api',`${root}/pulls/${number}/files?per_page=100`,'--paginate','--slurp'])).flat()
+    : get(`${root}/pulls/${number}/files?per_page=100`)).map(row => row.filename)) : null;
   const blocks = result.findings.map(f => {
     if (!f || !['high', 'medium', 'low'].includes(f.severity)) throw new InvalidResult('Invalid severity');
     // A PR finding names a changed file. Line 0 marks a file-level finding, such as
@@ -203,12 +221,23 @@ function render(s) {
       assessment = validateAssessment(input, context, safeText, {allowUnknownRequirements: true});
     } catch { throw new InvalidResult('Invalid evidence assessment'); }
   }
+  const integrated = wantsIntegration(s.issue,s.pr);
+  const coverage = context?.integration?.coverage;
+  let proof;
+  if (integrated) {
+    if (result.integration_coverage==='insufficient') throw new IncompleteIntegration(safeText(result.limitations));
+    if (result.integration_coverage!=='complete' || !coverage || coverage.main!==s.data.main ||
+        coverage.head!==s.data.head || coverage.base!==(s.data.base?.sha ?? s.data.main) ||
+        coverage.branch!==(s.data.base?.ref ?? s.pr.head.ref)) throw new InvalidResult('Incomplete integration assessment');
+    proof = integrationReceipt(coverage);
+    if (!coverageCurrent(proof,readSegment)) throw new InvalidResult('Source review changed');
+  }
   const acceptance = context?.acceptance;
   // Only machine decisions belong in the receipt. Explanations appear once below.
   const decision = s.pr && assessment ? {...assessment,
     requirements: assessment.requirements.map(x => ({id: x.id, status: x.status, reason: 'See published assessment.'})),
     gaps: assessment.gaps.map((_, i) => `Gap ${i + 1}; see published assessment.`), architecture: [], related: []} : null;
-  const quality = {version: 1, findings: result.findings.length, assessment: decision || null,
+  const quality = {version: 1, findings: result.findings.length, assessment: decision || null, ...(proof?{integration:proof}:{}),
     acceptance: acceptance ? {status: acceptance.status, comment_id: acceptance.comment_id,
       digest: acceptance.digest, scope_digest: context.scope?.digest} : null};
   const qualityMarker = `<!-- dot-link-review-quality:${Buffer.from(JSON.stringify(quality)).toString('base64url')} -->`;
@@ -232,6 +261,9 @@ function render(s) {
     ...(s.data.base ? [`Review base: \`${safeText(s.data.base.ref)}\` at \`${s.data.base.sha}\`.`] : []),
     `Reviewed ${s.data.kind === 'issue' ? 'main' : 'PR head'}: \`${(s.data.head || s.data.main).slice(0, 12)}\` · [Run](${runUrl})`,
     safeText(result.summary), ...blocks, ...assessmentBlocks,
+    ...(proof ? ['### Reviewed integration ranges',
+      ...coverage.segments.map(r => `- [#${r.pr}](https://github.com/${repo}/pull/${r.pr}#issuecomment-${r.comment}) · \`${r.base.slice(0,12)}..${r.merge.slice(0,12)}\` · [review run](https://github.com/${repo}/actions/runs/${r.run})`),
+      `Fresh change \`${(s.data.base?.sha ?? coverage.frontier).slice(0,12)}..${coverage.head.slice(0,12)}\`. The current assessment includes cross-part behavior and current acceptance.`] : []),
     ...(!s.pr ? [`### Classification proposal\n\n${triage.priority || 'No single priority'}: ${triage.priority_reason}\n\n${triage.labels.map(x => `- \`${x.name}\`: ${x.reason}`).join('\n')}`] : []),
     `### Next steps\n\n${safeText(result.next_steps)}`,
     `### Scope and limitations\n\n${safeText(result.limitations)}`,
@@ -267,7 +299,7 @@ if (mode === 'intake') {
   try { boundedInput(s); } catch (error) {
     // API errors are not input-size errors.
     if (!(error instanceof RangeError)) throw error;
-    publish(s.rows, `## dotsweeper review · Needs a smaller scope\n\nThe discussion or diff is too large, or the change is empty. No assessment was completed. Please narrow the scope and request another review.\n\n${help}`);
+    publish(s.rows, `## dotsweeper review · Needs a smaller scope\n\n${error.message} No assessment was completed. Narrow the uncovered scope and request another review.\n\n${help}`);
     process.exit(0);
   }
   publish(s.rows, `## dotsweeper review · Reviewing\n\n[Follow this run](${runUrl}). The result will replace this comment.\n\n${help}`);
@@ -278,9 +310,26 @@ if (mode === 'intake') {
   const d = disposition(s);
   if (d) { summary(`Review preparation stopped: ${d.state}. ${d.reason}`); process.exit(0); }
   if (s.data.main !== process.env.REVIEW_MAIN_SHA) throw new Error('Pinned review main does not match the accepted input');
-  const {input, diff} = boundedInput(s);
-  let baseDiff = '';
-  if (s.data.base) {
+  let {input, diff} = boundedInput(s);
+  let baseDiff = '', integration;
+  if (wantsIntegration(s.issue,s.pr)) {
+    // The normal checkout contains only public main. Fetch pinned objects as
+    // data, never the contributor's checkout, hooks, scripts or configuration.
+    const refs = [...new Set([s.data.main,s.data.head,s.data.base?.sha].filter(Boolean))];
+    if (!refs.every(ref => /^[a-f0-9]{40}$/.test(ref))) throw new Error('Invalid pinned review commit');
+    execFileSync('git',['-c','core.hooksPath=/dev/null','fetch','--no-tags','--depth=192','origin',...refs],
+      {stdio:'pipe',timeout:60_000});
+    try {
+      integration = integrationInputs({main:s.data.main,base:s.data.base?.sha ?? s.data.main,head:s.data.head,
+        branch:s.data.base?.ref ?? s.pr.head.ref},readSegment);
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      summary(error.message);
+      output('limit_kind','integration');
+      output('scope_limited','true'); process.exit(0);
+    }
+    ({diff,baseDiff} = integration);
+  } else if (s.data.base) {
     if (!/^[a-f0-9]{40}$/.test(s.data.base.sha) || !/^[a-f0-9]{40}$/.test(s.data.main)) throw new Error('Invalid pinned commit');
     // Fetch objects only. Never check out or execute the reviewed base/head.
     execFileSync('git', ['-c', 'core.hooksPath=/dev/null', 'fetch', '--no-tags', 'origin', s.data.base.sha], {stdio: 'pipe', timeout: 60_000});
@@ -289,15 +338,16 @@ if (mode === 'intake') {
         {encoding: 'utf8', maxBuffer: 500_001, timeout: 30_000});
     } catch (error) {
       if (error.code !== 'ENOBUFS') throw error;
-      output('scope_limited', 'true'); process.exit(0);
+      output('limit_kind','parent'); output('scope_limited', 'true'); process.exit(0);
     }
-    if (Buffer.byteLength(baseDiff) > 500_000) { output('scope_limited', 'true'); process.exit(0); }
+    if (Buffer.byteLength(baseDiff) > 500_000) { output('limit_kind','parent'); output('scope_limited', 'true'); process.exit(0); }
   }
   let context;
   if (process.env.REVIEW_CONTEXT === '1') {
     context = gatherContext(s, path => get(`${root}/${path}`), path =>
       JSON.parse(gh(['api', `${root}/${path}`, '--paginate', '--slurp'])).flat());
-    if (Buffer.byteLength(JSON.stringify(context)) > 60_000) { output('scope_limited', 'true'); process.exit(0); }
+    if (integration) context.integration = {coverage:integration.coverage,manifest:integration.manifest};
+    if (Buffer.byteLength(JSON.stringify(context)) > 60_000) { output('limit_kind','evidence'); output('scope_limited', 'true'); process.exit(0); }
   }
   // Recheck before writing input or starting the model.
   const fresh = snapshot();
@@ -305,6 +355,9 @@ if (mode === 'intake') {
   if (changed) { summary(`Review preparation stopped: ${changed.state}. ${changed.reason}`); process.exit(0); }
   mkdirSync('.review', {recursive: true});
   writeFileSync('.review/input.json', input);
+  if (integration) {
+    integration.attachments.forEach((content,i)=>writeFileSync(`.review/prior-layer-${i+1}.diff`,content));
+  }
   writeFileSync('.review/changes.diff', diff);
   writeFileSync('.review/base-changes.diff', baseDiff);
   if (context) {
@@ -323,7 +376,10 @@ if (mode === 'intake') {
   }
   let body, triage;
   if (process.env.REVIEW_OUTCOME === 'success' && process.env.REVIEW_PREPARED === 'false' && process.env.REVIEW_SCOPE_LIMITED === 'true') {
-    body = `## dotsweeper review · Needs a smaller scope\n\nThe main-to-target or verification context exceeds the review input limit. No assessment was completed. Reduce the parent divergence or narrow the work, then request another review.\n\n${help}`;
+    const explanation = {parent:'The main-to-target diff exceeds 500,000 bytes. Splitting only the child cannot reduce this input.',
+      evidence:'The verification context exceeds 60,000 bytes. Narrow the current evidence scope.',
+      integration:'The authenticated integration ranges or fresh inputs do not fit the review. See the preparation summary.'};
+    body = `## dotsweeper review · Needs a smaller scope\n\n${explanation[process.env.REVIEW_LIMIT_KIND] ?? 'The main-to-target or verification context exceeds the review input limit.'} No assessment was completed. [Preparation summary](${runUrl})\n\n${help}`;
   } else if (process.env.REVIEW_OUTCOME !== 'success' || process.env.REVIEW_PREPARED === 'false') {
     const cancelled = process.env.REVIEW_OUTCOME === 'cancelled';
     body = `## dotsweeper review · ${cancelled ? 'Cancelled' : 'Failed'}\n\nNo completed assessment is available. A maintainer can inspect the [run](${runUrl}) for authentication, usage limits, or execution errors.\n\n${help}`;
@@ -331,7 +387,9 @@ if (mode === 'intake') {
   } else {
     try { ({body, triage} = render(s)); } catch (error) {
       if (!(error instanceof InvalidResult)) throw error;
-      body = `## dotsweeper review · Failed\n\nThe result could not be validated and was withheld.\n\n[Run](${runUrl})\n\n${help}`;
+      body = error instanceof IncompleteIntegration
+        ? `## dotsweeper review · Incomplete integration assessment\n\n${error.message}\n\n[Run](${runUrl})\n\n${help}`
+        : `## dotsweeper review · Failed\n\nThe result could not be validated and was withheld.\n\n[Run](${runUrl})\n\n${help}`;
       process.exitCode = 1;
     }
   }
