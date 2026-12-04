@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -22,10 +22,18 @@ const meeting = {from: 'get_test_reservation.booking_ref', relation: 'meeting_pl
 
 // The HTTP listener receives prospective factors through the same registry as the
 // standard readers. Sharing state and measurement time are controlled locally.
-async function relay(t: TestContext, factors: readonly FactorRegistration[] = decisionFactorReaders) {
+async function relay(t: TestContext, factors: readonly FactorRegistration[] = decisionFactorReaders,
+  options: {onlyRegisteredFactors?: boolean; webhook?: () => Promise<void>} = {}) {
   const directory = mkdtempSync(join(tmpdir(), 'dot-relationships-'));
-  const sender = new WebhookSender(async () => { throw new Error('Unexpected webhook'); });
-  const bridge = new Bridge(join(directory, 'bridge.json'), sender, []);
+  const hosts = ['callback.example.test'];
+  const sender = new WebhookSender(async (_url, body) => {
+    const event = JSON.parse(body);
+    if (event.type === 'verification') return {status: 200, body: JSON.stringify({challenge: event.challenge})};
+    if (!options.webhook) throw new Error('Unexpected webhook');
+    await options.webhook();
+    return {status: 202, body: '{}'};
+  });
+  const bridge = new Bridge(join(directory, 'bridge.json'), sender, hosts);
   let time = Date.now();
   const now = () => time;
   const locations = new LocationContext(join(directory, 'location.json'), sender, [],
@@ -36,8 +44,8 @@ async function relay(t: TestContext, factors: readonly FactorRegistration[] = de
     cancel() {}, close() {},
   }, locations, {ownerAuthorized: () => true, now, automatic: false});
   const tokens = {mcp: randomBytes(32).toString('hex'), device: randomBytes(32).toString('hex')};
-  const server = bridgeServer(bridge, tokens, undefined, locations, undefined, weather,
-    undefined, undefined, undefined, undefined, undefined, factors);
+  const server = bridgeServer(bridge, tokens, undefined, options.onlyRegisteredFactors ? undefined : locations,
+    undefined, options.onlyRegisteredFactors ? undefined : weather, undefined, undefined, undefined, undefined, undefined, factors);
   t.after(async () => {
     server.closeAllConnections();
     await new Promise<void>(resolve => server.close(() => resolve()));
@@ -65,7 +73,9 @@ async function relay(t: TestContext, factors: readonly FactorRegistration[] = de
     assert.deepEqual(JSON.parse(envelope.result.content[0].text), envelope.result.structuredContent);
     return envelope.result.structuredContent;
   };
-  return {rpc, call, read, locations, weather, now, advance: (ms: number) => { time += ms; }, weatherRequests: () => weatherRequests};
+  const subscribe = () => bridge.subscribe({name: 'utterance.created', arguments: {session_id: 'personal-g2'},
+    delivery: {mode: 'webhook', url: 'https://callback.example.test/events', secret: 'whsec_' + randomBytes(32).toString('base64')}});
+  return {rpc, call, read, bridge, subscribe, locations, weather, now, advance: (ms: number) => { time += ms; }, weatherRequests: () => weatherRequests};
 }
 
 test('a reservation reader adds or removes a mapping without exposing records or changing ordinary reads', async t => {
@@ -189,4 +199,135 @@ test('a location read discovers the forecast capability only under the current f
   assert.deepEqual(await follow(other), missing, 'an active weather grant to a different owner cannot join this fix');
   assert.deepEqual(await follow(original), missing);
   assert.equal(f.weatherRequests(), 0, 'even successful navigation does not fetch a provider forecast');
+});
+
+function receiptFactor(name = reservation.name) {
+  const marker = randomUUID();
+  const issued = new Map<string, string>();
+  const state = {owner: 'a'.repeat(64), available: true, allowCommit: true, allowRecall: true, onGuard: () => {}};
+  const reader = registerDecisionFactor(
+    name === reservation.name ? reservation : decisionFactorTool({name, description: 'Read the selected synthetic schedule.', inputSchema: reservation.inputSchema}),
+    () => state.available ? () => {
+      const readId = randomUUID();
+      issued.set(readId, state.owner);
+      return {booking_ref: marker, response_context: {tool: 'respond_to_context', arguments: {factor_read_ids: {[name]: [readId]}}}};
+    } : undefined,
+    [{...meeting, version: 1, authorize: (_sources, ref) => ref === marker}],
+    (_sources, id) => {
+      const owner = issued.get(id);
+      if (!owner) return;
+      return {owner, guard: () => { state.onGuard(); return state.owner === owner && state.allowCommit; },
+        recallAllowed: () => state.owner === owner && state.allowRecall};
+    },
+  );
+  return {reader, state, marker};
+}
+
+test('a future factor alone supports guarded responses; overflow rejects the whole answer and permits independent reconsideration', async t => {
+  const source = receiptFactor();
+  const f = await relay(t, [source.reader], {onlyRegisteredFactors: true});
+  const advertised = (await f.rpc('tools/list')).result.tools;
+  assert(advertised.some((tool: {name: string}) => tool.name === 'respond_to_context'));
+  await f.subscribe();
+  const ids: string[] = [];
+  for (let i = 0; i < 9; i++) {
+    const evidence = await f.read(reservation.name);
+    ids.push(...evidence.response_context.arguments.factor_read_ids[reservation.name]);
+  }
+  const activity = {activity_id: 'reservation-occurrence', disposition: 'announce'};
+  const all = {factor_read_ids: {[reservation.name]: ids}, ...activity, text: 'The entire nine-read conclusion.'};
+  assert.equal((await f.call('respond_to_context', all)).error.data.reason, 'context_receipt_limit');
+  assert.equal((await f.call('respond_to_context', {...activity, archive_read_ids: ids, text: all.text})).error.data.reason,
+    'context_receipt_limit', 'legacy arrays follow the same overflow rule');
+  const recent = async () => (await f.read('get_recent_announcements')).messages.map((message: {text: string}) => message.text);
+  assert.deepEqual(await recent(), []);
+  assert.equal(f.bridge.outboundHistory(source.state.owner).length, 0);
+  const reconsidered = {factor_read_ids: {[reservation.name]: [ids[8]]}, ...activity,
+    text: 'The one independently confirmed reservation is at the east entrance.'};
+  assert.equal((await f.call('respond_to_context', {factor_read_ids: reconsidered.factor_read_ids,
+    disposition: 'announce', text: reconsidered.text})).error.data.reason, 'activity_id_required');
+  const sent = await f.read('respond_to_context', reconsidered);
+  assert.equal(sent.stored_for_g2, true);
+  assert.deepEqual(await f.read('respond_to_context', reconsidered), sent);
+  assert.equal((await f.call('respond_to_context', {...reconsidered, factor_read_ids: {[reservation.name]: [ids[0]]}})).error.data.reason,
+    'context_decision_conflict');
+  assert.equal(f.bridge.outboundHistory(source.state.owner).length, 1);
+  assert.deepEqual(await recent(), [reconsidered.text]);
+  const navigation = await f.read(discover, {from: meeting.from, reference: source.marker});
+  assert.equal(navigation.status, 'complete');
+  assert.equal(navigation.response_context, undefined);
+  for (const bad of [{[reservation.name]: [source.marker]}, {get_unknown_reader: [ids[8]]}]) {
+    assert.equal((await f.call('respond_to_context', {factor_read_ids: bad, disposition: 'silent'})).error.data.reason,
+      'context_access_changed');
+  }
+  source.state.allowCommit = false;
+  assert.equal((await f.call('respond_to_context', reconsidered)).error.data.reason, 'context_access_changed');
+  assert.deepEqual(await recent(), [reconsidered.text], 'the source can authorize recall after a read expires');
+  source.state.allowRecall = false;
+  assert.deepEqual(await recent(), []);
+});
+
+test('declared receipt namespaces preserve owner isolation and stable multi-factor activity retries', async t => {
+  const reservationSource = receiptFactor();
+  const schedule = receiptFactor('get_test_schedule');
+  const f = await relay(t, [reservationSource.reader, schedule.reader], {onlyRegisteredFactors: true});
+  await f.subscribe();
+  const collect = async (name: string, count: number) => {
+    const ids: string[] = [];
+    for (let i = 0; i < count; i++) {
+      const evidence = await f.read(name);
+      ids.push(...evidence.response_context.arguments.factor_read_ids[name]);
+    }
+    return {[name]: ids};
+  };
+  const first = await collect(reservation.name, 5);
+  schedule.state.owner = 'b'.repeat(64);
+  const foreign = await collect('get_test_schedule', 1);
+  const activity = {disposition: 'announce', activity_id: 'joint-occurrence', text: 'The plans agree.'};
+  assert.equal((await f.call('respond_to_context', {...activity, factor_read_ids: {...first, ...foreign}})).error.data.reason, 'context_access_changed');
+  schedule.state.owner = reservationSource.state.owner;
+  const other = await collect('get_test_schedule', 4);
+  // Nine total reads are valid when each contributing source stays within its own bound.
+  const decision = {...activity, factor_read_ids: {...first, ...other}};
+  const result = await f.read('respond_to_context', decision);
+  assert.equal(result.stored_for_g2, true);
+  assert.deepEqual(await f.read('respond_to_context', {...decision, factor_read_ids: {...other, ...first}}), result);
+  assert.equal(f.bridge.outboundHistory(schedule.state.owner).length, 1);
+  assert.equal((await f.read('get_recent_announcements')).messages.length, 1);
+  schedule.state.owner = 'c'.repeat(64);
+  assert.deepEqual((await f.read('get_recent_announcements')).messages, [], 'a new account cannot recall the earlier account’s evidence');
+  assert.equal((await f.call('respond_to_context', decision)).error.data.reason, 'context_access_changed');
+  schedule.state.owner = reservationSource.state.owner;
+  schedule.state.available = false;
+  assert.equal((await f.call('respond_to_context', decision)).error.data.reason, 'context_access_changed');
+  assert.deepEqual((await f.read('get_recent_announcements')).messages, []);
+});
+
+test('revoking a declared receipt during a queued response prevents storage', async t => {
+  const source = receiptFactor();
+  const events = new EventEmitter();
+  const entered = once(events, 'entered');
+  const release = once(events, 'release');
+  const checked = once(events, 'checked');
+  const f = await relay(t, [source.reader], {onlyRegisteredFactors: true, webhook: async () => {
+    events.emit('entered');
+    await release;
+  }});
+  await f.subscribe();
+  const evidence = await f.read(reservation.name);
+  const blocking = f.bridge.submit({id: randomUUID(), text: 'Synthetic queue barrier'});
+  await entered;
+  const decision = {...evidence.response_context.arguments, disposition: 'announce', activity_id: 'queued-occurrence',
+    text: 'This response lost its source authority.'};
+  source.state.onGuard = () => { events.emit('checked'); };
+  const pending = f.call('respond_to_context', decision);
+  try {
+    await Promise.race([checked, pending.then(() => assert.fail('Response finished before the queue released'))]);
+    source.state.allowCommit = false;
+  } finally {
+    events.emit('release');
+    await blocking;
+  }
+  assert.equal((await pending).error.data.reason, 'context_access_changed');
+  assert.deepEqual(f.bridge.outboundHistory(source.state.owner), []);
 });

@@ -10,29 +10,49 @@ import type { WeatherContext } from './weather/context.ts';
 import { LocationResponseError } from './location-response-error.ts';
 import { ToolRejection } from './tool-response.ts';
 
-const ids = z.array(z.string().uuid()).min(1).max(8).transform(value => [...new Set(value)].sort());
+const receiptLimit = 8;
+const readerName = /^get_[a-z][a-z0-9_]{0,59}$/;
+const ids = z.array(z.string().uuid()).min(1).max(receiptLimit).transform(value => [...new Set(value)].sort());
+const factorReceipts = z.record(z.string().regex(readerName), ids).superRefine((entries, ctx) => {
+  const count = Object.keys(entries).length;
+  if (!count) ctx.addIssue({code: 'custom', message: 'Supply a contributing reader.'});
+  if (count > receiptLimit) ctx.addIssue({code: 'too_big', origin: 'record', maximum: receiptLimit, inclusive: true});
+});
 const argumentsSchema = z.object({
   context_id: z.string().uuid().optional(),
   activity_id: z.string().trim().min(1).max(160).optional(),
   health_read_ids: ids.optional(), history_context_ids: ids.optional(),
   weather_read_ids: ids.optional(), mobility_read_ids: ids.optional(), archive_read_ids: ids.optional(), switchbot_read_ids: ids.optional(),
+  factor_read_ids: factorReceipts.optional(),
   disposition: z.enum(['silent', 'announce']), utterance_id: z.string().uuid().optional(),
   text: z.string().trim().min(1).max(1800).optional(),
 }).strict();
 type Input = z.infer<typeof argumentsSchema>;
+export interface RegisteredReceipt {
+  /** The authenticated owner at issuance. A receipt must never move between owners. */
+  owner: string;
+  /** Recheck this particular read, its generation and its owner's permission at commit. */
+  guard: () => boolean;
+  /** Recheck the original dependencies under their re-display policy. */
+  recallAllowed: () => boolean;
+}
 export interface ContextSources {
   locations?: LocationContext; health?: HealthContext; history?: HistoryReader; weather?: WeatherContext;
   switchbot?: {responseContext(id: string): {owner: string; guard: () => boolean; recallAllowed: () => boolean}};
   archives?: {responseContext(id: string): {owner: string; guard: () => boolean; recallAllowed?: () => boolean} | undefined};
+  registeredReceipt?: (reader: string, id: string) => RegisteredReceipt | undefined;
 }
-const idList = {type: 'array', items: {type: 'string', format: 'uuid'}, minItems: 1, maxItems: 8};
+const idList = {type: 'array', items: {type: 'string', format: 'uuid'}, minItems: 1, maxItems: receiptLimit};
+const overflowGuidance = 'Use at most eight receipt IDs per source and eight registered readers. If the answer needs more, reconsider a narrower answer supported by all of its receipts, or abstain. Never drop a contributing receipt or bypass the guard.';
 export const contextResponseTool = {
   name: 'respond_to_context',
-  description: `Deliver one natural G2 response using the permitted context that actually contributed to your reasoning or text, including evidence that changed your recommendation without being named. Use this when combining sources; it also supports one source. Supply only used receipts: context_id for current location/geography/attached weather, health_read_ids from health reads, history_context_ids from recent-place reads, weather_read_ids from explicit weather reads, mobility_read_ids from live walking/terrain reads, archive_read_ids from historical weather and route reads, and switchbot_read_ids from SwitchBot observations or operations. Live current-weather and mobility receipts also require their returned context_id. Do not fetch everything or attach unused reads. All contributing guards are rechecked in one commit. Include the original utterance_id for a question answer and follow-ups; omit it only for an independent proactive announcement. Follow conversation_guidance.response from the factor read for activity decisions. On an activity retry, reuse the original activity_id. Choose silent when nothing warrants an interruption, omitting text and utterance_id; a question still deserves an answer using available evidence. Observe Polar attribution when health contributes. ${healthCheckIn} On source rejection, re-read only needed evidence and reconsider, or omit that source only after independently reconsidering the answer; never resend stale text through another route. Retry identical receipts, disposition, question and text. A conflict is not permission to change IDs. Storage does not prove physical display.`,
+  description: `Deliver one natural G2 response using the permitted context that actually contributed to your reasoning or text, including evidence that changed your recommendation without being named. Use this when combining sources; it also supports one source. Supply only used receipts: context_id for current location/geography/attached weather, health_read_ids from health reads, history_context_ids from recent-place reads, weather_read_ids from explicit weather reads, mobility_read_ids from live walking/terrain reads, archive_read_ids from historical weather and route reads, and switchbot_read_ids from SwitchBot observations or operations. Merge factor_read_ids by reader name when a contributing reader supplies that mapping. Relationship references are only for discovery. ${overflowGuidance} Live current-weather and mobility receipts also require their returned context_id. Do not fetch everything or attach unused reads. All contributing guards are rechecked in one commit. Include the original utterance_id for a question answer and follow-ups; omit it only for an independent proactive announcement. Follow conversation_guidance.response from the factor read for activity decisions. On an activity retry, reuse the original activity_id. Choose silent when nothing warrants an interruption, omitting text and utterance_id; a question still deserves an answer using available evidence. Observe Polar attribution when health contributes. ${healthCheckIn} On source rejection, re-read only needed evidence and reconsider, or omit that source only after independently reconsidering the answer; never resend stale text through another route. Retry identical receipts, disposition, question and text. A conflict is not permission to change IDs. Storage does not prove physical display.`,
   inputSchema: {type: 'object', properties: {
     context_id: {type: 'string', format: 'uuid'}, health_read_ids: idList, history_context_ids: idList,
     activity_id: {type: 'string', minLength: 1, maxLength: 160, description: 'Stable ID of this unprompted occurrence. Copy the triggering update_id, or use the activity run ID or its name and scheduled UTC occurrence. Keep the same value on every read and retry. Omit on question answers.'},
     weather_read_ids: idList, mobility_read_ids: idList, archive_read_ids: idList, switchbot_read_ids: idList,
+    factor_read_ids: {type: 'object', minProperties: 1, maxProperties: receiptLimit, propertyNames: {pattern: readerName.source},
+      additionalProperties: idList, description: 'Use only the reader names and receipt IDs supplied in a contributing reader’s response_context. ' + overflowGuidance},
     disposition: {type: 'string', enum: ['silent', 'announce']},
     utterance_id: {type: 'string', format: 'uuid'}, text: {type: 'string', minLength: 1, maxLength: 1800},
   }, required: ['disposition'], additionalProperties: false},
@@ -40,6 +60,13 @@ export const contextResponseTool = {
 };
 const invalid = () => new ToolRejection('invalid_arguments', 'Supply at least one used context receipt. Announce requires text; silent omits text and utterance_id. Current weather and mobility also require their context_id.');
 const unavailable = (source: string) => new ToolRejection(`${source}_unavailable`, `The ${source} response guard is unavailable. Refresh tools/list and reconsider with available context.`);
+const changed = () => new ToolRejection('context_access_changed', 'Used context changed. Re-read permitted evidence and reconsider.');
+
+// Registration callbacks may inspect private source state. A missing receipt or
+// a source failure has the same public result, including during later recall.
+function checkRegistered<T>(check: () => T): T | undefined {
+  try { return check(); } catch { return undefined; }
+}
 
 /** Only joins existing source guards and the existing single-message commit. No AI policy engine. */
 export class ContextResponder {
@@ -57,12 +84,16 @@ export class ContextResponder {
   }
   private async perform(raw: unknown, sources: ContextSources) {
     const parsed = argumentsSchema.safeParse(raw);
-    if (!parsed.success) throw invalid();
+    if (!parsed.success) {
+      if (parsed.error.issues.some(issue => issue.code === 'too_big' && (issue.origin === 'array' || issue.origin === 'record')))
+        throw new ToolRejection('context_receipt_limit', overflowGuidance);
+      throw invalid();
+    }
     const p = parsed.data;
-    if (!p.context_id && !p.health_read_ids && !p.history_context_ids && !p.weather_read_ids && !p.mobility_read_ids && !p.archive_read_ids && !p.switchbot_read_ids) throw invalid();
+    if (!p.context_id && !p.health_read_ids && !p.history_context_ids && !p.weather_read_ids && !p.mobility_read_ids && !p.archive_read_ids && !p.switchbot_read_ids && !p.factor_read_ids) throw invalid();
     if (p.disposition === 'silent' ? p.text !== undefined || p.utterance_id !== undefined : p.text === undefined) throw invalid();
     if (p.activity_id && p.utterance_id) throw invalid();
-    if (!p.utterance_id && !p.context_id && !p.activity_id && p.disposition === 'announce' && (p.history_context_ids || p.archive_read_ids))
+    if (!p.utterance_id && !p.context_id && !p.activity_id && p.disposition === 'announce' && (p.history_context_ids || p.archive_read_ids || p.factor_read_ids))
       throw new ToolRejection('activity_id_required', 'Supply the original event or activity occurrence for this unprompted decision. Keep it across retries and fresh reads.');
     // Always acquire location before health; individual routes acquire only their own lock.
     const commit = () => p.health_read_ids && sources.health
@@ -135,11 +166,21 @@ export class ContextResponder {
       guards.push(() => withLocation(read.guard));
       // Mobility consent belongs to the same location sharing generation.
     }
+    for (const [reader, receipts] of Object.entries(p.factor_read_ids ?? {})) {
+      for (const id of receipts) {
+        const read = checkRegistered(() => sources.registeredReceipt?.(reader, id));
+        if (!read?.owner) throw changed();
+        const owner = read.owner;
+        owners.push(() => owner);
+        guards.push(() => checkRegistered(() => read.owner === owner && read.guard()) === true);
+        recallGuards.push(() => checkRegistered(() => read.owner === owner && read.recallAllowed()) === true);
+      }
+    }
     if (owners.length > 1) guards.push(() => {
       const first = owners[0]();
       return !!first && owners.slice(1).every(current => current() === first);
     });
-    const allowed = () => { for (const guard of guards) if (!guard()) throw new ToolRejection('context_access_changed', 'Used context changed. Re-read permitted evidence and reconsider.'); return true; };
+    const allowed = () => { for (const guard of guards) if (!guard()) throw changed(); return true; };
     allowed();
     // Both weather mappings come from one read. Switching mappings cannot
     // commit another message or evade a conflicting decision for that read.
@@ -179,7 +220,8 @@ export class ContextResponder {
 function responseId(p: Input) {
   return uuidFor(['dot-link:context-response:v1', p.context_id ?? null,
     p.health_read_ids ?? [], p.history_context_ids ?? [], p.weather_read_ids ?? [], p.mobility_read_ids ?? [], p.utterance_id ?? null,
-    ...(p.archive_read_ids ? [p.archive_read_ids] : []), ...(p.switchbot_read_ids ? [{switchbot: p.switchbot_read_ids}] : []), ...(p.activity_id ? [{activity_id: p.activity_id}] : [])]);
+    ...(p.archive_read_ids ? [p.archive_read_ids] : []), ...(p.switchbot_read_ids ? [{switchbot: p.switchbot_read_ids}] : []), ...(p.activity_id ? [{activity_id: p.activity_id}] : []),
+    ...(p.factor_read_ids ? [{factor_read_ids: Object.keys(p.factor_read_ids).sort().map(name => [name, p.factor_read_ids![name]])}] : [])]);
 }
 function uuidFor(parts: unknown[]) {
   const bytes = createHash('sha256').update(JSON.stringify(parts)).digest().subarray(0, 16);

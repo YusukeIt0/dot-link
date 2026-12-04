@@ -360,10 +360,15 @@ test('unknown questions never turn combined answers into proactive sends; malfor
   assert.equal((await f.call('respond_to_context', p)).error.data.reason, 'utterance_unknown');
   assert.equal(f.bridge.outboundHistory().length, 0);
   for (const args of [{disposition: 'announce', text: 'no receipts'}, {health_read_ids: ['PRIVATE BAD ID'], disposition: 'silent'},
-    {...p, extra: 'PRIVATE BAD FIELD'}, {...p, health_read_ids: Array(9).fill(randomUUID())}]) {
+    {...p, extra: 'PRIVATE BAD FIELD'}]) {
     const r = await f.call('respond_to_context', args); assert.equal(r.error.data.reason, 'invalid_arguments');
     assert.doesNotMatch(JSON.stringify(r), /PRIVATE BAD/);
   }
+  const excessive = Array.from({length: 9}, () => randomUUID());
+  const over = await f.call('respond_to_context', {...p, health_read_ids: excessive});
+  assert.equal(over.error.data.reason, 'context_receipt_limit');
+  assert.match(over.error.message, /narrower answer/);
+  assert.ok(excessive.every(id => !JSON.stringify(over).includes(id)));
 });
 
 test('one location decision survives changed receipt sets and still permits a new location', async t => {

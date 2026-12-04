@@ -1,4 +1,4 @@
-import { ContextResponder, contextResponseTool } from './context-response.ts';
+import { ContextResponder, contextResponseTool, type RegisteredReceipt } from './context-response.ts';
 import type { SwitchBotContext } from './switchbot/context.ts';
 import { switchbotTool, switchbotOperationTool } from './switchbot/tools.ts';
 import { HealthContext, healthEvent, healthTool, healthResponseTool } from './health/context.ts';
@@ -56,15 +56,35 @@ export interface FactorRegistration {
   tool: DecisionFactorTool;
   bind: (sources: FactorSources) => FactorReader | undefined;
   relationships?: readonly RelationshipMapping<FactorSources>[];
+  /** Source-owned guards recheck the original owner, consent and generation at commit and recall. */
+  resolveReceipt?: (sources: FactorSources, id: string) => RegisteredReceipt | undefined;
 }
 const hasRelationshipReader = (factors: readonly FactorRegistration[]) =>
   factors.some(factor => factor.relationships?.some(mapping => mapping.version === 1));
 
 export function registerDecisionFactor<T extends DecisionFactorTool>(
   tool: T, bind: FactorRegistration['bind'], relationships?: FactorRegistration['relationships'],
+  resolveReceipt?: FactorRegistration['resolveReceipt'],
 ) {
   if (!isDecisionFactorTool(tool)) throw new Error('Register a reader using decisionFactorTool()');
-  return {tool, bind, relationships};
+  return {tool, bind, relationships, resolveReceipt};
+}
+
+function registeredReceipt(factors: readonly FactorRegistration[], sources: FactorSources, name: string, id: string) {
+  const registration = () => factors.find(factor => factor.tool.name === name);
+  const factor = registration();
+  const resolver = factor?.resolveReceipt;
+  if (!factor || !resolver || !factor.bind(sources)) return;
+  const read = resolver(sources, id);
+  if (!read) return;
+  // Recall may outlive the read ID. Keep the source's recall guard, while also
+  // requiring the original source and its reader to still be available here.
+  const available = () => registration() === factor && factor.resolveReceipt === resolver && !!factor.bind(sources);
+  return {
+    get owner() { return read.owner; },
+    guard: () => available() && read.guard(),
+    recallAllowed: () => available() && read.recallAllowed(),
+  };
 }
 
 export const decisionFactorReaders = [
@@ -86,7 +106,8 @@ export const decisionFactorReaders = [
 
 export async function rpc(bridge: Bridge, raw: unknown, notifications?: NotificationInbox, locations?: LocationContext, history?: HistoryReader, weather?: WeatherContext, activation?: SharingActivation | SharingActivation[], health?: HealthContext, archives?: EnvironmentHistory, switchbot?: SwitchBotContext, factors: readonly FactorRegistration[] = decisionFactorReaders): Promise<unknown> {
   const sources = {bridge, switchbot, health, weather, locations, history, archives};
-  const hasContext = !!(switchbot || locations || health || history?.responseGuard || weather || archives);
+  const hasContext = () => !!(switchbot || locations || health || history?.responseGuard || weather || archives) ||
+    factors.some(factor => factor.resolveReceipt && factor.bind(sources));
   // Control and conversation tools retain their own response and error formats.
   const controls = [
     {tool: switchbotOperationTool, available: !!switchbot},
@@ -99,7 +120,8 @@ export async function rpc(bridge: Bridge, raw: unknown, notifications?: Notifica
     {tool: locationResponseTool, available: !!locations},
     {tool: historyResponseTool, available: !!history?.respond},
     {tool: healthResponseTool, available: !!health},
-    {tool: contextResponseTool, available: hasContext}, {tool: recentAnnouncementsTool, available: hasContext},
+    {tool: contextResponseTool, get available() { return hasContext(); }},
+    {tool: recentAnnouncementsTool, get available() { return hasContext(); }},
   ];
   const activations = activation ? (Array.isArray(activation) ? activation : [activation]) : [];
   const acknowledge = (name: 'reply_to_g2' | 'send_message_to_g2', args: unknown) => {
@@ -166,7 +188,7 @@ export async function rpc(bridge: Bridge, raw: unknown, notifications?: Notifica
         }
         // The combined responder historically validates its own receipt set even
         // when no source is available for discovery.
-        if (!control.available && control.tool !== contextResponseTool) {
+        if (control.tool !== contextResponseTool && !control.available) {
           throw new ToolRejection('tool_unavailable', 'The tool is unavailable. Refresh tools/list and use an available tool.');
         }
         if (name === 'respond_to_location') {
@@ -201,7 +223,8 @@ export async function rpc(bridge: Bridge, raw: unknown, notifications?: Notifica
                 responder = new ContextResponder(bridge.sendMessage.bind(bridge), id => bridge.hasStoredMessage(id));
                 contextResponders.set(bridge, responder);
               }
-              return responder.respond(args, {locations, health, history, weather, archives, switchbot});
+              return responder.respond(args, {locations, health, history, weather, archives, switchbot,
+                registeredReceipt: (name, id) => registeredReceipt(factors, sources, name, id)});
             }
             case 'send_message_to_g2': return acknowledge(name, args) ?? bridge.sendMessage(args);
             case 'reply_to_g2': return acknowledge(name, args) ?? bridge.reply(args);
