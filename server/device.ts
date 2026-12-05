@@ -10,7 +10,7 @@ import { LatencyLog, traceId } from './latency.ts';
 import { PairingAuthority } from './pairing-authority.ts';
 import type { UpdateActivity } from './update-activity.ts';
 import { appOrigin } from '../src/relay-origin.ts';
-import { acceptsTerminalSendFailure, CHAT_HANDOFF_MEDIA_TYPE, CONVERSATION_HISTORY_MEDIA_TYPE, requestedRoutingVersion, TERMINAL_SEND_FAILURE_MEDIA_TYPE } from '../src/relay-connection.ts';
+import { acceptsTerminalSendFailure, CHAT_HANDOFF_MEDIA_TYPE, CONVERSATION_HISTORY_ACCEPT, CONVERSATION_HISTORY_MEDIA_TYPE, requestedRoutingVersion, TERMINAL_SEND_FAILURE_MEDIA_TYPE } from '../src/relay-connection.ts';
 import { chooseLanguage, message, type Language } from '../src/i18n.ts';
 import { RUNTIME_RECOVERY_PROTOCOL, RUNTIME_SUPERSEDED, runtimeRecoveryRequest } from '../src/runtime-recovery.ts';
 
@@ -100,11 +100,16 @@ export function deviceServer(options: { token: string; origin: string; directory
           if (revokeBootstrap && (method !== 'POST' || headers.some(item => !['authorization', 'content-type'].includes(item)))) {
             json(403, { error: 'Revocation preflight rejected' }); return;
           }
-          if (!routes.includes(path) || !['GET', 'POST'].includes(String(method)) || headers.some(item => !['authorization', 'content-type', 'x-g2-trace-id', 'x-g2-revision','x-g2-notification-receipt'].includes(item))) {
+          const allowedHeaders = ['authorization', 'content-type', 'x-g2-trace-id', 'x-g2-revision', 'x-g2-notification-receipt'];
+          // The first history-capable companion sends a longer Accept on these two requests.
+          if ((path === '/api/updates' && method === 'GET') || (path === '/api/utterances' && method === 'POST')) {
+            allowedHeaders.push('accept');
+          }
+          if (!routes.includes(path) || !['GET', 'POST'].includes(String(method)) || headers.some(item => !allowedHeaders.includes(item))) {
             json(403, { error: 'Preflight rejected' }); return;
           }
           response.setHeader('Access-Control-Allow-Methods', 'GET, POST');
-          response.setHeader('Access-Control-Allow-Headers', 'Authorization, Content-Type, X-G2-Trace-ID, X-G2-Revision, X-G2-Notification-Receipt');
+          response.setHeader('Access-Control-Allow-Headers', allowedHeaders.join(', '));
           response.setHeader('Access-Control-Max-Age', '300');
           response.writeHead(204); response.end(); return;
         }
@@ -258,7 +263,7 @@ export function deviceServer(options: { token: string; origin: string; directory
           if (result.status === 204) { response.writeHead(204); response.end(); return; }
           let data = await result.json();
           const formats = request.headers.accept?.split(',').map(value => value.trim());
-          const supportsHistory = !legacy && formats?.includes(CONVERSATION_HISTORY_MEDIA_TYPE) === true;
+          const supportsHistory = !legacy && formats?.some(value => value === CONVERSATION_HISTORY_ACCEPT || value === CONVERSATION_HISTORY_MEDIA_TYPE) === true;
           if (result.ok && ['/api/updates', '/api/messages', '/api/utterances'].includes(path)) {
             const locale = chooseLanguage(request.headers['accept-language']?.split(',')[0].split(';')[0].trim() ?? 'en');
             const represent = (entry: unknown) => companionMessage(entry, locale, formats?.includes(CHAT_HANDOFF_MEDIA_TYPE) === true, supportsHistory);
