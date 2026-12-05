@@ -25,6 +25,7 @@
 - **2026-10-10** · [Dot Link launched on Even Hub](https://hub.evenrealities.com/landing?package_id=app.tripsurf.dotlink)
 - **2026-10-25** · [Dot Link launched on Product Hunt](https://www.producthunt.com/products/dot-link)
 - **2026-10-28** · [Featured by Ninja AI Tools in “12 Crazy AI Tools You Never Heard Of”](https://www.facebook.com/ninjaaitools/posts/3288243901376851/)
+- **2026-12-05** · [Cross-factor relationship context, a virtual knowledge graph across Dot Link's decision factors](https://github.com/YusukeIt0/dot-link/issues/529)
 
 ## What changes with Dot Link?
 
@@ -65,6 +66,8 @@ Choose which sources to share in the iPhone companion's **Sharing settings**.
 - **Weather:** get forecasts for temperature, humidity and precipitation at your shared location or a place you ask about. With Mac 0.5.0 and Even 0.4.1, turning on **Weather context** also shares nearby satellite rain estimates. If you already share forecasts only, you can include nearby rain when the companion asks or later in **Sharing settings → Weather context**.
 - **Health:** let Dot use shared Polar sleep, activity, heart rate, and recovery data to make more context-aware suggestions. Connect Polar in the Mac app's **Healthcare settings**, then turn on **Health context** in your Even companion.
 - **Home:** share readings from your linked SwitchBot devices so Dot can consider conditions at home alongside the weather. Dot can operate supported devices when you ask, accept a suggestion, or give it a standing instruction. Connect your account in Mac 0.5.17 or later, then turn on **SwitchBot** in Even 0.4.15 or later. [SwitchBot setup and sharing](docs/setup.md#optional-switchbot-context)
+
+These sources stay separate, each under its own sharing, retention and deletion controls. Dot connects them through a **virtual knowledge graph**, resolving relationships when it looks, and nothing is copied into a central store.
 
 See [location and history setup](docs/setup.md#location-sharing), [weather setup](docs/setup.md#optional-weather-context), and [Polar health setup](docs/setup.md#polar-health-context) for sharing controls and compatible versions.
 
