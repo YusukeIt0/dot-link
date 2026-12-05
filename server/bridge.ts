@@ -112,7 +112,7 @@ export class NoUtteranceSubscriptionError extends Error {
 
 type PairedTurnProof = {
   owner:string; paired:()=>boolean; replyTo?:string; precedingTurn?:string; superseded:boolean;
-  parts?:DesignationParts;
+  parts?:DesignationParts; partOffer?:{signature:string;offerHash:string};
   designation?:{signature:string;offerHash?:string;applied?:AppliedUnscoped;appliedDraft?:string};
 };
 
@@ -282,7 +282,7 @@ export class Bridge {
     if(!proof || !this.authenticatedDesignationTurn(id,true)) return false;
     const signature=this.designationSignature(source,draft,offer);
     if(proof.designation) return proof.designation.signature===signature;
-    if(proof.parts?.inUse) return false;
+    if(proof.parts?.inUse || proof.partOffer) return false;
     proof.designation={signature,offerHash:offer && createHash('sha256').update(offer).digest('hex')};
     return true;
   }
@@ -290,7 +290,10 @@ export class Bridge {
   applyDesignationPart(id:string,source:'place'|'home',part:DesignationPart,draft:unknown,apply:()=>Promise<{status:string}>) {
     const proof=this.liveTurns.get(id),turn=this.authenticatedDesignationTurn(id,true);
     if(!proof || !turn) throw new ToolRejection('designation_changed','The original paired owner turn is no longer current.');
-    if(this.answersDesignationOffer(id) || proof.designation?.offerHash) return Promise.resolve(designationClarification('designation_offer_bound'));
+    if(this.answersDesignationOffer(id) || proof.designation?.offerHash || proof.partOffer) {
+      const replay=proof.partOffer && proof.parts?.replay(turn.text,source,part,draft);
+      return Promise.resolve(replay??designationClarification('designation_offer_bound',proof.parts?.applied()));
+    }
     const parts=proof.parts??=new DesignationParts();
     if(proof.designation){
       const {applied,appliedDraft}=proof.designation;
@@ -299,6 +302,26 @@ export class Bridge {
       }
     }
     return parts.apply(turn.text,source,part,draft,()=>this.authenticatedDesignationTurn(id,true)?.owner===turn.owner,apply);
+  }
+
+  /** An explicitly unresolved part can prompt one choice after another part
+   * was saved. The displayed offer cannot be rebound to different candidates. */
+  bindDesignationChoice(id:string,source:'place'|'home',part:DesignationPart,draft:unknown,offer:string) {
+    const proof=this.liveTurns.get(id),turn=this.authenticatedDesignationTurn(id,true);
+    if(!proof || !turn || proof.designation?.offerHash || this.answersDesignationOffer(id)) return false;
+    const signature=this.designationSignature(source,{part,draft},offer);
+    if(proof.partOffer) return proof.partOffer.signature===signature;
+    // A previously delivered sentence cannot acquire a new private candidate list.
+    if(this.state.messages.some(row=>row.id===id && row.reply===offer) ||
+        this.state.outbound.some(row=>row.utterance_id===id && row.device_owner===turn.owner && row.text===offer)) return false;
+    const parts=proof.parts??=new DesignationParts();
+    if(proof.designation){
+      const {applied,appliedDraft}=proof.designation;
+      if(!applied || !appliedDraft || !parts.includeEarlier(turn.text,applied,appliedDraft)) return false;
+    }
+    if(!parts.canClarify(turn.text,part)) return false;
+    proof.partOffer={signature,offerHash:createHash('sha256').update(offer).digest('hex')};
+    return true;
   }
 
   recordDesignationApplied(id:string,source:'place'|'home',description:{purpose:string;target?:string},draft:unknown) {
@@ -328,7 +351,8 @@ export class Bridge {
 
   answersDesignationOffer(id:string) {
     const turn=this.authenticatedDesignationTurn(id,true), priorId=this.liveTurns.get(id)?.precedingTurn;
-    const offerHash=priorId && this.liveTurns.get(priorId)?.designation?.offerHash;
+    const prior=priorId?this.liveTurns.get(priorId):undefined;
+    const offerHash=prior?.partOffer?.offerHash??prior?.designation?.offerHash;
     if(!turn || !priorId || !offerHash) return false;
     const displayed=this.displayedDesignationReply(turn.owner,priorId,id,turn.text);
     return !!displayed && createHash('sha256').update(displayed).digest('hex')===offerHash;

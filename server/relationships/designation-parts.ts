@@ -30,6 +30,12 @@ function overlap(a:{start:number;end:number},b:{start:number;end:number}) {
   return a.start<b.end && b.start<a.end;
 }
 
+function partRange(text:string,part:DesignationPart) {
+  const where=uniqueRange(text,part.clause);
+  const purpose=uniqueRange(part.clause,part.purpose_words), target=uniqueRange(part.clause,part.target_words);
+  return where && purpose && target && !overlap(purpose,target)?where:undefined;
+}
+
 function originalRange(text:string,words:string) {
   // Match the casing of the paired utterance while preserving its character offsets.
   const literal=words.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
@@ -60,6 +66,20 @@ export class DesignationParts {
   get inUse() {return this.pending>0 || this.completed.length>0;}
   applied() {return this.completed.map(({source,clause})=>({source,clause}));}
 
+  replay(text:string,source:Source,part:DesignationPart,draft:unknown) {
+    const where=partRange(text,part);
+    if(!where) return;
+    const hash=designationDraftHash(source,draft);
+    const done=this.completed.find(item=>item.signature===hash && item.start===where.start && item.end===where.end);
+    if(done) return {...done.result,applied_count:this.completed.length,applied:this.applied()};
+  }
+
+  canClarify(text:string,part:DesignationPart) {
+    if(this.pending || !this.completed.length || this.completed.length>=8) return false;
+    const where=partRange(text,part);
+    return !!where && !this.completed.some(item=>overlap(where,item));
+  }
+
   includeEarlier(text:string,change:AppliedUnscoped,signature:string) {
     if(this.completed.some(item=>item.unscoped)) return true;
     if(!change.target) return false;
@@ -76,8 +96,8 @@ export class DesignationParts {
     const run=this.queue.then(async()=>{
       if(!current()) throw new ToolRejection('designation_changed','The original paired owner turn is no longer current.');
       const clarify=(reason:PartReason)=>designationClarification(reason,this.applied());
-      const where=uniqueRange(idText,part.clause),purpose=uniqueRange(part.clause,part.purpose_words),target=uniqueRange(part.clause,part.target_words);
-      if(!where || !purpose || !target || overlap(purpose,target)) return clarify('designation_part_unverified');
+      const where=partRange(idText,part);
+      if(!where) return clarify('designation_part_unverified');
       const existing=this.completed.find(item=>overlap(where,item));
       const signature=designationDraftHash(source,draft);
       if(existing) {
