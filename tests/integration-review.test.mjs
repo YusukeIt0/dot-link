@@ -4,7 +4,7 @@ import {execFileSync} from 'node:child_process';
 import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {coverageCurrent,integrationInputs,integrationMarker,integrationReceipt,reviewContextLimit,verifyIntegrationCoverage,wantsIntegration} from '../scripts/integration-review.mjs';
+import {coverageCurrent,integrationContext,integrationInputs,integrationMarker,integrationReceipt,reviewContextLimit,verifyIntegrationCoverage,wantsIntegration} from '../scripts/integration-review.mjs';
 
 function fixture(t) {
   const dir=mkdtempSync(join(tmpdir(),'dot-stack-'));
@@ -84,6 +84,49 @@ test('file and input budgets still apply to uncovered changes',t=>{
   f.git(['checkout','-qb','large',f.head]);f.write('large','x'.repeat(510_000));const large=f.commit('large');
   assert.throws(()=>f.plan(f.b,large),/budget|readable input|ENOBUFS/);
 });
+test('a final parent reviews every uncovered path through its head across both bounded inputs',t=>{
+  const f=fixture(t);
+  f.git(['checkout','-q',f.branch]);
+  const files=Object.fromEntries(Array.from({length:47},(_,i)=>['early-'+i,'earlier change\n']));
+  files.reader='intermediate\n';
+  const previous=f.layer(3,files);
+  f.receipts.delete(previous); // This entire range still needs review.
+  const latest=Object.fromEntries(Array.from({length:7},(_,i)=>['late-'+i,'latest change\n']));
+  latest.reader='final value\n';
+  latest['early-0']='changed again\n';
+  const head=f.layer(4,latest);
+  const p=f.plan(f.main,head), earlier=p.manifest.freshInBase;
+  const later=p.manifest.fresh.filter(name=>!earlier.includes(name));
+  assert.deepEqual(p.coverage.segments.map(x=>x.pr),[1,2]);
+  assert.equal(p.manifest.fresh.length,55);
+  assert.equal(earlier.length,46);
+  assert.deepEqual(later.sort(),Object.keys(latest).sort());
+  const diff=names=>f.git(['--literal-pathspecs','diff','--no-ext-diff','--no-textconv','--no-renames','--full-index','--binary',f.b,head,'--',...names]);
+  assert.equal(p.baseDiff,diff(earlier));
+  assert.equal(p.diff,diff(later));
+  assert.match(p.diff,/^-old\n\+final value$/m);
+  for(const [i,names] of [earlier,later].entries()){
+    const before=p.manifest.attachments[i];
+    assert.equal(p.attachments[i],before.map(name=>f.git(['diff','--no-renames','--full-index','--binary',f.main,f.b,'--',name])).join(''));
+    assert.ok(new Set([...names,...before]).size<=50);
+    assert.ok(Buffer.byteLength((i?p.diff:p.baseDiff)+p.attachments[i])<=500_000);
+  }
+  assert.deepEqual(f.plan(f.main,head),p);
+  assert.ok(verifyIntegrationCoverage(integrationReceipt(p.coverage),{main:f.main,base:f.main,head,branch:f.branch},f.read,f.git));
+});
+
+test('a final split rejects too many earlier paths and an oversized final product merge',t=>{
+  const f=fixture(t);
+  f.git(['checkout','-q',f.branch]);
+  const files=Object.fromEntries(Array.from({length:51},(_,i)=>['first-'+i,'unreviewed\n']));
+  const previous=f.layer(3,files);
+  f.receipts.delete(previous);
+  const head=f.layer(4,{latest:'new\n'});
+  assert.throws(()=>f.plan(f.main,head),/file budget/);
+  const latest=Object.fromEntries(Array.from({length:51},(_,i)=>[i<3?'first-'+i:'last-'+i,'too many in the final merge\n']));
+  assert.throws(()=>f.plan(f.main,f.layer(5,latest)),/file budget/);
+});
+
 // A nearly full fresh file map leaves little room to move new paths between layers.
 function attachmentFixture(t, sizes) {
   const f=fixture(t);
@@ -145,6 +188,35 @@ test('context overflow names whether the evidence or appended integration metada
   assert.equal(reviewContextLimit({...fits,integration:{map:'é'.repeat(25)}}),'integration_metadata');
   assert.equal(reviewContextLimit({evidence:'x'.repeat(60_000),integration:{small:true}}),'evidence');
   assert.equal(reviewContextLimit({evidence:'x'.repeat(60_000)}),'evidence');
+});
+
+test('a shared filename table preserves the complete integration map and evidence within the same limits',()=>{
+  const files=Array.from({length:8},(_,i)=>'server/features/integration/shared-context-for-façade-'+i+'.ts');
+  const manifest={prior:{[files[1]]:[4,8],[files[3]]:[4]},shared:files.slice(1,4),residual:files.slice(4),
+    upstream:[files[0]],fresh:files.slice(1),freshInBase:files.slice(2,5),priorEvidenceOnly:[files[3]],
+    outstandingUpstream:[files[0]],appliedUpstream:[{merge:'upstream',paths:[files[0],files[2]]}],
+    attachments:[files.slice(4),files.slice(1,4)],bytes:[210,240]};
+  const plan={coverage:{segments:[{pr:4},{pr:8}]},manifest};
+  assert.equal(integrationContext({},plan).integration.manifest,manifest);
+  const room=60_001-Buffer.byteLength(JSON.stringify({evidence:'',integration:plan}));
+  const context={evidence:'x'.repeat(room)};
+  const result=integrationContext(context,plan);
+  assert.equal(reviewContextLimit(result),undefined);
+  assert.equal(result.evidence,context.evidence);
+  assert.equal(result.integration.coverage,plan.coverage);
+  const {pathTable,...indexed}=result.integration.manifest;
+  assert.equal(pathTable.length,files.length);
+  const decode=references=>references.map(i=>pathTable[i]);
+  const decoded={...indexed,
+    prior:Object.fromEntries(Object.entries(indexed.prior).map(([i,owners])=>[pathTable[i],owners])),
+    attachments:indexed.attachments.map(decode),
+    appliedUpstream:indexed.appliedUpstream.map(entry=>({...entry,paths:decode(entry.paths)}))};
+  for (const field of ['shared','residual','upstream','fresh','freshInBase','priorEvidenceOnly','outstandingUpstream']) {
+    decoded[field]=decode(indexed[field]);
+  }
+  assert.deepEqual(decoded,manifest);
+  assert.equal(reviewContextLimit(integrationContext({evidence:'x'.repeat(59_970)},plan)),'integration_metadata');
+  assert.equal(reviewContextLimit(integrationContext({evidence:'x'.repeat(60_000)},plan)),'evidence');
 });
 
 test('a common ancestor outside the shallow fetch is an input limit and Git failures remain errors',t=>{

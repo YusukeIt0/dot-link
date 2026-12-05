@@ -138,16 +138,29 @@ export function integrationInputs({main, base, head, branch}, readReceipt, git =
   const affected = new Set([...residual,...fresh]);
   const shared = [...owners].filter(([name,layers]) => layers.length>1 || affected.has(name)).map(([name])=>name);
   const baseFiles = new Set([...outstanding,...(child ? residual : [])]);
-  if (baseFiles.size>50 || fresh.length>50) limit('Integration layer exceeds its file budget');
+  // A final parent can have several uncovered merges. Keep the paths touched
+  // by its last product merge together and review the other fresh paths in
+  // the first layer. Each path still gets its full frontier-to-head patch.
+  let freshInBase = [];
+  let freshInChanges = fresh;
+  if (!child && fresh.length>50 && chain[lastProduct].length===3) {
+    const [merge, parent] = chain[lastProduct];
+    const latest = new Set(paths(parent,merge));
+    freshInBase = fresh.filter(name=>!latest.has(name));
+    freshInChanges = fresh.filter(name=>latest.has(name));
+    for (const name of freshInBase) baseFiles.add(name);
+  }
+  if (baseFiles.size>50 || freshInChanges.length>50) limit('Integration layer exceeds its file budget');
   if (child) baseParts.push(patch(frontier,base,residual));
+  if (freshInBase.length) baseParts.push(patch(frontier,head,freshInBase));
   const baseDiff = baseParts.join('');
-  const diff = patch(child ? base : frontier,head,fresh);
+  const diff = patch(child ? base : frontier,head,freshInChanges);
   if (!diff.trim() || Buffer.byteLength(baseDiff)>500_000) limit('Empty current review or oversized integration context');
   // Keep previously certified code available for cross-file reasoning. Attach
   // an earlier change to the same layer as its fresh change when possible.
   const newBuckets = () => [
     {files:new Set(baseFiles),bytes:Buffer.byteLength(baseDiff),parts:[],included:[]},
-    {files:new Set(fresh),bytes:Buffer.byteLength(diff),parts:[],included:[]},
+    {files:new Set(freshInChanges),bytes:Buffer.byteLength(diff),parts:[],included:[]},
   ];
   function attach(buckets, item) {
     const {name,contents,size} = item;
@@ -196,6 +209,7 @@ export function integrationInputs({main, base, head, branch}, readReceipt, git =
   const coverage = {version:1,branch,main,base,head,anchor,frontier,segments,
     ...(syncs.length ? {syncs} : {}),...(freshMerges.length ? {freshMerges} : {})};
   const manifest = {prior: Object.fromEntries(owners),upstream,shared,residual:child?residual:[],fresh,
+    ...(freshInBase.length ? {freshInBase} : {}),
     ...(appliedUpstream.length ? {appliedUpstream,outstandingUpstream:outstanding} : {}),
     attachments:buckets.map(b=>b.included),priorEvidenceOnly:omitted,
     bytes:{context:buckets[0].bytes,change:buckets[1].bytes}};
@@ -277,6 +291,31 @@ export function verifyIntegrationCoverage(proof, refs, readReceipt, git) {
       ...new Set([refs.main,refs.base,refs.head])]);
     return verify(run);
   } finally { rmSync(directory,{recursive:true,force:true}); }
+}
+
+// Keep every path and association when the full evidence fits but repeated
+// filenames push the file map over the combined review-context budget.
+export function integrationContext(context, {coverage,manifest}) {
+  const full = {...context,integration:{coverage,manifest}};
+  if (reviewContextLimit(full)!=='integration_metadata') return full;
+  const indices = new Map();
+  function index(path) {
+    if (!indices.has(path)) indices.set(path,indices.size);
+    return indices.get(path);
+  }
+  const paths = names => names.map(index);
+  const indexed = {...manifest,
+    prior:Object.fromEntries(Object.entries(manifest.prior).map(([name,owners])=>[index(name),owners])),
+    attachments:manifest.attachments.map(paths)};
+  for (const field of ['upstream','shared','residual','fresh','freshInBase','priorEvidenceOnly','outstandingUpstream']) {
+    if (manifest[field]) indexed[field]=paths(manifest[field]);
+  }
+  if (manifest.appliedUpstream) {
+    indexed.appliedUpstream=manifest.appliedUpstream.map(entry=>({...entry,paths:paths(entry.paths)}));
+  }
+  indexed.pathTable=[...indices.keys()];
+  const compact = {...context,integration:{coverage,manifest:indexed}};
+  return reviewContextLimit(compact) ? full : compact;
 }
 
 // Distinguish an oversized acceptance context from one that fits until the
