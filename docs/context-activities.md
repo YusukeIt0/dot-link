@@ -21,7 +21,8 @@ observation, forecast or walking plan could materially change the answer, use
 evidence need not interrupt the conversation or prompt another settings request.
 Silence is a valid result.
 
-When a connection between sources is unclear, `discover_related_context` can
+Use evidence you already have when it answers the question. If a known reader can
+answer for the target, call it directly. When a connection between sources is unclear, `discover_related_context` can
 suggest the next reader. An empty request lists the installed mappings. Each
 `from` path names an ordinary reader followed by the field in its result that
 holds the starting identifier. For example, copy the location read's
@@ -49,7 +50,7 @@ A lookup evaluates one step and checks at most 32 matching declarations.
 `partial` means additional mappings may apply. A more specific `relation`
 narrows the lookup. An unavailable reference gives no basis for a conclusion
 about the place or the person. A result contains only capability descriptions.
-Use the original or suggested reader for evidence, attribution, times and receipts. When the appropriate reader is already clear, call it directly.
+Use the original or suggested reader for evidence, attribution, times and receipts.
 
 For a present forecast at a past measured position, select an observation in
 `get_location_history` or request `location: ["position"]` in `get_factor_history`.
@@ -103,7 +104,9 @@ prove a venue entry or visit. Answer using supported facts; ask whether a visit
 occurred only when that distinction changes the answer and the conversation
 does not already resolve it.
 
-For a response using more than one factor, `respond_to_context` composes the
+When the person asks a question directly in official chat, answer in that chat.
+Use a delivery tool for that answer only if the person asks for delivery.
+For a Dot Link delivery using more than one factor, `respond_to_context` composes the
 existing source guards and stores one message through the normal bridge queue.
 Each available result includes `response_context` with its argument mapping and
 `expires_no_later_than`; revocation or source changes may invalidate it sooner.
