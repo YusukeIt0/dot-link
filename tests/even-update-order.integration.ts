@@ -112,7 +112,7 @@ test('existing pairings can send a question, receive its reply and reopen it in 
     const settings = new RelaySettings(local);
     settings.connectNative({getLocalStorage:async (key:string)=>storage.get(key) ?? '',setLocalStorage:async(key:string,value:string)=>{storage.set(key,value); return true;}});
     const session = new RelaySession({settings,legacyToken:'',appOrigin:origin,fetch:transport,
-      appVersion:phone===previous && !beta ? '0.4.17' : '0.5.0 Beta', rejected:()=>assert.fail('valid pairing rejected'),
+      appVersion:phone===current ? '0.5.1 Beta' : beta ? '0.5.0 Beta' : '0.4.17', rejected:()=>assert.fail('valid pairing rejected'),
       persistenceFailed:()=>assert.fail('paired session was not retained')});
     t.after(() => session.stop());
     const signal = new AbortController().signal;

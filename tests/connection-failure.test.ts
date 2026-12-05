@@ -44,7 +44,7 @@ test('only utterance submissions opt in to terminal send failures alongside chat
 });
 
 test('every supported routing version fits a single CORS-safelisted Accept value', async t => {
-  for (const version of ['0.5.0', '0.5.0 Beta', '999999.999999.999999', '999999.999999.999999 Beta']) {
+  for (const version of ['0.5.1', '0.5.1 Beta', '999999.999999.999999', '999999.999999.999999 Beta']) {
     const relay = session(async (_url, init) => {
       const accept = new Headers(init?.headers).get('accept')!;
       assert.equal(requestedRoutingVersion(accept), version);
