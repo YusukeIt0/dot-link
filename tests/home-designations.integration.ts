@@ -718,6 +718,73 @@ test('an unresolved second meter leaves only the explicit room assignment in the
   assert.equal((await f.phone('/api/updates')).value.homeApproval,undefined);
 });
 
+async function clarifyBedroomMeter(t:TestContext) {
+  const f=await household(t);
+  f.sensors[0].name='青';f.sensors[1].name='赤';
+  f.sensors.push({id:'meter-c',name:'白',temperature:18});
+  const devices=(await f.tool('get_switchbot_context')).devices as {name:string;device_ref:string}[];
+  const device=(name:string)=>devices.find(d=>d.name===name)!.device_ref;
+  const origin=await f.ask('次から書斎は青、寝室はどちらかの温度計で');
+  const first=instructionPart('書斎は青','書斎','青');
+  const missing=instructionPart('寝室はどちらかの温度計','寝室','どちらかの温度計');
+  const request={...origin,action:'save',intent:'explicit_instruction',description:'部屋の温度確認'};
+  assert.equal((await f.tool('propose_home_designation',{...request,room:'書斎',
+    device_ref:device('青'),instruction_part:first})).status,'saved');
+  const partial=await f.tool('propose_home_designation',{...request,room:'寝室',device_ref:device('赤'),instruction_part:missing});
+  assert.equal(partial.status,'needs_clarification');assert.equal(partial.applied_count,1);
+  const offer='書斎は青で覚えたよ。寝室は赤と白、どっちにする？';
+  const choice=await f.tool('propose_home_designation',{...request,intent:'clarify_part',room:'寝室',instruction_part:missing,offer,
+    choices:['赤','白'].map(words=>({words,device_ref:device(words)}))});
+  assert.equal(choice.status,'awaiting_owner_confirmation');assert.equal(choice.offer,offer);
+  const rooms=async(room:string,id:string)=>(await f.tool('get_saved_home_devices',{query:room,utterance_id:id})).matches
+    .map((m:{device_name_at_confirmation:string})=>m.device_name_at_confirmation);
+  const select=(answer:{utterance_id:string;instruction_text:string},words:string)=>f.tool('respond_to_home_designation',{
+    proposal:choice.proposal,answer_id:answer.utterance_id,answer_text:answer.instruction_text,decision:'select',choice_words:words});
+  return {f,origin,offer,rooms,select,choice,device};
+}
+
+test('the next paired answer selects only the named bedroom meter and keeps the study assignment while waiting',async t=>{
+  const {f,origin,offer,rooms,select,device}=await clarifyBedroomMeter(t);
+  await f.reply(origin.utterance_id,offer);
+  assert.deepEqual(await rooms('書斎',origin.utterance_id),['青']);
+  assert.deepEqual(await rooms('寝室',origin.utterance_id),[]);
+  const answer=await f.ask('赤で',origin.utterance_id);
+  const other=await f.tool('propose_home_designation',{...answer,action:'save',intent:'explicit_instruction',
+    room:'玄関',description:'玄関の温度確認',device_ref:device('白')});
+  assert.notEqual(other.status,'saved');
+  assert.deepEqual(await rooms('玄関',answer.utterance_id),[]);
+  assert.notEqual((await select(answer,'白')).status,'saved');
+  assert.deepEqual(await rooms('寝室',answer.utterance_id),[]);
+  const saved=await select(answer,'赤');
+  assert.equal(saved.status,'saved');
+  assert.deepEqual(await select(answer,'赤'),saved);
+  assert.deepEqual(await rooms('寝室',answer.utterance_id),['赤']);
+  assert.deepEqual(await rooms('書斎',answer.utterance_id),['青']);
+  assert.equal((await f.phone('/api/updates')).value.homeApproval,undefined);
+  assert.deepEqual(f.commands,[]);
+});
+
+test('a vague answer, a different displayed question, a later turn or withdrawn sharing cannot select a bedroom meter',async t=>{
+  for(const scenario of ['assent','other question','superseded','withdrawn']) await t.test(scenario,async t=>{
+    const {f,origin,offer,rooms,select,choice}=await clarifyBedroomMeter(t);
+    await f.reply(origin.utterance_id,scenario==='other question'?'廊下は赤と白、どっちにする？':offer);
+    const answer=await f.ask(scenario==='assent'?'はい':'赤で',origin.utterance_id);
+    const latest=scenario==='superseded'?await f.ask('時刻を教えて'):answer;
+    if(scenario==='withdrawn') await f.share(false);
+    if(scenario==='assent') await f.tool('respond_to_home_designation',{proposal:choice.proposal,
+      answer_id:answer.utterance_id,answer_text:answer.instruction_text,decision:'accept'});
+    assert.notEqual((await select(answer,'赤')).status,'saved');
+    if(scenario==='withdrawn'){
+      await f.share(true);
+      assert.notEqual((await select(answer,'赤')).status,'saved');
+    } else {
+      assert.deepEqual(await rooms('書斎',latest.utterance_id),['青']);
+    }
+    assert.deepEqual(await rooms('寝室',latest.utterance_id),[]);
+    assert.deepEqual(f.commands,[]);
+  });
+});
+
 test('a displayed question can confirm a place or a Home device, never a second draft from the other source',async t=>{
   for(const first of ['place','home']) {
     const f=await household(t), [meter]=(await f.tool('get_switchbot_context')).devices;
