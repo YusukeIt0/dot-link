@@ -1,7 +1,9 @@
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {AssertionStore, type AssertionChange, type AssertionEntry} from '../relationships/assertion-store.ts';
+import type {DesignationPart} from '../relationships/designation-parts.ts';
 import {ToolRejection} from '../tool-response.ts';
+import type {SwitchBotDevice} from './provider.ts';
 import {SwitchBotContext, validateSwitchBotBinding} from './context.ts';
 
 const uuid = z.uuid();
@@ -21,6 +23,7 @@ export interface HomeOwnerInstruction {
   owner: string;
   createdAt: number;
   current: () => boolean;
+  part?: DesignationPart;
 }
 export type HomeRedirect = {device_ref:string; target_words:string; purpose_words?:string};
 type Entry = AssertionEntry<HomeTarget>;
@@ -34,6 +37,28 @@ const ttl = 5*60_000;
 const denied = () => new ToolRejection('home_designation_changed','The Home designation or its authorization changed. Use the current conversation and evidence.');
 const invalid = () => new ToolRejection('invalid_arguments','Use the declared Home designation arguments.');
 const normalized = (word:string) => word.normalize('NFKC').toLowerCase();
+
+const unverified=()=>new ToolRejection('designation_part_unverified','The owner’s clause must identify the actual room or purpose and the selected device.');
+const wordsInName=new Intl.Segmenter('und',{granularity:'word'});
+function containsWords(field:string,words:string) {
+  const text=normalized(field);
+  if(text===words) return true;
+  if(!text.includes(words)) return false;
+  const segments=wordsInName.segment(text);
+  for(const {index} of segments) {
+    if(!text.startsWith(words,index)) continue;
+    const end=index+words.length;
+    if(end===text.length || segments.containing(end)?.index===end) return true;
+  }
+  return false;
+}
+function matchesPurpose(part:DesignationPart,label:string,description:string) {
+  const purpose=normalized(part.purpose_words), room=normalized(label);
+  return purpose===room || (containsWords(purpose,room) && containsWords(description,purpose));
+}
+function confirmedTarget(entry:Entry,words:string) {
+  return [entry.target.name,entry.label,entry.description].some(field=>containsWords(field,words));
+}
 
 /** Owns the optional room-to-device assertion. Only a trusted owner
  * confirmation adapter calls confirm; preparing a suggestion never persists it. */
@@ -112,21 +137,40 @@ export class HomeDesignations {
     if(!instruction.current() || this.now()<instruction.createdAt || this.now()>=instruction.createdAt+ttl) throw denied();
     const owner=instruction.owner;
     const state=await this.store.state(owner);
-    const command=parsed.data, signature=JSON.stringify(command);
+    const command=parsed.data, part=instruction.part, signature=JSON.stringify([command,part]);
     for(const [id,item] of this.proposals) {
       if(item.owner===owner && item.instruction.id===instruction.id && item.signature===signature && item.revision===state.revision &&
           this.now()<item.expiresAt && item.sourceGuard() && item.instruction.current()) return this.review(id,item,state.entries);
     }
     if(instruction.createdAt <= state.forgotAt || !instruction.current()) throw denied();
     const previous=command.action==='save' ? undefined : this.selectedEntry(owner,command.designation_ref,state.entries);
+    let identifies: ((device:SwitchBotDevice)=>boolean) | undefined;
+    if(part) {
+      const words=normalized(part.target_words);
+      if(previous && !matchesPurpose(part,previous.label,previous.description)) throw unverified();
+      if(command.action==='forget') {
+        const matches=state.entries.filter(entry=>matchesPurpose(part,entry.label,entry.description) &&
+          confirmedTarget(entry,words) && this.source.bindingStatus(owner,entry.target.device)==='active');
+        if(matches.length!==1 || matches[0]!==previous) throw unverified();
+      } else {
+        if(!matchesPurpose(part,command.room,command.description)) throw unverified();
+        const known=state.entries.filter(entry=>confirmedTarget(entry,words) && this.source.bindingStatus(owner,entry.target.device)==='active');
+        identifies=device=>containsWords(device.name,words) || known.some(({target})=>
+          target.device.id===device.id && target.device.type===device.type && target.device.kind===device.kind);
+      }
+    }
     let change:AssertionChange<HomeTarget>,sourceGuard:()=>boolean;
     if(command.action==='forget' && previous) {
       change={action:'forget',id:previous.id,version:previous.version};
       sourceGuard=()=>this.source.bindingStatus(owner,previous.target.device)==='active';
     } else if(command.action!=='forget') {
-      const current=await this.source.bindDesignation(owner,command.device_ref);
+      const current=await this.source.bindDesignation(owner,command.device_ref,identifies);
       sourceGuard=current.guard;
-      const data={label:command.room,description:command.description,target:{device:current.binding,name:current.name}};
+      // Preserve only this clause's supported purpose and target. Caller prose
+      // may also describe the other room included in the same utterance.
+      const detail=part?description.safeParse(part.purpose_words+' · '+part.target_words):undefined;
+      if(detail && !detail.success) throw unverified();
+      const data={label:command.room,description:detail?.data ?? command.description,target:{device:current.binding,name:current.name}};
       change=previous?{action:'correct',id:previous.id,version:previous.version,...data}:{action:'save',...data};
     } else throw denied();
     if(!sourceGuard() || !instruction.current() || this.now()>=instruction.createdAt+ttl) throw denied();

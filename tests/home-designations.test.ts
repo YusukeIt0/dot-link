@@ -4,6 +4,7 @@ import {randomBytes, randomUUID} from 'node:crypto';
 import {mkdtempSync,readFileSync,readdirSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {DesignationParts, type DesignationPart} from '../server/relationships/designation-parts.ts';
 import {AssertionStore} from '../server/relationships/assertion-store.ts';
 import {SwitchBotContext} from '../server/switchbot/context.ts';
 import {HomeDesignations,validateHomeTarget} from '../server/switchbot/designations.ts';
@@ -35,6 +36,7 @@ async function fixture(t:TestContext,withOperations=false) {
   const turns=new Map<string,{owner:string;createdAt:number;text:string}>(), order:string[]=[];
   let display:{id:string;offer:string}|undefined;
   const drafts=new Map<string,string>();
+  const parts=new Map<string,DesignationParts>();
   const bridge={
     authenticatedDesignationTurn:(id:string,latestOnly=false)=>{
       const turn=turns.get(id);
@@ -46,6 +48,11 @@ async function fixture(t:TestContext,withOperations=false) {
       const existing=drafts.get(id);
       if(existing) return signature===existing;
       drafts.set(id,signature);return true;
+    },
+    applyDesignationPart:(id:string,source:'home'|'place',part:DesignationPart,draft:unknown,apply:()=>Promise<{status:string}>)=>{
+      const queue=parts.get(id) ?? new DesignationParts();
+      parts.set(id,queue);
+      return queue.apply(turns.get(id)!.text,source,part,draft,()=>order.at(-1)===id,apply);
     },
     releaseDesignationDraft:(id:string,source:string,draft:unknown)=>{
       if(drafts.get(id)===JSON.stringify([source,draft])) drafts.delete(id);
@@ -83,6 +90,49 @@ test('an exact explicit owner turn immediately saves a private assignment; a dup
   await assert.rejects(f.chat.propose(fake));
   const snapshot=readdirSync(join(f.dir,'home')).find(name=>name.startsWith('snapshot-'))!;
   assert.doesNotMatch(readFileSync(join(f.dir,'home',snapshot)).toString('utf8'), /fixture-north|Study|Hall/);
+});
+
+test('each part explicitly names the room and the device; an invalid candidate can be corrected independently',async t=>{
+  const f=await fixture(t);
+  const first='the Hall sensor for the Studio', second='the Garden sensor for the Bedroom';
+  const turn=f.utter('From now on, use '+first+' and '+second+'.');
+  const blue={clause:first,purpose_words:'Studio',target_words:'Hall'};
+  const red={clause:second,purpose_words:'Bedroom',target_words:'Garden'};
+  const apply=(index:number,room:string,part:DesignationPart)=>f.chat.propose({...turn,...f.save(index,room),
+    description:'Temperature in Studio or Bedroom',intent:'explicit_instruction',instruction_part:part});
+  assert.equal((await apply(1,'Studio',blue)).status,'needs_clarification');
+  assert.equal((await apply(0,'Bedroom',blue)).status,'needs_clarification');
+  assert.equal((await f.store.state(alice)).entries.length,0);
+  assert.equal((await apply(0,'Studio',{...blue,target_words:'all'})).status,'needs_clarification');
+  const before=f.sample();
+  const results=await Promise.all([apply(0,'Studio',blue),apply(1,'Bedroom',red)]);
+  assert.deepEqual(results.map(result=>result.status),['saved','saved']);
+  assert.deepEqual(f.sample(),{lists:before.lists+2,observations:before.observations});
+  assert.equal((await apply(1,'Bedroom',red)).status,'saved');
+  assert.deepEqual((await f.store.state(alice)).entries.map(entry=>entry.label).sort(),['Bedroom','Studio']);
+  assert.equal((await f.lookup('Studio')).matches.length,1);
+  assert.equal((await f.lookup('Bedroom')).matches.length,1);
+  assert.deepEqual(f.commands,[]);
+});
+
+test('a confirmed identity distinguishes a compound instruction even when the current provider names are identical',async t=>{
+  const f=await fixture(t);
+  const seed=f.utter('Remember the window alcove meter for the greenhouse.');
+  await f.chat.propose({...seed,...f.save(0,'Greenhouse'),description:'Window alcove meter',intent:'explicit_instruction'});
+  f.rename();
+  const clear='the window alcove meter for Studio',ambiguous='the Meter for Bedroom';
+  const turn=f.utter('From now on, use '+clear+' and '+ambiguous+'.');
+  const apply=(index:number,clause:string,room:string,target:string)=>f.chat.propose({...turn,...f.save(index,room),intent:'explicit_instruction',
+    instruction_part:{clause,purpose_words:room,target_words:target}});
+  assert.equal((await apply(1,clear,'Studio','window alcove meter')).status,'needs_clarification');
+  const saved=await apply(0,clear,'Studio','window alcove meter');
+  assert.equal(saved.status,'saved');
+  const unresolved=await apply(1,ambiguous,'Bedroom','Meter');
+  assert.equal(unresolved.status,'needs_clarification');
+  assert.deepEqual('applied' in unresolved && unresolved.applied,[{source:'home',clause:clear}]);
+  assert.equal((await f.lookup('Studio')).matches.length,1);
+  assert.deepEqual((await f.lookup('Bedroom')).matches,[]);
+  assert.deepEqual(f.commands,[]);
 });
 
 test('a normal confirmation is bound to the exact offer and next owner reply; it never displays an implicit card',async t=>{

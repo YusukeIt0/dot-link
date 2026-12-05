@@ -2,6 +2,8 @@ import {createHash,randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {decisionFactorTool} from '../context-guidance.ts';
 import {ChangeSignal} from '../changes.ts';
+import type {Bridge} from '../bridge.ts';
+import {designationPart,designationPartSchema} from '../relationships/designation-parts.ts';
 import {composeDesignationOffer,hasDesignationRedirectEvidence} from '../relationships/designation-offer.ts';
 import {ToolRejection} from '../tool-response.ts';
 import type {HomeDesignations} from './designations.ts';
@@ -9,7 +11,9 @@ import {operationPurpose, type SwitchBotOperationIntent} from './tools.ts';
 import type {SwitchBotContext} from './context.ts';
 
 interface Turn {owner:string; createdAt:number; text:string}
-interface Conversation {
+interface Conversation extends Pick<Bridge,'applyDesignationPart'> {
+  recordDesignationApplied?:Bridge['recordDesignationApplied'];
+  designationConflict?:Bridge['designationConflict'];
   authenticatedDesignationTurn:(id:string,latestOnly?:boolean)=>Turn|undefined;
   claimDesignationDraft:(id:string,source:'place'|'home',draft:unknown,offer?:string)=>boolean;
   releaseDesignationDraft:(id:string,source:'place'|'home',draft:unknown,offer?:string)=>void;
@@ -20,7 +24,7 @@ interface Conversation {
 }
 const uuid=z.uuid(), short=z.string().trim().min(1).max(120);
 const speech=z.string().min(1).max(8000), offer=z.string().trim().min(1).max(500);
-const common={utterance_id:uuid,instruction_text:speech,intent:z.enum(['explicit_instruction','ask','paired_fallback']),offer:offer.optional(),answer_text:z.string().trim().min(1).max(4000).optional()};
+const common={utterance_id:uuid,instruction_text:speech,instruction_part:designationPart.optional(),intent:z.enum(['explicit_instruction','ask','paired_fallback']),offer:offer.optional(),answer_text:z.string().trim().min(1).max(4000).optional()};
 const fields={room:short,description:z.string().trim().min(1).max(500),device_ref:uuid};
 const proposal=z.discriminatedUnion('action',[
   z.object({...common,action:z.literal('save'),...fields}).strict(),
@@ -51,8 +55,8 @@ export const savedHomeDevicesTool=decisionFactorTool({
 });
 export const proposeHomeDesignationTool={
   name:'propose_home_designation',
-  description:'Use only for a current authenticated paired owner turn. Save, correct or forget an ongoing Home device assignment immediately only for a clear self-contained instruction to do exactly that; include the verbatim instruction_text and use explicit_instruction. For one-time use, do not save. When the future assignment is unclear, select ask with a short natural offer. Make the room, device and future use or removal clear in the exchange. Resolve an unclear target before preparing a change. To include an answer before that question, pass it in answer_text. Send the complete returned offer unchanged with the usual responder, including the source receipts when needed. Select paired_fallback only when an authenticated paired turn genuinely needs a separate one-tap companion confirmation. Do not send an ordinary offer or a declined offer to the companion. A bare yes belongs to respond_to_home_designation after that offer. A suggestion or assignment never authorizes a device command.',
-  inputSchema:{type:'object',properties:{utterance_id:reference,instruction_text:string,intent:{enum:['explicit_instruction','ask','paired_fallback']},offer:string,answer_text:{type:'string',minLength:1,maxLength:4000},
+  description:'Use only for a current authenticated paired owner turn. Save, correct or forget an ongoing Home device assignment immediately only for a clear self-contained instruction to do exactly that; include the verbatim instruction_text and use explicit_instruction. When one instruction explicitly makes several independent changes, send one explicit_instruction call per change with instruction_part quoting its own clause, purpose and identifiable target. Keep the original complete instruction_text. If only part is clear, act only on confirmed parts and use the returned applied list to explain what still needs clarification. For one-time use, do not save. When the future assignment is unclear, select ask with a short natural offer. Make the room, device and future use or removal clear in the exchange. Resolve an unclear target before preparing a change. To include an answer before that question, pass it in answer_text. Send the complete returned offer unchanged with the usual responder, including the source receipts when needed. Select paired_fallback only when an authenticated paired turn genuinely needs a separate one-tap companion confirmation. Do not send an ordinary offer or a declined offer to the companion. A bare yes belongs to respond_to_home_designation after that offer. A suggestion or assignment never authorizes a device command.',
+  inputSchema:{type:'object',properties:{utterance_id:reference,instruction_text:string,instruction_part:designationPartSchema,intent:{enum:['explicit_instruction','ask','paired_fallback']},offer:string,answer_text:{type:'string',minLength:1,maxLength:4000},
     action:{enum:['save','correct','forget']},room:string,description:string,device_ref:reference,designation_ref:reference},
     required:['utterance_id','instruction_text','intent','action'],additionalProperties:false},
   annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:true,openWorldHint:false},
@@ -120,7 +124,7 @@ export class HomeDesignationConversation {
 
   async propose(raw:unknown) {
     const p=proposal.safeParse(raw); if(!p.success) throw invalid();
-    const {utterance_id,instruction_text,intent,offer:question,answer_text,...command}=p.data;
+    const {utterance_id,instruction_text,instruction_part,intent,offer:question,answer_text,...command}=p.data;
     const latest=intent==='explicit_instruction';
     const turn=this.bridge.authenticatedDesignationTurn(utterance_id,true);
     if(!turn || turn.text!==instruction_text || this.now()<turn.createdAt || this.now()>=turn.createdAt+ttl) throw denied();
@@ -128,17 +132,32 @@ export class HomeDesignationConversation {
       const live=this.bridge.authenticatedDesignationTurn(utterance_id,latest);
       return live?.owner===turn.owner && live.createdAt===turn.createdAt && live.text===instruction_text;
     };
-    const instruction={id:utterance_id,owner:turn.owner,createdAt:turn.createdAt,current};
+    const instruction={id:utterance_id,owner:turn.owner,createdAt:turn.createdAt,current,part:instruction_part};
     this.prune();
     if(this.declined.has(utterance_id) || this.answered.has(utterance_id)) throw denied();
+    if(instruction_part && !latest) throw invalid();
     if((intent!=='ask' && answer_text!==undefined) || (latest && question)) throw invalid();
     const offer=intent==='ask' && question ? composeDesignationOffer(question,answer_text) : question;
     if(intent==='ask' && !offer) throw invalid();
-    if(latest && this.bridge.answersDesignationOffer(utterance_id)) throw denied();
+    if(latest && !instruction_part && this.bridge.answersDesignationOffer(utterance_id)) throw denied();
+    const apply=async()=>{
+      const card=await this.home.prepare(command,instruction);
+      const result=await this.home.confirm(turn.owner,card.proposal,current,card.revision);
+      if(!instruction_part) {
+        const scope=card.proposed ?? card.previous;
+        if(scope) this.bridge.recordDesignationApplied?.(utterance_id,'home',{purpose:scope.room,target:scope.name},command);
+      }
+      return result;
+    };
+    if(instruction_part) return this.bridge.applyDesignationPart(utterance_id,'home',instruction_part,command,apply);
     const preparedOffer=intent==='ask'?offer:undefined;
     const cache=latest?this.applied:this.proposalsByTurn;
     if(!cache.has(utterance_id) && cache.size>=96) throw denied();
-    if(!this.bridge.claimDesignationDraft(utterance_id,'home',p.data,preparedOffer)) throw denied();
+    if(!this.bridge.claimDesignationDraft(utterance_id,'home',p.data,preparedOffer)) {
+      const conflict=this.bridge.designationConflict?.(utterance_id);
+      if(conflict) return conflict;
+      throw denied();
+    }
     const release=()=>this.bridge.releaseDesignationDraft(utterance_id,'home',p.data,preparedOffer);
     if(intent==='ask' || intent==='paired_fallback') {
       const existing=this.proposalsByTurn.get(utterance_id);
@@ -164,10 +183,7 @@ export class HomeDesignationConversation {
       await prior.result;
       return {status:'already_applied'};
     }
-    const result=(async()=>{
-      const card=await this.home.prepare(command,instruction);
-      return this.home.confirm(turn.owner,card.proposal,current,card.revision);
-    })();
+    const result=apply();
     this.applied.set(utterance_id,{signature,expires:turn.createdAt+ttl,result});
     try { return await result; }
     catch(error) { this.applied.delete(utterance_id); release(); throw error; }

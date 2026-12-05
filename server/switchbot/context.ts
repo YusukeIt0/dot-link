@@ -303,14 +303,21 @@ export class SwitchBotContext {
   }
   /** An explicitly selected, current inventory reference is the sole way to
    * establish the source binding retained by the owner's designation. */
-  async bindDesignation(owner: string, ref: string) {
+  async bindDesignation(owner: string, ref: string, identifies?: (device:SwitchBotDevice)=>boolean) {
     const lease = this.lease();
     if (lease.owner !== owner || !lease.grant) throw unavailable();
     const selected = this.deviceRef(ref,lease);
     try {
       const client = await this.client(lease);
       this.check(lease);
-      const device = this.matching(await this.inventory(client,lease),selected.device);
+      const inventory=await this.inventory(client,lease);
+      const device=this.matching(inventory,selected.device);
+      if(identifies) {
+        const named=inventory.filter(identifies);
+        if(named.length!==1 || named[0]!==device) {
+          throw new ToolRejection('designation_part_unverified','The quoted target must identify this device uniquely in the current household.');
+        }
+      }
       const stillPresent = this.track(device);
       const guard = () => this.current(lease) && stillPresent() && this.devices.get(ref) === selected &&
         this.now() < selected.expires && (!selected.sourceGuard || selected.sourceGuard());
