@@ -1949,7 +1949,6 @@ test('a fallback choice stays on the paired phone conversation, without waking G
   assert.match(app.element('place-approval-prompt').textContent, /Blue door/);
   await app.emit(singleTap);
   assert.deepEqual(posted, []);
-  assert.equal(app.element('place-panel').open, undefined);
   await app.element('place-approval-accept').click();
   assert.deepEqual(posted, [{action: 'approve', proposal: 'a', revision: 'v'}]);
   assert.equal(app.element('place-approval').hidden, true);
@@ -2077,13 +2076,18 @@ test('the Home fallback names both device assignments and sends just the selecte
   assert.equal(app.element('place-approval').hidden,true);
 });
 
-test('places settings describe conversation on current Macs and show the manual save path only on an older Mac', async t => {
+test('opening sharing settings offers no place list and reads no stored places', async t => {
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  assert.doesNotMatch(html, /id="place-(?:panel|entry|proposal|refresh)"/);
   const app = await launch({nativePairing: deletionPairing(), language: 'en', skipInitialUpdate: true});
   t.after(app.close);
-  const legacy = app.snapshot();
-  await app.deliver({...legacy, status: {...legacy.status, placeAssociationProtocol: 1}});
-  assert.equal(app.element('place-intro').textContent, catalogs.en['even.places_legacy_intro']);
-  await app.deliver(placeSnapshot(app));
-  assert.equal(app.element('place-intro').textContent, catalogs.en['even.places_intro']);
-  assert.equal(app.element('place-approval').hidden, true);
+  const older = app.snapshot();
+  const settings = app.element('location-settings');
+  settings.open = true;
+  await settings.ontoggle?.();
+  for (const snapshot of [older, {...older, status: {...older.status, placeAssociationProtocol: 1}}, placeSnapshot(app)]) {
+    await app.deliver(snapshot);
+    assert.equal(app.element('place-approval').hidden, true);
+  }
+  assert(!app.networkCalls.some(url => url.endsWith('/api/place-associations')));
 });

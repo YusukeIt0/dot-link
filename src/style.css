@@ -58,11 +58,6 @@ body[data-pair-state=unpaired] .glass { display: none; }
 #place-approval-prompt { white-space: pre-line; line-height: 1.55; }
 .place-approval-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .place-approval-actions button { min-height: 44px; margin: 0; }
-#place-controls { min-width: 0; margin: 0; padding: 0; border: 0; }
-#place-controls label { display: block; margin: 14px 0 6px; }
-#place-controls select, #place-controls input { width: 100%; min-width: 0; }
-#place-controls input { padding: 10px; border: 1px solid #435446; border-radius: 8px; background: #1c2420; color: inherit; font: inherit; }
-#place-proposal-detail, #place-entry-detail { white-space: pre-line; overflow-wrap: anywhere; }
 .factor-history-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
 .factor-history-row label { min-width: 0; }
 .factor-history-row label span { overflow-wrap: anywhere; }
