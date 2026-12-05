@@ -1,4 +1,6 @@
 import { appOrigin, relayOrigin } from './relay-origin.ts';
+// The compact range keeps the complete Accept value within the CORS safelist.
+export const CONVERSATION_HISTORY_ACCEPT = '*/*;h=1';
 export const CONVERSATION_HISTORY_MEDIA_TYPE = 'application/vnd.dotlink.conversation-history+json';
 export const CHAT_HANDOFF_MEDIA_TYPE = 'application/vnd.dotlink.chat-handoff+json';
 export const TERMINAL_SEND_FAILURE_MEDIA_TYPE = 'application/vnd.dotlink.terminal-send-failure+json';

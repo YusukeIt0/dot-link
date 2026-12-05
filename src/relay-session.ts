@@ -1,10 +1,10 @@
-import { apiAddress, CHAT_HANDOFF_MEDIA_TYPE, CONVERSATION_HISTORY_MEDIA_TYPE, ROUTING_DETAILS_MEDIA_TYPE, TERMINAL_SEND_FAILURE_MEDIA_TYPE, type RelayCredentials, type RelaySettings } from './relay-connection.ts';
+import { apiAddress, CHAT_HANDOFF_MEDIA_TYPE, CONVERSATION_HISTORY_ACCEPT, ROUTING_DETAILS_MEDIA_TYPE, TERMINAL_SEND_FAILURE_MEDIA_TYPE, type RelayCredentials, type RelaySettings } from './relay-connection.ts';
 import type { PairingInvite } from './relay-origin.ts';
 import { RelayResponseError } from './connection-failure.ts';
 import { RUNTIME_RECOVERY_PROTOCOL, RUNTIME_SUPERSEDED, runtimeGeneration, type RuntimeRecoveryRequest } from './runtime-recovery.ts';
 type Ownership = { stage: 'unknown' | 'legacy' } | { stage: 'claim'; expectedGeneration: number } | { stage: 'owned'; generation: number };
-const acceptMessages = `application/json, ${CHAT_HANDOFF_MEDIA_TYPE}, ${CONVERSATION_HISTORY_MEDIA_TYPE}`;
-const acceptSubmission = `${acceptMessages}, ${TERMINAL_SEND_FAILURE_MEDIA_TYPE}`;
+const acceptMessages = `${CONVERSATION_HISTORY_ACCEPT},${CHAT_HANDOFF_MEDIA_TYPE}`;
+const acceptSubmission = `${acceptMessages},${TERMINAL_SEND_FAILURE_MEDIA_TYPE}`;
 interface Options {
   appVersion?: string;
   settings: RelaySettings;
@@ -140,7 +140,7 @@ export class RelaySession {
     if (signal.aborted) throw new Error('Connection changed');
     const receipt = this.notificationReceipt;
     // Accept is already supported by earlier relays. They ignore the optional representation.
-    const accept = this.options.appVersion ? acceptMessages + ', ' + ROUTING_DETAILS_MEDIA_TYPE + ';version=' + this.options.appVersion.replace(/ Beta$/, '-beta') : acceptMessages;
+    const accept = this.options.appVersion ? acceptMessages + ',' + ROUTING_DETAILS_MEDIA_TYPE + ';version=' + this.options.appVersion.replace(/ Beta$/, '-beta') : acceptMessages;
     const response = await this.options.fetch(apiAddress('/api/updates', this.saved?.origin), {
       credentials: 'omit', redirect: 'error', headers: {Authorization: `Bearer ${this.token}`, Accept: accept, ...(revision ? {'X-G2-Revision': revision} : {}),
         ...(receipt && receipt.version === version && receipt.revision === revision ? {'X-G2-Notification-Receipt':receipt.id} : {})},
