@@ -1,10 +1,11 @@
 import {randomUUID} from 'node:crypto';
 import {z} from 'zod';
 import {AssertionStore, type AssertionChange, type AssertionEntry} from '../relationships/assertion-store.ts';
+import {mentionsDesignationWords} from '../relationships/designation-offer.ts';
 import type {DesignationPart} from '../relationships/designation-parts.ts';
 import {ToolRejection} from '../tool-response.ts';
 import type {SwitchBotDevice} from './provider.ts';
-import {SwitchBotContext, validateSwitchBotBinding} from './context.ts';
+import {SwitchBotContext, validateSwitchBotBinding, type OperationNames} from './context.ts';
 
 const uuid = z.uuid();
 const text = (limit:number) => z.string().trim().min(1).max(limit).regex(/^[^\p{Cc}]+$/u);
@@ -137,6 +138,18 @@ export class HomeDesignations {
     const known=entries.filter(entry=>confirmedTarget(entry,words) && this.source.bindingStatus(owner,entry.target.device)==='active');
     return (device:SwitchBotDevice)=>containsWords(device.name,words) || known.some(({target})=>
       target.device.id===device.id && target.device.type===device.type && target.device.kind===device.kind);
+  }
+
+  identifiesOperationTarget(owner:string,version:string,words:string,names?:OperationNames,sharedTurn?:string) {
+    const entries=this.store.entries(owner).filter(entry=>this.source.bindingStatus(owner,entry.target.device)==='active');
+    const selected=entries.find(entry=>entry.version===version);
+    if(!selected) return false;
+    const term=normalized(words),id=selected.target.device.id;
+    const named=names && containsWords(names.inventory[names.selected],term);
+    if(!named && ![selected.label,selected.description].some(field=>containsWords(field,term))) return false;
+    if(names?.inventory.some((name,index)=>index!==names.selected && (containsWords(name,term) || (sharedTurn && mentionsDesignationWords(sharedTurn,name))))) return false;
+    return !entries.some(entry=>entry.target.device.id!==id && (confirmedTarget(entry,term) ||
+      (sharedTurn && [entry.label,entry.target.name].some(field=>mentionsDesignationWords(sharedTurn,field)))));
   }
 
   async prepareChoices(instruction:HomeOwnerInstruction,part:DesignationPart,roomName:string,detail:string,

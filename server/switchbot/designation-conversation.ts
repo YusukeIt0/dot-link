@@ -7,8 +7,9 @@ import {designationPart,designationPartSchema} from '../relationships/designatio
 import {composeDesignationOffer,designationChoiceQuestion,hasDesignationRedirectEvidence,matchesDesignationChoice} from '../relationships/designation-offer.ts';
 import {ToolRejection} from '../tool-response.ts';
 import type {HomeDesignations} from './designations.ts';
-import {operationPurpose, type SwitchBotOperationIntent} from './tools.ts';
-import type {SwitchBotContext} from './context.ts';
+import {operationPart,operationPartSchema,operationPurpose,type HomeOperationPart,type SwitchBotOperationIntent} from './tools.ts';
+import {compatibleOperation,operationExcerpt,type OperationExcerpt} from './operation-parts.ts';
+import type {HomeOperationScope,SwitchBotContext} from './context.ts';
 
 interface Turn {owner:string; createdAt:number; text:string}
 interface Conversation extends Pick<Bridge,'applyDesignationPart'|'bindDesignationChoice'> {
@@ -43,7 +44,7 @@ const reply=z.discriminatedUnion('decision',[
   z.object({...replyFields,decision:z.literal('select'),choice_words:short}).strict(),
 ]);
 const standingOperation=z.object({device_ref:uuid,command:z.string().min(1).max(80),parameter:z.string().max(160).optional(),
-  purpose:operationPurpose,repeat:z.enum(['once','as_instructed']).default('once'),utterance_id:uuid,owner_text:speech}).strict();
+  operation_part:operationPart.optional(),purpose:operationPurpose,repeat:z.enum(['once','as_instructed']).default('once'),utterance_id:uuid,owner_text:speech}).strict();
 const lookup=z.object({query:short,utterance_id:uuid.optional()}).strict();
 const denied=()=>new ToolRejection('home_designation_changed','A current authenticated owner turn and the original Home designation are required.');
 const invalid=()=>new ToolRejection('invalid_arguments','Use the declared Home designation arguments.');
@@ -78,14 +79,14 @@ export const respondToHomeDesignationTool={
 
 export const retainHomeOperationInstructionTool = {
   name: 'retain_home_operation_instruction',
-  description: 'When the paired owner explicitly orders a future operation on a particular designated Home device, retain the exact command, parameter and purpose, including its timing and conditions. Use once for a single future action. Use as_instructed only when the owner explicitly wants the action to recur. Do this during the original turn and quote its exact text. This sends no command. A room assignment, an earlier one-time request or silence cannot establish standing intent. On each later use, check that the original conditions and timing actually apply and read the same designated device again. A later owner turn, withdrawal, change of device assignment, lost sharing or relay restart ends use of this evidence. A new explicit instruction can establish another. Never repeat an uncertain command.',
+  description: 'When the paired owner explicitly orders a future operation on a particular designated Home device, retain the exact command, parameter and purpose, including its timing and conditions. When a turn has multiple independent operations, provide operation_part with its own verbatim clause, target_words, action_words and any parameter_words. Quote this operation’s actual timing or condition as purpose from that same clause. Use once for a single future action. Use as_instructed only when the owner explicitly wants the action to recur. Do this during the original turn and quote its exact text. This sends no command. A room assignment, an earlier one-time request or silence cannot establish standing intent. On each later use, check that the original conditions and timing actually apply and read the same designated device again. A later owner turn, withdrawal, change of device assignment, lost sharing or relay restart ends use of this evidence. A new explicit instruction can establish another. Never repeat an uncertain command.',
   inputSchema: {type:'object',properties:{device_ref:reference,command:string,parameter:{type:'string',maxLength:160},
-    purpose:{type:'string',minLength:1,maxLength:500},repeat:{enum:['once','as_instructed']},utterance_id:reference,owner_text:string},
+    operation_part:operationPartSchema,purpose:{type:'string',minLength:1,maxLength:500},repeat:{enum:['once','as_instructed']},utterance_id:reference,owner_text:string},
     required:['device_ref','command','purpose','utterance_id','owner_text'],additionalProperties:false},
   annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:true,openWorldHint:false},
 };
 const digest=(text:string)=>createHash('sha256').update(text).digest('base64url');
-type RetainedOperation = {turnId:string;owner:string;textHash:string;scope:string;purposeHash:string;singleUse:boolean;current:()=>boolean};
+type RetainedOperation = {turnId:string;owner:string;textHash:string;scope:string;part?:OperationExcerpt;purposeHash:string;singleUse:boolean;current:()=>boolean};
 
 type Result=Awaited<ReturnType<HomeDesignations['confirm']>>;
 type Applied={signature:string;expires:number;result:Promise<Result>};
@@ -108,7 +109,7 @@ export class HomeDesignationConversation {
   private readonly offered=new Map<string,Offered>();
   private readonly declined=new Map<string,number>();
   private readonly answered=new Map<string,number>();
-  private readonly oneOffOperations=new Map<string,number>();
+  private readonly oneOffOperations=new Map<string,{turnId:string;expires:number;scope?:string;part?:OperationExcerpt}>();
   private readonly standingOperations=new Map<string,RetainedOperation>();
   constructor(home:HomeDesignations,bridge:Conversation,soleOwner:(owner:string)=>boolean,now:()=>number=Date.now) {
     this.home=home;this.bridge=bridge;this.soleOwner=soleOwner;this.now=now;
@@ -289,43 +290,69 @@ export class HomeDesignationConversation {
     }
   }
 
+  private operationPart(owner:string,text:string,part:HomeOperationPart|undefined,scope:HomeOperationScope|undefined,purpose?:string) {
+    if(!part) return;
+    return operationExcerpt(text,part,scope,(words,shared)=>!!scope && this.home.identifiesOperationTarget(owner,scope.version,words,scope.names,shared),purpose);
+  }
+
   /** Retain only a scoped proof from the fresh paired turn in this process. */
   retainOperation(raw:unknown,source:SwitchBotContext) {
     const args=standingOperation.safeParse(raw);
     if (!args.success) throw invalid();
     this.prune();
-    const {device_ref,command,parameter,purpose,repeat,utterance_id,owner_text}=args.data;
+    const {device_ref,command,parameter,purpose,repeat,utterance_id,owner_text,operation_part}=args.data;
     const textHash=digest(owner_text), purposeHash=digest(purpose), singleUse=repeat==='once';
     const original=this.bridge.retainHomeOperationTurn(utterance_id,owner_text);
-    if (!original || this.oneOffOperations.has(utterance_id)) throw denied();
+    if (!original) throw denied();
     const scope=source.operationScope(device_ref,command,parameter);
     if (!scope || scope.owner!==original.owner || !original.current()) throw denied();
+    const part=this.operationPart(original.owner,owner_text,operation_part,scope,purpose);
+    const next={scope:scope.key,part,retained:true};
+    for(const prior of this.oneOffOperations.values()) if(prior.turnId===utterance_id) {
+      compatibleOperation({...prior,retained:false},next);
+      if(!prior.part || !part) throw denied();
+    }
     for (const [ref,prior] of this.standingOperations) {
       if (!prior.current()) { this.standingOperations.delete(ref); continue; }
       if (prior.turnId!==utterance_id) continue;
-      if (prior.scope!==scope.key || prior.purposeHash!==purposeHash || prior.textHash!==textHash || prior.singleUse!==singleUse) throw denied();
+      compatibleOperation({...prior,retained:true},next);
+      if(part && prior.part && prior.scope!==scope.key) continue;
+      if(prior.scope!==scope.key || prior.purposeHash!==purposeHash || prior.textHash!==textHash || prior.singleUse!==singleUse) {
+        if(part) throw new ToolRejection('switchbot_operation_lifetime_conflict','Retry the exact retained instruction and repetition scope.');
+        throw denied();
+      }
       return {status:'retained_in_this_conversation',instruction_ref:ref};
     }
     if (this.standingOperations.size>=96) throw denied();
     const ref=randomUUID();
-    this.standingOperations.set(ref,{turnId:utterance_id,owner:original.owner,textHash,scope:scope.key,purposeHash,singleUse,current:original.current});
+    this.standingOperations.set(ref,{turnId:utterance_id,owner:original.owner,textHash,scope:scope.key,part,purposeHash,singleUse,current:original.current});
     return {status:'retained_in_this_conversation',instruction_ref:ref};
   }
 
   /** Dot judges the actual instruction and its conditions. A saved room
    * supplies identity only; the source checks this turn again before dispatch. */
-  operationGuard(owner:string,intent:SwitchBotOperationIntent,scope?:string) {
+  operationGuard(owner:string,intent:SwitchBotOperationIntent,scope?:HomeOperationScope) {
     if ('instruction_ref' in intent) {
       const original=this.standingOperations.get(intent.instruction_ref);
       if (!original || original.owner!==owner || original.turnId!==intent.utterance_id ||
-          original.textHash!==digest(intent.owner_text) || original.scope!==scope || original.purposeHash!==digest(intent.purpose)) return ()=>false;
+          original.textHash!==digest(intent.owner_text) || original.scope!==scope?.key || original.purposeHash!==digest(intent.purpose)) return ()=>false;
       return Object.assign(()=>original.current(),{singleUse:original.singleUse});
     }
     const turn=this.bridge.authenticatedDesignationTurn(intent.utterance_id,true);
-    if(turn?.owner!==owner || turn.text!==intent.owner_text ||
-        [...this.standingOperations.values()].some(item=>item.turnId===intent.utterance_id)) return ()=>false;
+    if(turn?.owner!==owner || turn.text!==intent.owner_text) return ()=>false;
     this.prune();
-    this.oneOffOperations.set(intent.utterance_id,turn.createdAt+ttl);
+    const part=this.operationPart(owner,intent.owner_text,intent.operation_part,scope);
+    const next={scope:scope?.key,part,retained:false};
+    for(const prior of this.standingOperations.values()) if(prior.turnId===intent.utterance_id) {
+      compatibleOperation({...prior,retained:true},next);
+      if(!prior.part || !part) return ()=>false;
+    }
+    for(const prior of this.oneOffOperations.values()) if(prior.turnId===intent.utterance_id) {
+      compatibleOperation({...prior,retained:false},next);
+    }
+    const key=JSON.stringify([intent.utterance_id,scope?.key]);
+    if(this.oneOffOperations.size>=96 && !this.oneOffOperations.has(key)) return ()=>false;
+    this.oneOffOperations.set(key,{turnId:intent.utterance_id,expires:turn.createdAt+ttl,scope:scope?.key,part});
     return ()=>{
       const current=this.bridge.authenticatedDesignationTurn(intent.utterance_id,true);
       return current?.owner===owner && current.createdAt===turn.createdAt && current.text===intent.owner_text;
@@ -366,6 +393,7 @@ export class HomeDesignationConversation {
     for(const [id,turn] of this.proposalsByTurn) if(turn.expires<=now) this.proposalsByTurn.delete(id);
     for(const [id,turn] of this.applied) if(turn.expires<=now) this.applied.delete(id);
     for(const [id,item] of this.offered) if(item.expires<=now) this.offered.delete(id);
-    for(const map of [this.declined,this.answered,this.oneOffOperations]) for(const [id,expires] of map) if(expires<=now) map.delete(id);
+    for(const [id,operation] of this.oneOffOperations) if(operation.expires<=now) this.oneOffOperations.delete(id);
+    for(const map of [this.declined,this.answered]) for(const [id,expires] of map) if(expires<=now) map.delete(id);
   }
 }

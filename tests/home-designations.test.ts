@@ -8,6 +8,7 @@ import {DesignationParts, type DesignationPart} from '../server/relationships/de
 import {AssertionStore} from '../server/relationships/assertion-store.ts';
 import {SwitchBotContext} from '../server/switchbot/context.ts';
 import {HomeDesignations,validateHomeTarget} from '../server/switchbot/designations.ts';
+import {operationExcerpt} from '../server/switchbot/operation-parts.ts';
 import {HomeDesignationConversation} from '../server/switchbot/designation-conversation.ts';
 import type {SwitchBotDevice} from '../server/switchbot/provider.ts';
 
@@ -387,4 +388,44 @@ test('a one-time operation cannot become a standing instruction after using the 
   await assert.rejects(f.source.operate({device_ref:fresh,command:'turnOn',operation_intent:{kind:'current_request',...original}},f.chat.operationGuard.bind(f.chat)),{reason:'switchbot_operation_consumed'});
   assert.throws(()=>f.chat.retainOperation({device_ref,command:'turnOn',purpose:'Every day',...original},f.source));
   assert.deepEqual(f.commands,['fixture-north turnOn']);
+});
+
+
+test('each operation uses its own setting, condition and complete words',()=>{
+  const clause='Set the office blind to 40%',other='at 70% humidity, close the garden blind';
+  const text=clause+', then '+other+'.';
+  const part={clause,target_words:'office blind',action_words:'Set',parameter_words:'40%'};
+  const scope={owner:alice,key:'fixture',version:'v',command:'setPosition',parameter:'0,ff,40',parameterFormat:'curtain position',commands:['setPosition','turnOff']};
+  const matches=(target:string)=>target==='office blind';
+  assert.equal(operationExcerpt(text,part,scope,matches).start,0);
+  const denied={reason:'switchbot_operation_part_unverified'};
+  assert.throws(()=>operationExcerpt(text,{...part,parameter_words:'70%'},{...scope,parameter:'0,ff,70'},matches),denied);
+  assert.throws(()=>operationExcerpt(text,part,{...scope,parameter:'0,1,40'},matches),denied);
+  assert.throws(()=>operationExcerpt(text,part,scope,matches,'at 70% humidity'),denied);
+  assert.throws(()=>operationExcerpt(text,{...part,action_words:'off'},scope,matches),denied);
+  const ambiguous=clause.replace('40%','40% instead of 50%');
+  assert.throws(()=>operationExcerpt(ambiguous,{...part,clause:ambiguous,parameter_words:'40% instead of 50%'},{...scope,parameter:'0,ff,50'},matches),denied);
+});
+
+test('a shared target names exactly one current device or confirmed room across clauses',async t=>{
+  const f=await fixture(t,true);
+  await f.chat.propose({...f.utter('Remember this blind for the study.'),...f.save(0,'Study'),intent:'explicit_instruction'});
+  const device_ref=(await f.lookup('Study')).matches[0].device!.device_ref;
+  const first='At sunrise open Hall',second='at sunset close it';
+  const turn=f.utter(first+', then '+second+'.');
+  const retain=(ref:string,utterance:ReturnType<typeof f.utter>,clause:string,target_words:string)=>
+    f.chat.retainOperation({device_ref:ref,command:'turnOff',purpose:'at sunset',utterance_id:utterance.utterance_id,
+      owner_text:utterance.instruction_text,operation_part:{clause,target_words,action_words:'close'}},f.source);
+  assert.equal(retain(device_ref,turn,second,'Hall').status,'retained_in_this_conversation');
+  const two=f.utter('At sunrise open Hall and Garden, then '+second+'.');
+  assert.throws(()=>retain(device_ref,two,second,'Hall'),{reason:'switchbot_operation_part_unverified'});
+  f.rename();
+  const renamed=(await f.lookup('Study')).matches[0].device!.device_ref;
+  const both=f.utter('At sunrise open Meter, then '+second+'.');
+  assert.throws(()=>retain(renamed,both,second,'Meter'),{reason:'switchbot_operation_part_unverified'});
+  const oldName=f.utter('At sunrise open Hall, then '+second+'.');
+  assert.throws(()=>retain(renamed,oldName,second,'Hall'),{reason:'switchbot_operation_part_unverified'});
+  const ownerRoom=f.utter('At sunrise open Study, then '+second+'.');
+  assert.equal(retain(renamed,ownerRoom,second,'Study').status,'retained_in_this_conversation');
+  assert.deepEqual(f.commands,[]);
 });
