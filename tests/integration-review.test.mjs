@@ -140,6 +140,38 @@ function syncMain(f, branch=f.branch) {
   return f.revision();
 }
 
+test('applied upstream history stays traceable without consuming the patch budget for outstanding main changes',t=>{
+  const f=fixture(t);
+  f.git(['checkout','-q','main']);
+  const files=Array.from({length:51},(_,i)=>'applied-'+String(i).padStart(2,'0'));
+  for(const name of files) f.write(name,name+'\n'+'x'.repeat(10_000)+'\n');
+  const syncedMain=f.commit('large upstream change');
+  const parent=syncMain(f);
+  f.git(['checkout','-q','current']);
+  f.git(['merge','--no-ff','-qm','update target',parent]);
+  const head=f.revision();
+  const initial=f.plan(parent,head,syncedMain);
+  assert.equal(initial.baseDiff,'');
+  assert.deepEqual(initial.manifest.appliedUpstream,[{merge:parent,paths:files}]);
+  assert.deepEqual(initial.manifest.upstream,files);
+  assert.deepEqual(initial.manifest.outstandingUpstream,[]);
+  assert.deepEqual(initial.coverage.syncs,[{merge:parent,base:f.b,head:syncedMain,previous:f.main}]);
+
+  f.git(['checkout','-q','main']);
+  const outstanding=Array.from({length:50},(_,i)=>'pending-'+String(i).padStart(2,'0'));
+  for(const name of outstanding) f.write(name,'only on newer main\n');
+  const later=f.commit('not synchronized');
+  const pending=f.plan(parent,head,later);
+  assert.deepEqual(pending.manifest.outstandingUpstream,outstanding);
+  assert.deepEqual(pending.manifest.upstream,[...files,...outstanding]);
+  assert.deepEqual(pending.manifest.appliedUpstream,initial.manifest.appliedUpstream);
+  assert.equal(pending.baseDiff,f.git(['diff','--no-renames','--full-index','--binary',later,syncedMain,'--',...outstanding]));
+  assert.match(pending.baseDiff,/^-only on newer main$/m);
+  assert.ok(!pending.baseDiff.includes('applied-'));
+  f.write('one-more','exceeds the remaining budget\n');
+  assert.throws(()=>f.plan(parent,head,f.commit('51 outstanding paths')),/file budget/);
+});
+
 test('a clean main sync keeps the latest product change fresh, and all prior receipts cover its next child',t=>{
   const f=fixture(t);
   const original=f.plan(f.b,f.head);
