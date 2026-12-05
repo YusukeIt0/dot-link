@@ -1,3 +1,5 @@
+import { bindDesignationApproval } from './designation-approval.ts';
+import { placeApprovalCard } from './place-approval.ts';
 import { bindPlaceAssociationPanel } from './place-association-settings.ts';
 import { FactorHistorySettings, historySources, historyPeriods, type HistoryPeriod, type HistorySource } from './factor-history-settings.ts';
 import { SwitchBotSharing, type SwitchBotStatus } from './switchbot-sharing.ts';
@@ -83,6 +85,7 @@ let photoRevision = 0;
 let photoSelecting = false;
 let photosSupported = false;
 let conversationDeleteSupported = false;
+let placeConversationSupported = false;
 let deletingConversation = false;
 let deletionNotice: 'pending' | 'deleted' | 'failed' | undefined;
 const transcript = el<HTMLTextAreaElement>('transcript');
@@ -275,6 +278,11 @@ el<HTMLSelectElement>('factor-history-period').onchange = event => {
 renderArchiveSettings();
 const places = bindPlaceAssociationPanel(document, text => confirm(text), command => command
   ? api('/api/place-associations', 'POST', JSON.stringify(command)) : api('/api/place-associations'));
+const pairedPlaceTarget = () => session.token && session.credentials ? session.version + ':' + session.credentials.origin : undefined;
+const placeApproval = bindDesignationApproval(document, async (target, {source, ...command}) => {
+  if (source !== 'place' || target !== pairedPlaceTarget() || exited || !pageActive || document.hidden || navigator.onLine === false) throw new Error('Connection changed');
+  return api('/api/place-associations', 'POST', JSON.stringify(command));
+}, () => { if (!exited && session.token && relayRestored) updates.start(); });
 const weatherSharing = new WeatherSharing({
   target: () => session.token ? session.credentials?.origin ?? location.origin : undefined,
   api: input => session.location('/api/weather', input), changed: () => renderWeatherStatus(),
@@ -404,7 +412,9 @@ el<HTMLInputElement>('mobility-share').onchange = () => locationSharing.setMobil
 const connectionTransitions = new ConnectionTransitions({
   session,
   stopUpdates: () => {
-    updates.stop(); places.receive(undefined);
+    updates.stop(); places.receive(undefined); placeApproval.receive();
+    placeConversationSupported = false; draftReplyTo = transcript.value.trim() ? null : undefined;
+    recordedReplyTo = null; pendingReplyTo = undefined;
     conversationDeleteSupported = false; deletingConversation = false; deletionNotice = undefined;
   },
   cancelPlayback: () => playback.cancel(),
@@ -553,7 +563,7 @@ function reconcileRemovedRows(change: ReturnType<ConversationState['receive']>):
     progress.stopWaiting(id);
     if (id === pendingId) {
       if (pendingText === draftIdentity(transcript.value.trim(), photos)) {
-        transcript.value = ''; resizeTranscript(); clearPhotos();
+        transcript.value = ''; draftReplyTo = undefined; resizeTranscript(); clearPhotos();
       }
       clearPendingSend();
       if (progress.phase === 'sending') progress.setPhase('idle');
@@ -568,7 +578,7 @@ function reconcileRemovedRows(change: ReturnType<ConversationState['receive']>):
 function currentReceipt(): string { return receiptCaption(conversation.visible); }
 function currentNewReplies(): string { return newReplyCaption(conversation.unreadCount); }
 
-interface Snapshot { revision: string; availabilityChallenge?: AvailabilityChallenge; routingDecisions?: RoutingDecision[]; status: { subscribed: boolean; clientVersion?: string; photoAttachments?: number; factorHistoryProtocol?: number; placeAssociationProtocol?: number; conversationDeleteProtocol?: number; deviceName?: string; sttProvider?: unknown; sttModel?: unknown } & LocationRelayStatus & HistoryStatus & WeatherStatus & HealthStatus & SwitchBotStatus; messages: Message[]; }
+interface Snapshot { revision: string; placeApproval?: unknown; availabilityChallenge?: AvailabilityChallenge; routingDecisions?: RoutingDecision[]; status: { subscribed: boolean; clientVersion?: string; photoAttachments?: number; factorHistoryProtocol?: number; placeAssociationProtocol?: number; placeConversationProtocol?: number; conversationDeleteProtocol?: number; deviceName?: string; sttProvider?: unknown; sttModel?: unknown } & LocationRelayStatus & HistoryStatus & WeatherStatus & HealthStatus & SwitchBotStatus; messages: Message[]; }
 function receiveUpdate(snapshot: Snapshot, initial = false, resumed = false): void {
   if (exited) return;
   connectionDiagnostics.receive(snapshot.routingDecisions);
@@ -591,7 +601,10 @@ function receiveUpdate(snapshot: Snapshot, initial = false, resumed = false): vo
   const target = session.token ? session.version + ':' + (session.credentials?.origin ?? location.origin) : undefined;
   archiveSettings.receive(target, supportedHistory);
   conversationDeleteSupported = snapshot.status.conversationDeleteProtocol === 1 && !!session.credentials;
-  places.receive(snapshot.status.placeAssociationProtocol === 1 && session.credentials ? target : undefined);
+  const pairedPlaces = snapshot.status.placeAssociationProtocol === 1 ? pairedPlaceTarget() : undefined;
+  places.receive(pairedPlaces, snapshot.status.placeConversationProtocol === 1);
+  placeApproval.receive(pageActive && !document.hidden ? pairedPlaces : undefined, placeApprovalCard(snapshot.placeApproval));
+  placeConversationSupported = snapshot.status.placeConversationProtocol === 1 && !!session.credentials;
   const archive = archiveSettings.status();
   if (archivePanel.open && supportedHistory && (resumed || (!archive.settings && !archive.failed)))
     void archiveSettings.refresh();
@@ -607,6 +620,7 @@ function receiveUpdate(snapshot: Snapshot, initial = false, resumed = false): vo
   progress.connection = 'online'; progress.dotConnected = subscribed === true; attachLocation();
   if (snapshot.status.deviceName) { hostName = snapshot.status.deviceName; namedHost = true; }
   const update = conversation.receive(snapshot.messages, initial, message => locationSharing.acceptsAnnouncement(message));
+  recheckReplyContext();
   reconcileRemovedRows(update);
   if (pendingId && !busy && progress.phase === 'error') settleDraft(conversation.find(pendingId));
   for (const message of snapshot.messages) {
@@ -653,7 +667,7 @@ const updates = new LiveUpdates<Snapshot>(async (revision, signal) => {
   }
 }, receiveUpdate, error => {
   progress.connectionFailure = connectionFailure(error, navigator.onLine);
-  places.receive(undefined);
+  places.receive(undefined); placeApproval.receive();
   progress.connection = 'offline'; updateRuntime();
 });
 
@@ -723,8 +737,8 @@ function setReadAloud(enabled: boolean): void {
   updateRuntime();
 }
 el('tts').onclick = () => setReadAloud(!tts);
-el('previous').onclick = () => { standby?.activity(); conversation.navigate(-1); showMessage(); };
-el('next').onclick = () => { standby?.activity(); conversation.navigate(1); showMessage(); };
+el('previous').onclick = () => { standby?.activity(); conversation.navigate(-1); showMessage(); recheckReplyContext(); };
+el('next').onclick = () => { standby?.activity(); conversation.navigate(1); showMessage(); recheckReplyContext(); };
 el('conversation-delete').onclick = async () => {
   const row = conversation.visible;
   const ref = row?.delete_ref;
@@ -762,13 +776,30 @@ function canDeleteVisible() {
 }
 let pendingId: string | undefined;
 let pendingText: string | undefined;
+// A typed draft or recording can start before a new reply moves the thread.
+// null means it began without a current reply, undefined means typing has not started.
+let draftReplyTo: string | null | undefined;
+let recordedReplyTo: string | null = null;
+let pendingReplyTo: string | undefined;
+function currentReply(id: string | null | undefined) {
+  if (!id || !placeConversationSupported || !session.credentials || progress.connection !== 'online') return;
+  const row = conversation.find(id);
+  if (row?.reply && !row.historical_only && row.kind !== 'notification' && locationSharing.acceptsAnnouncement(row) &&
+      conversation.selected?.id === id && conversation.position(id) === conversation.count &&
+      (!conversation.visibleId || conversation.visibleId === id)) return id;
+}
+function recheckReplyContext() {
+  if (draftReplyTo && !currentReply(draftReplyTo)) draftReplyTo = null;
+  if (recordedReplyTo && !currentReply(recordedReplyTo)) recordedReplyTo = null;
+  if (pendingReplyTo && !currentReply(pendingReplyTo)) pendingReplyTo = undefined;
+}
 function draftIdentity(text: string, attachments: PhotoAttachment[]): string {
   return attachments.length ? JSON.stringify({text, photos: attachments}) : text;
 }
 function clearPendingSend(): void {
   pendingDelivery.clear();
   pendingId = undefined;
-  pendingText = undefined;
+  pendingText = undefined; pendingReplyTo = undefined;
 }
 function showSendProblem(message: string): void {
   progress.setPhase('error');
@@ -787,7 +818,7 @@ function settleDraft(message?: Message): boolean {
   }
   if (!message.reply && !['accepted', 'replied', 'chat_handoff'].includes(message.status)) return false;
   if (pendingText === draftIdentity(transcript.value.trim(), photos)) {
-    transcript.value = ''; resizeTranscript(); clearPhotos();
+    transcript.value = ''; draftReplyTo = undefined; resizeTranscript(); clearPhotos();
   }
   clearPendingSend();
   progress.waiting(message.id, message.createdAt, Date.now());
@@ -845,15 +876,21 @@ sendButton.onclick = async () => {
   try {
     if (definitelyUnsent(conversation.find(pendingId))) clearPendingSend();
     if (pendingText !== identity) {
-      const preparedId = await pendingDelivery.prepare(identity, audioTraceId, id => definitelyUnsent(conversation.find(id)));
+      const firstId = audioTraceId ?? crypto.randomUUID();
+      const preparedId = await pendingDelivery.prepare(identity, firstId, id => definitelyUnsent(conversation.find(id)));
       if (exited || !session.isCurrent(version)) return;
+      // After relaunch the digest can recover the same outgoing ID, but it
+      // cannot identify the original reply. Never bind that retry to a new one.
+      pendingReplyTo = preparedId === firstId ? currentReply(draftReplyTo) : undefined;
       pendingId = preparedId; pendingText = identity; audioTraceId = undefined;
     }
     if (version !== session.version || exited) return;
     submittedId = pendingId!;
     progress.begin(submittedId, 'sending'); updateRuntime();
     timing.mark(submittedId, 'utterance_sent');
-    const message = await api<Message>('/api/utterances', 'POST', JSON.stringify({id:submittedId,text, ...(attachments.length ? {photos: attachments} : {})}));
+    pendingReplyTo = currentReply(pendingReplyTo);
+    const message = await api<Message>('/api/utterances', 'POST', JSON.stringify({id:submittedId,text,
+      ...(pendingReplyTo ? {reply_to: pendingReplyTo} : {}), ...(attachments.length ? {photos: attachments} : {})}));
     if (pendingId !== submittedId) return;
     timing.mark(submittedId, 'utterance_accepted');
     reportTiming(submittedId);
@@ -866,7 +903,11 @@ sendButton.onclick = async () => {
   }
   finally { if (!exited && session.isCurrent(version)) { busy = false; sendButton.disabled = !transcript.value.trim(); flushPendingDisplay(); syncRuntimeEffects(); } }
 };
-transcript.oninput = () => { sendButton.disabled = busy || !transcript.value.trim(); syncRuntimeEffects(); };
+transcript.oninput = () => {
+  if (!transcript.value.trim()) draftReplyTo = undefined;
+  else if (draftReplyTo === undefined) draftReplyTo = currentReply(conversation.visibleId) ?? null;
+  sendButton.disabled = busy || !transcript.value.trim(); syncRuntimeEffects();
+};
 
 let bridge: EvenAppBridge | undefined;
 let clip: Uint8Array | undefined;
@@ -1064,7 +1105,7 @@ function applyLanguage(): void {
   setLanguage(next); document.documentElement.lang = next;
   renderLanguageOptions();
   renderStaticAccessibility();
-  renderLocationStatus(); renderHistoryStatus(); renderWeatherStatus(); renderHealthStatus(); renderSwitchBotStatus(); renderArchiveSettings(); places.render();
+  renderLocationStatus(); renderHistoryStatus(); renderWeatherStatus(); renderHealthStatus(); renderSwitchBotStatus(); renderArchiveSettings(); places.render(); placeApproval.render();
   for (const { element, key } of staticLabels) {
     // Runtime status/controls may have replaced the initial label.
     if (supportedLanguages.some(locale => element.textContent === message(key, locale))) element.textContent = t(key);
@@ -1119,7 +1160,7 @@ const recorder = new VoiceInput({
         flushPendingDisplay();
         return;
       }
-      transcript.value = text; resizeTranscript(); sendButton.disabled = false;
+      draftReplyTo = recordedReplyTo; transcript.value = text; resizeTranscript(); sendButton.disabled = false;
       progress.review(); notice.textContent = '';
       display(() => t('even.transcribed'), text);
       busy = false; clearClip();
@@ -1152,6 +1193,9 @@ const recorder = new VoiceInput({
         else display(() => t('even.g2_connected'), () => recorder.source === 'wake' ? idleVoicePrompt() : (operationPreferences.disableHoldRecording ? idleVoicePrompt() : t('even.no_audio_received_hold_to_speak_again')));
       }
       if (state === 'idle' && conversation.hasPendingDisplay) flushPendingDisplay();
+      if (state === 'starting' || (state === 'recording' && recorder.source === 'wake')) {
+        recordedReplyTo = currentReply(conversation.visibleId) ?? null;
+      }
       if (state === 'starting') { progress.setPhase('microphone'); audioTraceId = undefined; clearClip(); display(() => t('even.starting_microphone'), () => holdRecording ? t('even.release_to_stop') : t('even.use_the_recording_button_to_stop')); }
       if (state === 'recording') {
         standby?.activity();
@@ -1311,7 +1355,7 @@ discardButton.onclick = () => {
 // A hidden phone page is not an explicit glasses-app exit. Keep the receiver
 // and app-level standby alive; physical display power remains OS-owned.
 window.addEventListener('pagehide', () => {
-  exitDiagnostics.record('pagehide'); pageActive = false; hasCurrentMacStatus = false;
+  exitDiagnostics.record('pagehide'); pageActive = false; hasCurrentMacStatus = false; placeApproval.receive();
   glassesAvailability.invalidate(); updateRuntime(false);
 });
 function stopSession(): void {
@@ -1319,7 +1363,7 @@ function stopSession(): void {
   exitDiagnostics.record('stop-session');
   stopAvailabilityEvents?.(); glassesAvailability.invalidate();
   void locationSharing.stop();
-  places.receive(undefined);
+  places.receive(undefined); placeApproval.receive();
   exited = true; pageActive = false; session.stop(); clearPhotos(); pendingText = undefined;
   renderConnectionHeader();
   disconnectRetry.stop(); clearTimeout(disconnectRestoreTimer);
@@ -1334,7 +1378,7 @@ function retireSupersededRuntime(): void {
   stopAvailabilityEvents?.(); glassesAvailability.invalidate();
   runtimeNative.retire();
   disconnectRetry.stop(); clearTimeout(disconnectRestoreTimer);
-  places.receive(undefined);
+  places.receive(undefined); placeApproval.receive();
   exited = true; pageActive = false; clearPhotos(); pendingText = undefined;
   session.stop(); updates.stop();
   if (statusTimer) clearInterval(statusTimer); statusTimer = undefined;
@@ -1596,10 +1640,10 @@ window.addEventListener('offline', () => {
     glassesAvailability.cancelReading();
     glassesAvailability.refreshCase(bridge);
   } else glassesAvailability.invalidate();
-  places.receive(undefined);
+  places.receive(undefined); placeApproval.receive();
   progress.connectionFailure = 'phone'; progress.connection = 'offline'; updateRuntime();
 });
-document.addEventListener('visibilitychange', () => { exitDiagnostics.record(document.hidden ? 'hidden' : 'visible'); if (exited) return; standby?.check(); updateRuntime(); if (!document.hidden) { if (!disconnectRestoreReady && bridge) void restoreRelay(bridge); else if (disconnectJournal.pending.length) void disconnectRetry.run(); if (session.token && relayRestored) updates.start(); } });
+document.addEventListener('visibilitychange', () => { exitDiagnostics.record(document.hidden ? 'hidden' : 'visible'); if (exited) return; if (document.hidden) placeApproval.receive(); standby?.check(); updateRuntime(); if (!document.hidden) { if (!disconnectRestoreReady && bridge) void restoreRelay(bridge); else if (disconnectJournal.pending.length) void disconnectRetry.run(); if (session.token && relayRestored) updates.start(); } });
 
 void connect().catch(() => {
   if (exited) return;

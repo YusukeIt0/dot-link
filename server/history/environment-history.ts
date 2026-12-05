@@ -181,6 +181,11 @@ export class EnvironmentHistory {
     finally { opened.plain.fill(0); }
   }
 
+  distinctDesignatedPlans(owner:string, first:string, second:string) {
+    const a=this.resolveDesignatedPlan(owner,first), b=this.resolveDesignatedPlan(owner,second);
+    return typeof a!=='string' && typeof b!=='string' && a.version.id!==b.version.id;
+  }
+
   bindingStatus(owner: string, binding: string): 'current' | 'retired' | 'unavailable' {
     const result = this.resolveDesignatedPlan(owner, binding);
     return typeof result === 'string' ? result : 'current';

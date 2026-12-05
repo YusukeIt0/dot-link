@@ -129,7 +129,7 @@ Keep Dot Link running in Even Hub to let it answer the Mac while you use another
 
 Hold to record on G2 and release to stop, or tap the microphone in the Even companion. Tap the same button again to stop and transcribe; the adjacent trash button discards recording or transcription without sending. Recordings are limited to 30 seconds. **Send after transcription** is on by default; turn it off to edit the text before sending with the up arrow. Use the left/right arrows to browse conversation history and the speaker button to turn read aloud on or off. **Display settings** controls idle timeout, wake gestures and head-raise behavior.
 
-To delete a local conversation, use the arrows to select its question, answer or a follow-up on the paired phone. Choose **Delete from this Mac** and confirm. Deleting any part of that exchange removes the question, first answer and linked follow-ups. Deleting a standalone message from Dot removes that message. Your saved places have their own controls in **Places for Dot**. ChatGPT manages its own copy of the conversation.
+To delete a local conversation, use the arrows to select its question, answer or a follow-up on the paired phone. Choose **Delete from this Mac** and confirm. Deleting any part of that exchange removes the question, first answer and linked follow-ups. Deleting a standalone message from Dot removes that message. Your saved places have their own controls in **Saved places**. ChatGPT manages its own copy of the conversation.
 
 In **Operation settings**, **Disable hold-to-record** blocks manual recording on both G2 and the phone and discards any manual recording in progress. It does not enable wake listening; use separately enabled Hey dot or text input.
 
@@ -238,9 +238,9 @@ Reading history makes no new provider request. [Storage, access and deletion](pr
 
 ## Remember a place for a particular purpose
 
-You can ask about a place once without saving it. On a paired companion and Mac that offer **Sharing settings → Places for Dot**, ask through the companion or glasses to remember a specific designation. For example, “Next time we meet at the exhibition, use the north entrance.” Open **Places for Dot** and review the suggestion, its purpose and the location or dated plan. Confirm only the designation you mean. A suggestion expires after five minutes.
+Talk to Dot as usual. A question about today’s meeting place needs no setup. If Dot asks, “Use the south entrance next time?” and you reply, “Yes, same place next time,” that reply can save the designation. You can also tell Dot to change the meeting entrance or forget it. A correction applies to the specified entrance. The other places you use keep their own meanings.
 
-Use **Save as a new place** for a distinct purpose. To change an existing designation, select it and choose **Replace with this suggestion**. Choose **Keep both for the same purpose** only when both sources actually apply. The same name can describe different entrances. You can inspect or forget each designation separately.
+On a compatible paired companion, Dot Link can match your reply to the question you were answering. If you want to see the proposed change first, its details can appear in the conversation with one action. You can also inspect saved places under **Sharing settings → Saved places**. A chat without a verified link to the paired participant can still use the place for that conversation. Its messages alone cannot change the Mac’s saved designations.
 
 An independently specified point stays until you change or forget it or remove its owner pairing. A designated plan depends on access to the original plan. A link to a saved place follows your corrections to that place. Forgetting a designation stops future local use and leaves past replies available to read. A fresh designation and confirmation are required to remember it again. Your Mac cannot erase a conversation or memory already held by the external Dot.
 
