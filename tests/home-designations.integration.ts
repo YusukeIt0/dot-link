@@ -562,6 +562,42 @@ function instructionPart(clause:string,purpose_words:string,target_words:string)
   return {clause,purpose_words,target_words};
 }
 
+test('one Japanese future qualifier can apply to two named room meters',async t=>{
+  const f=await household(t);
+  f.sensors[0].name='青い温度計';f.sensors[1].name='赤い温度計';
+  const devices=(await f.tool('get_switchbot_context')).devices as {name:string;device_ref:string}[];
+  const question=await f.ask('次から書斎は青い温度計、寝室は赤い温度計で');
+  const parts=[instructionPart('書斎は青い温度計','書斎','青い温度計'),instructionPart('寝室は赤い温度計','寝室','赤い温度計')];
+  for(const [i,part] of parts.entries()) {
+    const selected=devices.find(d=>d.name===part.target_words)!;
+    const result=await f.tool('propose_home_designation',{...question,action:'save',intent:'explicit_instruction',
+      room:part.purpose_words,description:'部屋の温度確認',device_ref:selected.device_ref,instruction_part:part});
+    assert.equal(result.status,'saved');
+    assert.deepEqual(result.applied.map((p:{clause:string})=>p.clause),parts.slice(0,i+1).map(p=>p.clause));
+  }
+  for(const [part,temperature] of [[parts[0],30],[parts[1],21]] as const) {
+    const {matches}=await f.tool('get_saved_home_devices',{query:part.purpose_words,utterance_id:question.utterance_id});
+    assert.equal(matches.length,1);
+    assert.equal(matches[0].device_name_at_confirmation,part.target_words);
+    assert.equal((await f.tool('get_switchbot_context',{device_ref:matches[0].device.device_ref})).state.temperature,temperature);
+  }
+  assert.equal((await f.phone('/api/updates')).value.homeApproval,undefined);
+});
+
+test('a Japanese answer using blue today and red from next time saves just the ongoing choice',async t=>{
+  const {f,respond,replacement,lookup}=await offerStudioMeter(t,'今日は青で、次から赤で');
+  assert.deepEqual((await lookup()).matches,[]);
+  const result=await respond('redirect',{...replacement,target_words:'赤',instruction_words:'次から'});
+  assert.equal(result.status,'saved');
+  const {matches}=await lookup();
+  assert.equal(matches.length,1);
+  assert.equal(matches[0].device_name_at_confirmation,'赤い計器');
+  assert.doesNotMatch(matches[0].description,/青/u);
+  assert.equal((await f.tool('get_switchbot_context',{device_ref:matches[0].device.device_ref})).state.temperature,21);
+  assert.deepEqual(f.reads,['meter-b']);assert.deepEqual(f.commands,[]);
+  assert.equal((await f.phone('/api/updates')).value.homeApproval,undefined);
+});
+
 test('one paired instruction saves two named meters for their respective rooms exactly once',async t=>{
   const f=await household(t);
   const tools=(await f.rpc('tools/list',{})).result.tools;
