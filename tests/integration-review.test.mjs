@@ -44,6 +44,7 @@ test('an exact prior range is traceable and overlapping and fresh code is reasse
   const f=fixture(t),p=f.plan(f.b,f.head);
   assert.deepEqual(p.coverage.segments.map(x=>x.pr),[1,2]);
   assert.deepEqual(p.manifest.fresh,['reader']);
+  assert.deepEqual(p.manifest.attachments,[['dispatch','other'],['reader']]);
   assert.deepEqual(p.manifest.shared.sort(),['dispatch','reader']);
   assert.match(p.attachments.join(''),/\+two/);assert.match(p.attachments.join(''),/\+old/);
   assert.match(p.diff,/\+updated/);assert.match(p.attachments.join(''),/\+new/);
@@ -82,6 +83,41 @@ test('file and input budgets still apply to uncovered changes',t=>{
   assert.throws(()=>f.plan(f.b,tooMany),/file budget/);
   f.git(['checkout','-qb','large',f.head]);f.write('large','x'.repeat(510_000));const large=f.commit('large');
   assert.throws(()=>f.plan(f.b,large),/budget|readable input|ENOBUFS/);
+});
+// A nearly full fresh file map leaves little room to move new paths between layers.
+function attachmentFixture(t, sizes) {
+  const f=fixture(t);
+  f.git(['checkout','-q',f.branch]);
+  const previous=Object.fromEntries(sizes.map((size,i)=>['runtime-'+i,'x'.repeat(size)+'\n']));
+  previous['earlier.md']='m'.repeat(490_000)+'\n';
+  const parent=f.layer(3,previous);
+  f.git(['checkout','-qb','fresh',parent]);
+  for(let i=0;i<48;i++) f.write('new-'+i,i===0?'z'.repeat(140_000)+'\n':'new\n');
+  const head=f.commit('fresh files');
+  return {f,run:()=>f.plan(parent,head),parent,head};
+}
+test('a second bounded placement preserves every mandatory patch and the full fresh diff',t=>{
+  // With the usual order, both layers have over 250 KB used by the time
+  // runtime-3 (260 KB) is reached. The same bytes fit in a different order.
+  const {f,run,parent,head}=attachmentFixture(t,[5_000,250_000,115_000,260_000]);
+  const p=run(), earlier=p.manifest.attachments.flat();
+  assert.deepEqual([...earlier].sort(),['dispatch','other','reader','runtime-0','runtime-1','runtime-2','runtime-3']);
+  assert.deepEqual(p.manifest.priorEvidenceOnly,['earlier.md']);
+  assert.deepEqual(p.manifest.prior['earlier.md'],[3]);
+  assert.equal(p.manifest.fresh.length,48);
+  const patch=(from,to,names)=>f.git(['--literal-pathspecs','diff','--no-ext-diff','--no-textconv','--no-renames','--full-index','--binary',from,to,'--',...names]);
+  assert.equal(p.diff,patch(parent,head,p.manifest.fresh));
+  for(const [i,names] of p.manifest.attachments.entries()) {
+    assert.equal(p.attachments[i],names.map(name=>patch(f.main,parent,[name])).join(''));
+    const input=i===0?p.baseDiff:p.diff, paths=i===0?p.manifest.residual:p.manifest.fresh;
+    assert.ok(new Set([...names,...paths]).size<=50);
+    assert.ok(Buffer.byteLength(input+p.attachments[i])<=500_000);
+  }
+  assert.deepEqual(run(),p);
+});
+test('three indivisible mandatory patches that each need a different layer refuse assessment',t=>{
+  const {run}=attachmentFixture(t,[260_000,260_000,260_000]);
+  assert.throws(run,/Cannot fit the complete integrated implementation/);
 });
 test('only a complete marker on an in-repository PR opts into coverage',()=>{
   const issue={body:'Body\n'+integrationMarker+'\n'},repo={full_name:'YusukeIt0/dot-link'};

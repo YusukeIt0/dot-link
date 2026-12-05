@@ -145,29 +145,49 @@ export function integrationInputs({main, base, head, branch}, readReceipt, git =
   if (!diff.trim() || Buffer.byteLength(baseDiff)>500_000) limit('Empty current review or oversized integration context');
   // Keep previously certified code available for cross-file reasoning. Attach
   // an earlier change to the same layer as its fresh change when possible.
-  const buckets = [
-    {files:baseFiles,bytes:Buffer.byteLength(baseDiff),parts:[],included:[]},
+  const newBuckets = () => [
+    {files:new Set(baseFiles),bytes:Buffer.byteLength(baseDiff),parts:[],included:[]},
     {files:new Set(fresh),bytes:Buffer.byteLength(diff),parts:[],included:[]},
   ];
+  function attach(buckets, item) {
+    const {name,contents,size} = item;
+    const available = buckets.filter(b=>(b.files.has(name) || b.files.size<50) && b.bytes+size<=500_000)
+      .sort((a,b)=>Number(b.files.has(name))-Number(a.files.has(name)) || a.bytes-b.bytes);
+    const destination = available[0];
+    if (!destination) return false;
+    destination.parts.push(contents);destination.included.push(name);
+    destination.bytes+=size;destination.files.add(name);
+    return true;
+  }
   const auxiliary = name=>/^(tests?\/|docs\/)|\.(md|mdx)$/.test(name);
-  const supporting = [...owners.keys()].filter(name=>!shared.includes(name))
-    .sort((a,b)=>Number(auxiliary(a))-Number(auxiliary(b)) || (a<b?-1:1));
-  const omitted = [];
-  for (const name of [...shared,...supporting]) {
-    const available = buckets.filter(b=>b.files.has(name) || b.files.size<50).sort((a,b)=>Number(b.files.has(name))-Number(a.files.has(name)) || a.bytes-b.bytes);
+  const sharedNames = new Set(shared);
+  const supporting = [...owners.keys()].filter(name=>!sharedNames.has(name)).sort();
+  const required = [...shared,...supporting.filter(name=>!auxiliary(name))];
+  const requiredItems = [];
+  let bytesNeeded = Buffer.byteLength(baseDiff) + Buffer.byteLength(diff);
+  const cannotFit = () => limit('Cannot fit the complete integrated implementation. Narrow the uncovered change or review a smaller complete range.');
+  for (const name of required) {
     const contents = patch(anchor,frontier,[name]);
     if (!contents) continue;
     const size = Buffer.byteLength(contents);
-    const destination = available.find(b=>b.bytes+size<=500_000);
-    if (!destination) {
-      // The reviewer needs the actual runtime and contract changes, including
-      // the producers and consumers introduced by separate child PRs.
-      if (shared.includes(name) || !auxiliary(name)) limit('Cannot fit the complete integrated implementation');
-      omitted.push(name);
-      continue;
-    }
-    destination.parts.push(contents);destination.included.push(name);
-    destination.bytes+=size;destination.files.add(name);
+    bytesNeeded += size;
+    // Across both layers only 100 different attachments and 1 MB can ever fit.
+    if (requiredItems.length===100 || bytesNeeded>1_000_000) cannotFit();
+    requiredItems.push({name,contents,size});
+  }
+  let buckets = newBuckets();
+  if (!requiredItems.every(item=>attach(buckets,item))) {
+    // Retry only on a placement failure. Smaller patches can use a nearly full
+    // layer without displacing a larger patch which only fits in the other one.
+    buckets = newBuckets();
+    const bySize = requiredItems.slice().sort((a,b)=>a.size-b.size);
+    if (!bySize.every(item=>attach(buckets,item))) cannotFit();
+  }
+  // Process optional evidence once, after every required patch has a home.
+  const omitted = [];
+  for (const name of supporting.filter(auxiliary)) {
+    const contents = patch(anchor,frontier,[name]);
+    if (contents && !attach(buckets,{name,contents,size:Buffer.byteLength(contents)})) omitted.push(name);
   }
   const attachments = buckets.map(b=>b.parts.join(''));
   const coveredMerges = new Set([...segments.map(s=>s.merge),...synchronized.keys()]);
