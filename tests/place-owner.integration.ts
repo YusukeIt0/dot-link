@@ -317,6 +317,9 @@ test('opening a forgotten designation’s answer never announces it again or rea
   const rows=historical((await f.phone('/api/updates')).value.messages);
   assert.deepEqual(rows.map(row=>row.reply).sort(),[reply,followup].sort());
   assert(rows.every(row=>row.historical_only===true && row.delete_ref==='question:'+question));
+  // Shipped and compact history formats project the same owner-authorized rows.
+  const compact=(await f.phone('/api/messages',undefined,f.owner,{Accept:'*/*;h=1,application/vnd.dotlink.chat-handoff+json'})).value;
+  assert.deepEqual(historical(compact),rows);
   const even=new ConversationState();
   const mayAnnounce=()=>true;
   const received=even.receive(rows,false,mayAnnounce);

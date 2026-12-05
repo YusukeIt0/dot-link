@@ -41,6 +41,14 @@ The Mac holds a pending reply for up to ten seconds across unknown readings, mis
 
 `ConnectionTransitions` is the shared application reset boundary. `RelaySession.restart()` still owns cancellation and generation changes; callers and parsed API responses check that generation before changing application state. A phone page becoming hidden remains distinct from an explicit glasses-app exit.
 
+## Updating the phone and Mac separately
+
+A paired phone can send a message, receive the reply, and reopen the conversation when either app updates first. The phone asks for optional history fields in its HTTP `Accept` header. An earlier Mac ignores the unfamiliar format and returns its ordinary conversation. A newer Mac serves the earlier phone’s format and keeps historical replies available for browsing.
+
+The current phone uses `*/*;h=1` alongside the established handoff, submission or routing formats. The complete value fits within 128 bytes for every supported version, so it adds no CORS preflight header to an earlier Mac. The Mac also accepts the longer history format sent by the first 0.5.0 Beta. Only the updates GET and utterance POST need permission for its explicit `accept` preflight header. The existing pairing and origin checks still apply.
+
+The HTTP suite runs this exchange with the current and preceding versions in both orders, and exercises the original 0.5.0 Beta headers. Its fixed release supplies both Mac 0.5.19 (143) and the unchanged Even 0.4.17 transport. When either product ships, update its baseline in `tests/even-update-order.integration.ts` to the commit for that release. Pin the Mac and Even revisions separately when their shipped code differs. Keep the incompatible Beta wire example while that installed version is supported.
+
 ## Coordinated state boundaries (#62)
 
 The planned boundaries span three dependent children:

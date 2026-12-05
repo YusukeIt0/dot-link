@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { connectionFailure, connectionFailureCaption, connectionFailureHint, RelayResponseError } from '../src/connection-failure.ts';
 import { RelaySession } from '../src/relay-session.ts';
-import { RelaySettings, CHAT_HANDOFF_MEDIA_TYPE, CONVERSATION_HISTORY_MEDIA_TYPE, TERMINAL_SEND_FAILURE_MEDIA_TYPE, acceptsTerminalSendFailure } from '../src/relay-connection.ts';
+import { RelaySettings, CHAT_HANDOFF_MEDIA_TYPE, CONVERSATION_HISTORY_ACCEPT, TERMINAL_SEND_FAILURE_MEDIA_TYPE, acceptsTerminalSendFailure, requestedRoutingVersion } from '../src/relay-connection.ts';
 import { InteractionStatus } from '../src/interaction-status.ts';
 import { setLanguage, supportedLanguages } from '../src/i18n.ts';
 
@@ -16,12 +16,12 @@ test('only observed evidence selects a side; network errors and timeouts do not 
   assert.equal(connectionFailure(new RelayResponseError('Unavailable'), false), 'relay');
 });
 
-function session(fetcher: typeof fetch, recover = false) {
+function session(fetcher: typeof fetch, recover = false, appVersion?: string) {
   const map = new Map<string, string>();
   const settings = new RelaySettings(() => ({getItem: key => map.get(key) ?? null, setItem: (key, value) => { map.set(key, value); }, removeItem: key => { map.delete(key); }}));
   settings.save({origin: 'https://fixture.example-tail.ts.net', token: 't'.repeat(43), expiresAt: Date.now() + 3600000,
     ...(recover ? {resumeToken: 'r'.repeat(43)} : {})});
-  return new RelaySession({settings, legacyToken: '', appOrigin: 'https://app.example', fetch: fetcher, rejected() {}, persistenceFailed() {}});
+  return new RelaySession({settings, appVersion, legacyToken: '', appOrigin: 'https://app.example', fetch: fetcher, rejected() {}, persistenceFailed() {}});
 }
 
 test('only utterance submissions opt in to terminal send failures alongside chat handoff', async t => {
@@ -35,11 +35,26 @@ test('only utterance submissions opt in to terminal send failures alongside chat
   await relay.request('/api/messages');
   await relay.updates(undefined, new AbortController().signal);
   const legacy = `application/json, ${CHAT_HANDOFF_MEDIA_TYPE}`;
-  const history = `${legacy}, ${CONVERSATION_HISTORY_MEDIA_TYPE}`;
-  assert.deepEqual(seen, [`${history}, ${TERMINAL_SEND_FAILURE_MEDIA_TYPE}`, history, history]);
+  const history = `${CONVERSATION_HISTORY_ACCEPT},${CHAT_HANDOFF_MEDIA_TYPE}`;
+  assert.deepEqual(seen, [`${history},${TERMINAL_SEND_FAILURE_MEDIA_TYPE}`, history, history]);
   assert.ok(acceptsTerminalSendFailure(seen[0]!));
   for (const absent of [undefined, '*/*', legacy, history, TERMINAL_SEND_FAILURE_MEDIA_TYPE + '-other', TERMINAL_SEND_FAILURE_MEDIA_TYPE + ';q=0']) {
     assert.equal(acceptsTerminalSendFailure(absent), false);
+  }
+});
+
+test('every supported routing version fits a single CORS-safelisted Accept value', async t => {
+  for (const version of ['0.5.0', '0.5.0 Beta', '999999.999999.999999', '999999.999999.999999 Beta']) {
+    const relay = session(async (_url, init) => {
+      const accept = new Headers(init?.headers).get('accept')!;
+      assert.equal(requestedRoutingVersion(accept), version);
+      assert(accept.split(',').includes(CHAT_HANDOFF_MEDIA_TYPE));
+      assert(Buffer.byteLength(accept) <= 128);
+      assert.doesNotMatch(accept, /[\x00-\x08\x0a-\x1f\x7f"():<>?@\[\]\\{}]/);
+      return Response.json({revision: 'test'});
+    }, false, version);
+    t.after(() => relay.stop());
+    await relay.updates(undefined, new AbortController().signal);
   }
 });
 
