@@ -42,6 +42,7 @@ async function fixture(t:TestContext,withOperations=false) {
       const turn=turns.get(id);
       return !turn || now-turn.createdAt>=300_000 || (latestOnly && order.at(-1)!==id)?undefined:turn;
     },
+    bindDesignationChoice:()=>true,
     answersDesignationOffer:(id:string)=>!!display && id===order.at(-1) && display.id===order.at(-2),
     claimDesignationDraft:(id:string,source:string,draft:unknown)=>{
       const signature=JSON.stringify([source,draft]);
@@ -135,6 +136,32 @@ test('a confirmed identity distinguishes a compound instruction even when the cu
   assert.deepEqual(f.commands,[]);
 });
 
+test('a clarification prepares named candidates in one inventory read, preserves the first assignment and rechecks the selected identity',async t=>{
+  const f=await fixture(t);
+  const origin=f.utter('In future use the Hall meter for Studio, and either meter for Bedroom.');
+  const first={clause:'the Hall meter for Studio',purpose_words:'Studio',target_words:'Hall'};
+  const part={clause:'either meter for Bedroom',purpose_words:'Bedroom',target_words:'either meter'};
+  const original={...origin,...f.save(0,'Studio'),intent:'explicit_instruction',instruction_part:first};
+  assert.equal((await f.chat.propose(original)).status,'saved');
+  const offer='For Bedroom, should I use Hall or Garden?';
+  const choices=[{words:'Hall',device_ref:f.refs[0]},{words:'Garden',device_ref:f.refs[1]}];
+  const question={...origin,room:'Bedroom',description:'Bedroom temperature',action:'save',intent:'clarify_part',instruction_part:part,offer,choices};
+  await assert.rejects(f.chat.propose({...question,choices:[choices[0],{...choices[1],device_ref:f.refs[0]}]}));
+  const before=f.sample();
+  const pending=await f.chat.propose(question);
+  assert.ok('proposal' in pending);
+  assert.deepEqual(await f.chat.propose(question),pending);
+  assert.deepEqual(f.sample(),{...before,lists:before.lists+1});
+  f.show(origin.utterance_id,offer);
+  const answer=f.utter('Garden, please.');
+  const selected={proposal:pending.proposal,answer_id:answer.utterance_id,answer_text:answer.instruction_text,decision:'select',choice_words:'Garden'};
+  await assert.rejects(f.chat.respond({...selected,choice_words:'Hall'}));
+  f.rename();
+  await assert.rejects(f.chat.respond(selected));
+  assert.deepEqual((await f.store.state(alice)).entries.map(entry=>entry.label),['Studio']);
+  assert.deepEqual(f.commands,[]);
+});
+
 test('a normal confirmation is bound to the exact offer and next owner reply; it never displays an implicit card',async t=>{
   const f=await fixture(t),start=f.utter('The hall meter is in the study.'),offer='Should I use the hall meter for the study next time?';
   const pending=await f.chat.propose({...start,...f.save(0,'Study'),intent:'ask',offer});
@@ -193,7 +220,7 @@ test('a declined normal offer cannot generate a later fallback from the same tur
   assert.deepEqual(f.chat.fallback(alice),[]);
   const fresh=f.utter('I want to review the study assignment.');
   const card=await f.chat.propose({...fresh,...f.save(0,'Study'),intent:'paired_fallback'});
-  assert.ok('proposal' in card && 'revision' in card);
+  assert.ok('proposal' in card && 'revision' in card && typeof card.revision==='string');
   assert.equal(f.chat.fallback(alice).length,1);assert.deepEqual(f.chat.fallback(bob),[]);
   const choice={action:'confirm',proposal:card.proposal,revision:card.revision};
   await assert.rejects(f.chat.fallbackChoice(bob,choice,()=>true));await assert.rejects(f.chat.fallbackChoice(alice,choice,()=>false));
@@ -274,7 +301,7 @@ test('a superseded explicit instruction cannot overwrite a subsequent owner turn
 test('a fallback hides while the store is unavailable and an old screen cannot save after another write', async t => {
   const f=await fixture(t);
   const card=await f.chat.propose({...f.utter('Let me confirm the study meter.'),...f.save(0,'Study'),intent:'paired_fallback'});
-  assert.ok('proposal' in card && 'revision' in card);
+  assert.ok('proposal' in card && 'revision' in card && typeof card.revision==='string');
   const locked=t.mock.method(f.store,'view',()=>{throw Error('fixture store unavailable');});
   assert.deepEqual(f.chat.fallback(alice),[]);
   locked.mock.restore();

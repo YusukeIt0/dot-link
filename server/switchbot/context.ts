@@ -304,28 +304,34 @@ export class SwitchBotContext {
   /** An explicitly selected, current inventory reference is the sole way to
    * establish the source binding retained by the owner's designation. */
   async bindDesignation(owner: string, ref: string, identifies?: (device:SwitchBotDevice)=>boolean) {
-    const lease = this.lease();
-    if (lease.owner !== owner || !lease.grant) throw unavailable();
-    const selected = this.deviceRef(ref,lease);
+    const [device]=await this.bindDesignations(owner,[{ref,identifies}]);
+    return device;
+  }
+  async bindDesignations(owner:string, choices:readonly {ref:string;identifies?:(device:SwitchBotDevice)=>boolean}[]) {
+    const lease=this.lease();
+    if(lease.owner!==owner || !lease.grant || !choices.length || choices.length>4) throw unavailable();
+    const grant=lease.grant;
+    const selected=choices.map(choice=>this.deviceRef(choice.ref,lease));
     try {
-      const client = await this.client(lease);
+      const client=await this.client(lease);
       this.check(lease);
       const inventory=await this.inventory(client,lease);
-      const device=this.matching(inventory,selected.device);
-      if(identifies) {
-        const named=inventory.filter(identifies);
-        if(named.length!==1 || named[0]!==device) {
-          throw new ToolRejection('designation_part_unverified','The quoted target must identify this device uniquely in the current household.');
+      return choices.map(({ref,identifies},index)=>{
+        const prior=selected[index],device=this.matching(inventory,prior.device);
+        if(identifies) {
+          const named=inventory.filter(identifies);
+          if(named.length!==1 || named[0]!==device) {
+            throw new ToolRejection('designation_part_unverified','The quoted target must identify this device uniquely in the current household.');
+          }
         }
-      }
-      const stillPresent = this.track(device);
-      const guard = () => this.current(lease) && stillPresent() && this.devices.get(ref) === selected &&
-        this.now() < selected.expires && (!selected.sourceGuard || selected.sourceGuard());
-      if (!guard()) throw stale();
-      const binding: SwitchBotBinding = {accountGeneration:lease.generation,grant:lease.grant,
-        id:device.id,kind:device.kind,type:device.type};
-      return {binding,name:device.name,guard};
-    } catch (error) { this.providerError(error,lease); }
+        const stillPresent=this.track(device);
+        const guard=()=>this.current(lease) && stillPresent() && this.devices.get(ref)===prior &&
+          this.now()<prior.expires && (!prior.sourceGuard || prior.sourceGuard());
+        if(!guard()) throw stale();
+        const binding:SwitchBotBinding={accountGeneration:lease.generation,grant,id:device.id,kind:device.kind,type:device.type};
+        return {binding,name:device.name,guard};
+      });
+    } catch(error) {this.providerError(error,lease);}
   }
   /** Rebind only inside this grant using current inventory. Neither the name
    * nor an owner-provided room description serves as a provider identity. */

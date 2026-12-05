@@ -24,6 +24,7 @@ export interface HomeOwnerInstruction {
   createdAt: number;
   current: () => boolean;
   part?: DesignationPart;
+  choiceWords?:string;
 }
 export type HomeRedirect = {device_ref:string; target_words:string; purpose_words?:string};
 type Entry = AssertionEntry<HomeTarget>;
@@ -131,6 +132,35 @@ export class HomeDesignations {
     return {status:matches.length>1?'ambiguous':matches[0]?.status??'empty',matches};
   }
 
+  private matchingDevice(owner:string,entries:readonly Entry[],targetWords:string) {
+    const words=normalized(targetWords);
+    const known=entries.filter(entry=>confirmedTarget(entry,words) && this.source.bindingStatus(owner,entry.target.device)==='active');
+    return (device:SwitchBotDevice)=>containsWords(device.name,words) || known.some(({target})=>
+      target.device.id===device.id && target.device.type===device.type && target.device.kind===device.kind);
+  }
+
+  async prepareChoices(instruction:HomeOwnerInstruction,part:DesignationPart,roomName:string,detail:string,
+    options:readonly {words:string;device_ref:string}[]) {
+    if(!matchesPurpose(part,roomName,detail) || !instruction.current()) throw unverified();
+    const owner=instruction.owner,state=await this.store.state(owner);
+    if(instruction.createdAt<=state.forgotAt) throw denied();
+    const requests=options.map(option=>({ref:option.device_ref,identifies:this.matchingDevice(owner,state.entries,option.words)}));
+    const devices=await this.source.bindDesignations(owner,requests);
+    if(new Set(devices.map(item=>item.binding.id)).size!==options.length) throw unverified();
+    const current=()=>instruction.current() && this.now()<instruction.createdAt+ttl &&
+      this.store.view(owner).revision===state.revision && devices.every(device=>device.guard());
+    if(!current()) throw denied();
+    return {current,select:async(words:string,replyCurrent:()=>boolean)=>{
+      const option=options.find(candidate=>candidate.words===words);
+      if(!option) throw unverified();
+      const allowed=()=>current() && replyCurrent();
+      if(!allowed()) throw denied();
+      const card=await this.prepare({action:'save',room:roomName,description:part.purpose_words+' · '+words,device_ref:option.device_ref},
+        {...instruction,current:allowed,choiceWords:words});
+      return this.confirm(owner,card.proposal,allowed,card.revision);
+    }};
+  }
+
   async prepare(raw:unknown,instruction:HomeOwnerInstruction) {
     const parsed=suggestion.safeParse(raw);
     if(!parsed.success) throw invalid();
@@ -144,7 +174,7 @@ export class HomeDesignations {
     }
     if(instruction.createdAt <= state.forgotAt || !instruction.current()) throw denied();
     const previous=command.action==='save' ? undefined : this.selectedEntry(owner,command.designation_ref,state.entries);
-    let identifies: ((device:SwitchBotDevice)=>boolean) | undefined;
+    let identifies=instruction.choiceWords?this.matchingDevice(owner,state.entries,instruction.choiceWords):undefined;
     if(part) {
       const words=normalized(part.target_words);
       if(previous && !matchesPurpose(part,previous.label,previous.description)) throw unverified();
@@ -154,9 +184,7 @@ export class HomeDesignations {
         if(matches.length!==1 || matches[0]!==previous) throw unverified();
       } else {
         if(!matchesPurpose(part,command.room,command.description)) throw unverified();
-        const known=state.entries.filter(entry=>confirmedTarget(entry,words) && this.source.bindingStatus(owner,entry.target.device)==='active');
-        identifies=device=>containsWords(device.name,words) || known.some(({target})=>
-          target.device.id===device.id && target.device.type===device.type && target.device.kind===device.kind);
+        identifies=this.matchingDevice(owner,state.entries,part.target_words);
       }
     }
     let change:AssertionChange<HomeTarget>,sourceGuard:()=>boolean;
