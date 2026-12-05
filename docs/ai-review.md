@@ -139,7 +139,7 @@ finding is not adopted. dotsweeper is not currently a required merge check and n
 approves, merges, implements or closes an item. Issue labeling follows the bounded rules below. Whether review completion
 becomes mandatory is a future maintainer decision, informed by actual use.
 
-Input limits are 150 KB of issue/PR text and human discussion, 250 KB of PR diff,
+Input limits are 150 KB of issue/PR text and human discussion, 500 KB of PR diff,
 60 KB of evidence/related context, and 50 changed files. Human scope-issue
 discussion is included with its body. Rendered output is bounded before posting;
 the machine receipt contains compact decisions, with explanations in visible prose.
@@ -147,6 +147,22 @@ Oversized inputs produce an explicit incomplete status,
 not a partial clean review. Each model job has a 15-minute timeout and 40-turn
 limit. There is no automatic retry or model fallback. Failed authentication,
 usage exhaustion or invalid results must not be interpreted as successful review.
+
+### Reviewing a large integration branch
+
+An in-repository PR can opt in by placing the following marker on a line of its own in the PR description.
+
+```html
+<!-- dot-link-integration-review:v1 -->
+```
+
+The workflow follows the first-parent history from the common ancestor with pinned main. Each reused step identifies the previously merged child, its exact target and head, the matching merged tree, its authenticated review and acceptance revisions, and the successful owning jobs. Findings, missing required independent review, or a different merge result leave the range for fresh review. Historical code coverage carries no device observation or current acceptance. If a child used this mechanism itself, its contributing reviews must still be verifiable in the current prefix.
+
+The reviewer receives the complete fresh changes, their interactions with earlier code, and the difference from current main for upstream changes the feature has yet to take. Each of two input layers allows at most 50 distinct paths and 500,000 bytes including attachments. A file map attributes earlier changes to their original PRs and lists any tests or documentation backed only by prior review. A bounded single model run assesses the combined behavior, including contracts between files introduced in different children. The final parent always includes a fresh layer. If the reviewer lacks enough evidence, the published result explains what is missing and the merge check stays closed.
+
+A run can use up to 12 consecutive verified child reviews in a bounded first-parent scan. Changed paths shared with a newer main require fresh reconciliation. Current CI, acceptance, independent review, and the maintainer's merge decision still apply.
+
+A merge of a newer main can preserve earlier child reviews when the merge reproduces both parents' changes and the upstream paths are separate from the feature paths. The file map identifies the paths already applied at each verified upstream merge. Those files consume no patch space or file slots on account of that merge. The report links each merge, its feature branch parent, and the old and new main commits. It links each child's review, owning run and acceptance record. Merges reviewed from their raw changes have separate links to the incoming head and first-parent changes. Upstream history accounts for code provenance. Current product and device evidence belongs to the PR's own acceptance record. Publication, reuse of a completed result and the pre-merge check reconstruct coverage using the pinned main, base and head. A changed review, merge or uncovered range requires fresh review. Ordinary PRs continue through the standard review.
 
 ## Issue labels
 
