@@ -43,7 +43,11 @@ The Mac holds a pending reply for up to ten seconds across unknown readings, mis
 
 ## Updating the phone and Mac separately
 
-A paired phone can send a message, receive the reply, and reopen the conversation when either app updates first. The phone asks for optional history fields in its HTTP `Accept` header. An earlier Mac ignores the unfamiliar format and returns its ordinary conversation. A newer Mac serves the earlier phone’s format and keeps historical replies available for browsing.
+With Even 0.5.1 Beta or later, the phone can update first and continue using Mac 0.5.19 (143). The Mac can also update first while the phone runs Even 0.4.17. In either order, the existing pairing supports sending a message, receiving its reply and reopening the conversation.
+
+The originally shipped Even 0.5.0 Beta has a known exception. With Mac 0.5.19 (143) or 0.6.0 Beta (144), it can show the Mac as disconnected. Updating the phone to 0.5.1 Beta or updating the Mac to 0.6.0 Beta (145) restores the connection using the existing pairing.
+
+The phone asks for optional history fields in its HTTP `Accept` header. An earlier Mac ignores the unfamiliar format and returns its ordinary conversation. A newer Mac serves the earlier phone’s format and keeps historical replies available for browsing.
 
 The current phone uses `*/*;h=1` alongside the established handoff, submission or routing formats. The complete value fits within 128 bytes for every supported version, so it adds no CORS preflight header to an earlier Mac. The Mac also accepts the longer history format sent by the first 0.5.0 Beta. Only the updates GET and utterance POST need permission for its explicit `accept` preflight header. The existing pairing and origin checks still apply.
 
