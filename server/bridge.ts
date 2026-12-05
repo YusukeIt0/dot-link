@@ -16,6 +16,7 @@ import type { DeliveryRouting } from './delivery-routing.ts';
 import { commitDelivery } from './g2-availability.ts';
 import { routingFingerprintSchema } from './routing-diagnostics.ts';
 import { ToolRejection } from './tool-response.ts';
+import {DesignationParts, designationClarification, designationDraftHash, earlierDesignationSummary, type DesignationPart, type AppliedUnscoped} from './relationships/designation-parts.ts';
 import { ConversationErasures, type ConversationKind } from './conversation-erasures.ts';
 
 const SESSION = 'personal-g2';
@@ -109,11 +110,17 @@ export class NoUtteranceSubscriptionError extends Error {
   constructor() { super('Dot has not subscribed; nothing was sent'); }
 }
 
+type PairedTurnProof = {
+  owner:string; paired:()=>boolean; replyTo?:string; precedingTurn?:string; superseded:boolean;
+  parts?:DesignationParts;
+  designation?:{signature:string;offerHash?:string;applied?:AppliedUnscoped;appliedDraft?:string};
+};
+
 export class Bridge {
   readonly changes = new ChangeSignal();
   // These proofs come only from the current paired input path. A restored
   // transcript can be read, but cannot authorize a new designation.
-  private readonly liveTurns = new Map<string,{owner:string; paired:()=>boolean; replyTo?:string; precedingTurn?:string; superseded:boolean; designation?:{signature:string;offerHash?:string}}>();
+  private readonly liveTurns = new Map<string,PairedTurnProof>();
   readonly routing?: DeliveryRouting;
   private state: State;
   private path: string;
@@ -268,16 +275,45 @@ export class Bridge {
     return current() ? {owner,current} : undefined;
   }
 
-  /** A paired turn has one immutable proposed change across sources. A reply to
-   * that offer may resolve it or start a new question, but cannot independently
-   * authorize a different change. Natural-language interpretation stays with Dot. */
+  /** A displayed offer and a legacy single change keep one immutable draft.
+   * An utterance with several independently identified changes uses explicit parts. */
   claimDesignationDraft(id:string,source:'place'|'home',draft:unknown,offer?:string) {
     const proof=this.liveTurns.get(id);
     if(!proof || !this.authenticatedDesignationTurn(id,true)) return false;
     const signature=this.designationSignature(source,draft,offer);
     if(proof.designation) return proof.designation.signature===signature;
+    if(proof.parts?.inUse) return false;
     proof.designation={signature,offerHash:offer && createHash('sha256').update(offer).digest('hex')};
     return true;
+  }
+
+  applyDesignationPart(id:string,source:'place'|'home',part:DesignationPart,draft:unknown,apply:()=>Promise<{status:string}>) {
+    const proof=this.liveTurns.get(id),turn=this.authenticatedDesignationTurn(id,true);
+    if(!proof || !turn) throw new ToolRejection('designation_changed','The original paired owner turn is no longer current.');
+    if(this.answersDesignationOffer(id) || proof.designation?.offerHash) return Promise.resolve(designationClarification('designation_offer_bound'));
+    const parts=proof.parts??=new DesignationParts();
+    if(proof.designation){
+      const {applied,appliedDraft}=proof.designation;
+      if(!applied || !appliedDraft || !parts.includeEarlier(turn.text,applied,appliedDraft)) {
+        return Promise.resolve(designationClarification('designation_part_required',applied?[earlierDesignationSummary(turn.text,applied)]:[]));
+      }
+    }
+    return parts.apply(turn.text,source,part,draft,()=>this.authenticatedDesignationTurn(id,true)?.owner===turn.owner,apply);
+  }
+
+  recordDesignationApplied(id:string,source:'place'|'home',description:{purpose:string;target?:string},draft:unknown) {
+    const claim=this.liveTurns.get(id)?.designation;
+    if(claim && !claim.offerHash && this.authenticatedDesignationTurn(id,true)) {
+      claim.applied={source,...description};
+      claim.appliedDraft=designationDraftHash(source,draft);
+    }
+  }
+
+  designationConflict(id:string) {
+    const proof=this.liveTurns.get(id),turn=this.authenticatedDesignationTurn(id,true);
+    if(!proof || !turn) return;
+    if(proof.parts?.inUse) return designationClarification('designation_part_required',proof.parts.applied());
+    if(proof.designation?.applied) return designationClarification('designation_part_required',[earlierDesignationSummary(turn.text,proof.designation.applied)]);
   }
 
   /** A rejected preparation made no change. Release only its own reservation. */
@@ -753,7 +789,12 @@ export class Bridge {
         const liveIds = new Set(this.state.messages.map(row => row.id));
         let precedingTurn: string | undefined;
         for (const [key,turn] of this.liveTurns) {
-          if (turn.owner === deviceOwner && !turn.superseded) { precedingTurn=key; turn.superseded=true; }
+          if (turn.owner === deviceOwner && !turn.superseded) {
+            precedingTurn=key;
+            turn.superseded=true;
+            delete turn.parts;
+            if(turn.designation){delete turn.designation.applied;delete turn.designation.appliedDraft;}
+          }
           if (!liveIds.has(key)) this.liveTurns.delete(key);
         }
         if (paired?.()) this.liveTurns.set(id,{owner:deviceOwner,paired,replyTo:reply_to,precedingTurn,superseded:false});

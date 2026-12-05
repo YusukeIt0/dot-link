@@ -3,6 +3,7 @@ import {z} from 'zod';
 import type {Bridge} from '../bridge.ts';
 import {ChangeSignal} from '../changes.ts';
 import {ToolRejection} from '../tool-response.ts';
+import {designationPart,sameDesignationWords} from './designation-parts.ts';
 import {composeDesignationOffer,hasDesignationRedirectEvidence} from './designation-offer.ts';
 import type {PlaceAssociations} from './place-associations.ts';
 
@@ -45,7 +46,7 @@ type Display={label:string;description:string;detail:string};
 type Prepared={id:string;owner:string;origin:string;offer:string;expiresAt:number;declinedBy?:string;action:'save'|'correct'|'alongside'|'forget';
   previous? : Display & {id:string;version:string;revision:string;kind:string;current:()=>boolean};fallback?:()=>boolean};
 type Result={status:string;proposal?:string;offer?:string};
-type TurnBridge=Pick<Bridge,'authenticatedDesignationTurn'|'claimDesignationDraft'|'releaseDesignationDraft'|'answersDesignationOffer'|'matchesDesignationReply'|'currentDesignationQuestion'>;
+type TurnBridge=Pick<Bridge,'authenticatedDesignationTurn'|'applyDesignationPart'|'recordDesignationApplied'|'designationConflict'|'claimDesignationDraft'|'releaseDesignationDraft'|'answersDesignationOffer'|'matchesDesignationReply'|'currentDesignationQuestion'>;
 
 export class PlaceConversation {
   readonly changes=new ChangeSignal();
@@ -107,7 +108,9 @@ export class PlaceConversation {
   private async withDraft(id:string,draft:unknown,offer:string|undefined,work:()=>Promise<Result>) {
     if(!this.bridge.claimDesignationDraft(id,'place',draft,offer)) throw rejected();
     try {
-      return await work();
+      const result=await work();
+      if(result.status==='conversation_only') this.bridge.releaseDesignationDraft(id,'place',draft,offer);
+      return result;
     } catch(error) {
       this.bridge.releaseDesignationDraft(id,'place',draft,offer);
       throw error;
@@ -115,9 +118,10 @@ export class PlaceConversation {
   }
 
   async propose(raw:unknown) {
-    const envelope=z.object({utterance_id:uuid.optional(),intent:intent.optional()}).passthrough().parse(raw);
-    const {intent:requested,...fields}=envelope;
+    const envelope=z.object({utterance_id:uuid.optional(),intent:intent.optional(),instruction_part:designationPart.optional()}).passthrough().parse(raw);
+    const {intent:requested,instruction_part:part,...fields}=envelope;
     if(!envelope.utterance_id) return conversationOnly;
+    if(part && (requested?.kind!=='instruction' || requested.text!==this.bridge.authenticatedDesignationTurn(envelope.utterance_id,true)?.text)) throw rejected();
     if(!requested) return this.places.propose(fields); // Compatible paired companion management.
     const origin=envelope.utterance_id, turn=this.bridge.authenticatedDesignationTurn(origin,true);
     if(!turn || !this.bridge.currentDesignationQuestion(origin)) return conversationOnly;
@@ -125,7 +129,7 @@ export class PlaceConversation {
     if(displayed===undefined) return conversationOnly;
     const expiresAt=turn.createdAt+300_000;
     const current=()=>this.bridge.authenticatedDesignationTurn(origin,requested.kind==='instruction')?.owner===turn.owner && this.now()<expiresAt;
-    if(requested.kind==='instruction') {
+    if(!part && requested.kind==='instruction') {
       const answering=[...this.offers.values()].find(p=>p.owner===turn.owner && this.bridge.matchesDesignationReply({
         owner:p.owner,questionId:p.origin,offer:p.offer,answerId:origin,answerText:turn.text}));
       const resolved=this.turns.get('resolve:'+origin);
@@ -144,11 +148,17 @@ export class PlaceConversation {
       }
     }
     const draft={fields:requested.operation==='forget'?{utterance_id:origin}:this.places.parseSuggestion(fields),intent:requested};
-    return this.once('propose:'+origin,draft,expiresAt,async()=>{
+    const apply=async()=>{
       if ((requested.operation==='save')===!!requested.designation_ref) throw rejected();
       const previous=requested.designation_ref ? await this.places.selectedDesignation(turn.owner,requested.designation_ref) : undefined;
       if(requested.designation_ref && !previous) throw rejected();
-      if(requested.kind==='instruction'){
+      if(part){
+        const purpose=previous?.label??('label' in draft.fields?draft.fields.label:undefined);
+        if(!purpose || !sameDesignationWords(part.purpose_words,purpose) ||
+            (requested.operation==='forget' && (!previous || !sameDesignationWords(part.target_words,previous.description)))) {
+          throw new ToolRejection('designation_part_unverified','Identify the saved purpose and target in this part of the instruction.');
+        }
+      } else if(requested.kind==='instruction'){
         // A standalone instruction names what the person chose. A contextual
         // assent must answer its original offer instead of creating a new one.
         if(requested.text!==turn.text) return conversationOnly;
@@ -160,17 +170,34 @@ export class PlaceConversation {
           if(purpose===target || !turn.text.includes(purpose) || !turn.text.includes(target)) return conversationOnly;
         }
       }
-      return this.withDraft(origin,draft,requested.kind==='offer'?displayed:undefined,async()=>{
-        const card=requested.operation==='forget'?{id:randomUUID(),expiresAt}:await this.places.prepareForConversation(fields);
-        if(!current() || previous && !previous.current()) throw rejected();
-        const p:Prepared={id:card.id,owner:turn.owner,origin,offer:displayed,expiresAt:card.expiresAt,
-          action:requested.operation,previous};
-        this.offers.set(p.id,p);
-        this.expire();
-        if(requested.kind==='instruction') return this.commit(p,current);
-        return {status:'ask_in_conversation',offer:p.offer,proposal:p.id};
+      const grounded=part && 'description' in draft.fields ? {...draft.fields,label:part.purpose_words,
+        description:part.clause.includes(draft.fields.description)?draft.fields.description:part.target_words} : fields;
+      const card=requested.operation==='forget'?{id:randomUUID(),expiresAt}:await this.places.prepareForConversation(grounded,part?.target_words);
+      if(!current() || previous && !previous.current()) throw rejected();
+      const p:Prepared={id:card.id,owner:turn.owner,origin,offer:displayed,expiresAt:card.expiresAt,
+        action:requested.operation,previous};
+      this.offers.set(p.id,p);
+      this.expire();
+      if(requested.kind==='instruction') return this.commit(p,current);
+      return {status:'ask_in_conversation',offer:p.offer,proposal:p.id};
+    };
+    if(part) return this.bridge.applyDesignationPart(origin,'place',part,draft,apply);
+    try {
+      return await this.once('propose:'+origin,draft,expiresAt,async()=>{
+        const result=await this.withDraft(origin,draft,requested.kind==='offer'?displayed:undefined,apply);
+        if(requested.kind==='instruction' && ['saved','forgotten'].includes(result.status)) {
+          const purpose='label' in draft.fields?draft.fields.label:requested.purpose_words;
+          if(purpose) this.bridge.recordDesignationApplied(origin,'place',{purpose,target:'description' in draft.fields?draft.fields.description:undefined},draft);
+        }
+        return result;
       });
-    });
+    } catch(error) {
+      if(requested.kind==='instruction' && error instanceof ToolRejection) {
+        const clarification=this.bridge.designationConflict(origin);
+        if(clarification) return clarification;
+      }
+      throw error;
+    }
   }
 
   async resolve(raw:unknown) {
