@@ -383,6 +383,33 @@ test('a plain refusal or a request for today leaves both meters unsaved',async t
   }
 });
 
+test('a declined Home offer distinguishes a one-day choice from an ongoing change beginning today',async t=>{
+  const cases=[
+    {answer:'いいえ、今日は赤い計器',target:'赤い計器',instruction:'今日は',ongoing:false},
+    {answer:'No, use the red meter just today.',target:'red meter',instruction:'just today',ongoing:false},
+    {answer:'いや、今日から赤い計器にして',target:'赤い計器',instruction:'今日から',ongoing:true},
+    {answer:'No, use the red meter from today on.',target:'red meter',instruction:'from today on',ongoing:true},
+  ];
+  for(const {answer,target,instruction,ongoing} of cases) await t.test(instruction,async t=>{
+    const {f,respond,replacement,lookup}=await offerStudioMeter(t,answer);
+    assert.equal((await respond('decline')).status,'declined');
+    const result=await respond('redirect',{...replacement,target_words:target,instruction_words:instruction});
+    const {matches}=await lookup();
+    if(ongoing){
+      assert.equal(result.status,'saved');
+      assert.equal(matches.length,1);
+      const reading=await f.tool('get_switchbot_context',{device_ref:matches[0].device.device_ref});
+      assert.equal(reading.state.temperature,21);
+      assert.deepEqual(f.reads,['meter-b']);
+    } else {
+      assert.ok(result.data?.reason);
+      assert.deepEqual(matches,[]);
+      assert.deepEqual(f.reads,[]);
+    }
+    assert.deepEqual(f.commands,[]);
+  });
+});
+
 test('redirecting between identically named meters preserves the selected purpose and replaces the old physical description',async t=>{
   const f=await household(t);
   for(const sensor of f.sensors) sensor.name='室温計';
