@@ -2053,6 +2053,30 @@ test('a recovered outgoing ID never acquires the reply on screen after relaunch'
   assert.deepEqual(sent, [{id: prior, text}]);
 });
 
+test('the Home fallback names both device assignments and sends just the selected correction to the paired relay', async t => {
+  const posted = [];
+  const app = await launch({nativePairing:deletionPairing(),language:'en',request(url,init) {
+    if (url.endsWith('/api/home-designations/confirm')) {
+      posted.push(JSON.parse(init.body));
+      return Promise.resolve({ok:true,status:204});
+    }
+  }});
+  t.after(app.close);
+  const expiresAt = Date.now() + 60_000;
+  const old = {id:'same',revision:'p',expiresAt:expiresAt-1000,kind:'point',action:'save',
+    label:'Meeting place',description:'Garden',detail:'Old gate'};
+  const home = {proposal:'same',revision:'h',expiresAt,action:'correct',status:'awaiting_owner_confirmation',
+    previous:{room:'Studio',name:'Meter',description:'Blue tag'},proposed:{room:'Bedroom',name:'Meter',description:'Red tag'}};
+  const snapshot = placeSnapshot(app,[],old);
+  await app.deliver({...snapshot,status:{...snapshot.status,homeConversationProtocol:1},homeApproval:home});
+  const prompt = app.element('place-approval-prompt').textContent;
+  for (const detail of ['Studio','Blue tag','Bedroom','Red tag']) assert.ok(prompt.includes(detail),detail);
+  assert.deepEqual(posted,[]);
+  await app.element('place-approval-accept').click();
+  assert.deepEqual(posted,[{action:'approve',proposal:'same',revision:'h'}]);
+  assert.equal(app.element('place-approval').hidden,true);
+});
+
 test('places settings describe conversation on current Macs and show the manual save path only on an older Mac', async t => {
   const app = await launch({nativePairing: deletionPairing(), language: 'en', skipInitialUpdate: true});
   t.after(app.close);

@@ -212,7 +212,8 @@ export class AssertionStore<T> {
     catch { /* Missing or inaccessible authority cannot start a read. */ }
   }
 
-  private view(owner: string): AssertionView<T> {
+  /** Read the already-unlocked owner snapshot without doing maintenance. */
+  view(owner: string): AssertionView<T> {
     return this.transaction(() => {
       const state = this.current();
       this.check(owner, state);

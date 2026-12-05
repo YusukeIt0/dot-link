@@ -5,6 +5,7 @@ import {contextActivityGuidance, conversationGuidance, evidencePresentation} fro
 import {ToolRejection} from '../server/tool-response.ts';
 import type {PlaceAssociations} from '../server/relationships/place-associations.ts';
 import type {Bridge} from '../server/bridge.ts';
+import type {HomeDesignationConversation} from '../server/switchbot/designation-conversation.ts';
 import type {SwitchBotContext} from '../server/switchbot/context.ts';
 import type {HealthContext} from '../server/health/context.ts';
 import type {EnvironmentHistory} from '../server/history/environment-history.ts';
@@ -14,7 +15,7 @@ import type {NotificationInbox} from '../server/notifications.ts';
 import type {WeatherContext} from '../server/weather/context.ts';
 
 const names = decisionFactorReaders.map(reader => reader.tool.name);
-const nonFactors = ['propose_place_association', 'discover_related_context', 'read_related_context', 'operate_switchbot_device', 'get_status', 'get_pending_utterances', 'reply_to_g2', 'send_message_to_g2',
+const nonFactors = ['retain_home_operation_instruction','propose_home_designation','respond_to_home_designation','propose_place_association', 'discover_related_context', 'read_related_context', 'operate_switchbot_device', 'get_status', 'get_pending_utterances', 'reply_to_g2', 'send_message_to_g2',
   'get_pending_notifications', 'announce_notification_to_g2', 'set_notification_disposition',
   'respond_to_location', 'respond_to_history', 'respond_to_health', 'respond_to_context', 'get_recent_announcements'];
 const interval = {start_at: '2020-01-01T10:00:00Z', end_at: '2020-01-01T11:00:00Z'};
@@ -42,6 +43,7 @@ function sample(route: string, status: string) {
     'archived weather': {archive_read_ids: ['archived-weather-id']}, 'archived polar': {health_read_ids: ['polar-id']},
     'switchbot': {switchbot_read_ids: ['home-id']}, 'current polar': {health_read_ids: ['current-health-id']}, 'current weather': {weather_read_ids: ['forecast-id']},
     'current location': {context_id: 'fix-id'}, 'current mobility': {mobility_read_ids: ['route-id']},
+    'home designations':{factor_read_ids:{get_saved_home_devices:['designation-id']}},
     'places': {factor_read_ids:{get_saved_places:['place-read-id']}}, 'recent location': {history_context_ids: ['recent-id']},
   }[route];
   return {status, evidence, context_id: 'unchanged', entries: evidence ? [evidence] : [],
@@ -65,6 +67,7 @@ function fixture(read: (route: string, args: unknown) => ReturnType<typeof sampl
   const bridge = {status: () => ({connected: true}), sendMessage: () => assert.fail('unexpected send')} as unknown as Bridge;
   const notifications = {pending: () => ({notifications: []}), status: () => ({})} as unknown as NotificationInbox;
   const places = {lookup:direct('places')} as unknown as PlaceAssociations;
+  const home = {lookup:direct('home designations')} as unknown as HomeDesignationConversation;
   const switchbot = {read: direct('switchbot')} as unknown as SwitchBotContext;
   const health = {...selected('archived polar'), read: direct('current polar')} as unknown as HealthContext;
   const locations = {read: direct('current location'), readMobility: direct('current mobility'), status: () => ({})} as unknown as LocationContext;
@@ -73,7 +76,7 @@ function fixture(read: (route: string, args: unknown) => ReturnType<typeof sampl
   const weather = {read: async (args: unknown) => forecast(args)} as unknown as WeatherContext;
   const archives = {reader: (source: string) => selected('archived ' + source)} as unknown as EnvironmentHistory;
   const invoke = (method: string, params?: unknown) => rpc(bridge, {jsonrpc: '2.0', id: 1, method, params},
-    notifications, locations, history, weather, undefined, health, archives, switchbot, undefined, places) as Promise<any>;
+    notifications, locations, history, weather, undefined, health, archives, switchbot, undefined, places, undefined, home) as Promise<any>;
   return {invoke, call: (name: string, args: unknown = query) => invoke('tools/call', {name, arguments: args}), guards, unread};
 }
 

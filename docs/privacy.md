@@ -56,6 +56,30 @@ An operation already sent can still take effect, and earlier conversations can
 retain information already shared. Replacing or removing the credentials ends
 the old grant.
 
+If you explicitly remember a Home device for a room, the Mac encrypts your
+room label, description, device name at confirmation and provider-specific
+device identity in the Home source's local store. Dot receives a short-lived
+device reference. Each lookup checks the same paired owner, account and
+uninterrupted sharing grant. Two devices with identical display names keep
+separate identities. The assignment records where you told Dot the device
+belonged. A new reading describes the sensor, and does not locate any person
+or pet.
+
+Correcting a designation immediately invalidates evidence for its old version.
+Forgetting one removes that assignment from future lookup. Ending its source
+grant blocks reuse immediately and local maintenance retires the encrypted
+entry. The new grant after sharing is turned on requires a new owner designation.
+Earlier messages already delivered remain governed by the conversation and
+service where you received them. Saving or changing an assignment sends no
+device command.
+
+When you explicitly give an ongoing instruction about a designated device, the
+running Mac relay can keep temporary evidence of the original paired turn and
+comparison hashes for the exact action, purpose, conditions and instruction. This evidence can outlive a five-minute
+device reference. A later turn from you ends its use because that turn may
+change your instruction. Closing the relay, changing the device assignment,
+ending the pairing or turning off sharing also ends its use.
+
 ## Optional Polar health context
 
 Health sharing starts off. In **Healthcare settings** on the Mac, each user registers
@@ -532,7 +556,7 @@ results. The companion includes [weather source and privacy details](../public/w
 
 ## Saved place designations
 
-Saving is optional. A suggestion and its current-turn evidence live for at most five minutes. A live paired conversation can register, correct or forget the particular relationship the owner specified. The Mac checks the authenticated input, current recipient, original versions and source grants behind the conversation. For an answer to an offer it also checks the displayed question, the exact next input and that no other owner turn intervened. Dot interprets the meaning of that reply. A prefilled action is available when the identified participant needs to choose explicitly. A host chat message alone cannot authorize a durable change. The Mac uses a source-specific AES-GCM snapshot and a separate encrypted authority with a Secure Enclave-wrapped key. The first confirmed save creates the key. The snapshot contains owner-confirmed labels, descriptions, the purpose, confirmation time and version, and the point or source reference needed to resolve it. A plan-dependent reference and its labels are additionally sealed under the original mobility grant. No Polar or home device identity is copied into the place store.
+Saving is optional. A suggestion and its current-turn evidence live for at most five minutes. A live paired conversation can register, correct or forget the particular relationship the owner specified. The Mac checks the authenticated input, current recipient, original versions and source grants behind the conversation. For an answer to an offer it also checks the displayed question, the exact next input and that no other owner turn intervened. Each displayed question binds one proposed change across places and Home. When one paired instruction explicitly assigns several targets, the Mac checks a separate verbatim passage for each purpose and selected target. It keeps these checks in memory for the live exchange and returns which passages resulted in confirmed changes. For a follow-up about one unresolved room, the candidate device identities and the exact question stay in memory for that exchange. Saving requires the next paired reply to identify one of the offered devices while its original source is still available. Dot interprets the full conversation, including which assignments the person intends to keep. A prefilled action is available when the identified participant needs to choose explicitly. A host chat message alone cannot authorize a durable change. The Mac uses a source-specific AES-GCM snapshot and a separate encrypted authority with a Secure Enclave-wrapped key. The first confirmed save creates the key. The snapshot contains owner-confirmed labels, descriptions, the purpose, confirmation time and version, and the point or source reference needed to resolve it. A plan-dependent reference and its labels are additionally sealed under the original mobility grant. No Polar or home device identity is copied into the place store.
 
 Independent designations have no periodic renewal. Source-dependent ones require the original owner's current grant and valid, unexpired evidence. A correction or deletion retires the affected version before old encrypted files are collected. Startup and maintenance retry interrupted cleanup. Restoring an old snapshot alone cannot restore its key or revive a forgotten association. A backup that restores both the earlier authoritative key state and the corresponding data on the same Mac is a separate recovery boundary. Confirmed pairing removal clears the previous owner's saved places. Temporary failure to check pairing or unlock an archive blocks use.
 

@@ -50,3 +50,27 @@ export function hasDesignationRedirectEvidence(answer:string,targetWords:string,
   return answer.indexOf(targetWords,instructionAt+instructionWords.length)>=0 ||
     answer.indexOf(instructionWords,targetAt+targetWords.length)>=0;
 }
+
+/** Require literal choice labels to be distinct visible words; for scripts
+ * written without spaces, a label may naturally be followed by a particle. */
+export function mentionsDesignationWords(text:string,label:string) {
+  const literal=label.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+  const spaced=/[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}\p{N}]/u;
+  const before=spaced.test([...label][0])?'(?<!'+spaced.source+')':'';
+  const after=spaced.test([...label].at(-1)!)?'(?!'+spaced.source+')':'';
+  return new RegExp(before+literal+after,'iu').test(text);
+}
+
+export function designationChoiceQuestion(question:string,purposeWords:string,choices:readonly string[],answerText?:string) {
+  const prompt=question.split(/[。.!！]/u).at(-1)?.trim();
+  if(!prompt || !mentionsDesignationWords(prompt,purposeWords) || choices.length<2 || choices.length>4 || choices.some(label=>!label.trim())) return;
+  const normalized=choices.map(label=>label.normalize('NFC').toLowerCase());
+  if(normalized.some((word,i)=>normalized.some((other,j)=>i!==j && mentionsDesignationWords(other,word))) || !choices.every(label=>mentionsDesignationWords(prompt,label))) return;
+  return composeDesignationOffer(question,answerText);
+}
+
+export function matchesDesignationChoice(reply:string,choiceWords:string,choices:readonly string[]) {
+  if(/[?？؟]/u.test(reply) || !choices.includes(choiceWords)) return false;
+  const matches=choices.filter(label=>mentionsDesignationWords(reply,label));
+  return matches.length===1 && matches[0]===choiceWords;
+}

@@ -366,6 +366,22 @@ devices when you ask, accept a suggestion, or give a standing instruction.
 You can change those instructions in the conversation. Turn SwitchBot off to
 stop new reads and commands once the Mac confirms the change.
 
+You can tell Dot which device to use for a room. In the paired conversation,
+say or type “From now on, use the hall meter for my study.” Later you can ask
+“How warm is the study?” The Mac looks up the same device even if you rename
+it. If you move the sensor, tell Dot which room to use from now on. To remove
+the assignment, ask Dot to forget it. You can still ask for a one-time reading
+without saving a room. If one instruction clearly assigns two rooms, Dot can
+save both. If one room's device is unclear, the confirmed room stays saved
+while Dot asks you to choose the other room's device by name.
+
+When your wording leaves future use open, Dot can ask a short question in the
+conversation. Answer it there. If a separate confirmation is needed, Dot can
+offer one tap in that same paired conversation. The Mac checks the owner and
+the selected device before saving. Turning sharing off or replacing the
+connected account ends access to its saved assignments. Sharing again starts
+a new grant.
+
 If an earlier build shared device state only, updating the Mac turns SwitchBot
 sharing off. Turn it on if you want to allow both reading and control. If the
 Mac still runs the earlier build, the companion shows when that previous

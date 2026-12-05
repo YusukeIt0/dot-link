@@ -1,4 +1,5 @@
 import { bindDesignationApproval } from './designation-approval.ts';
+import { homeApprovalCard } from './home-approval.ts';
 import { placeApprovalCard } from './place-approval.ts';
 import { bindPlaceAssociationPanel } from './place-association-settings.ts';
 import { FactorHistorySettings, historySources, historyPeriods, type HistoryPeriod, type HistorySource } from './factor-history-settings.ts';
@@ -280,8 +281,8 @@ const places = bindPlaceAssociationPanel(document, text => confirm(text), comman
   ? api('/api/place-associations', 'POST', JSON.stringify(command)) : api('/api/place-associations'));
 const pairedPlaceTarget = () => session.token && session.credentials ? session.version + ':' + session.credentials.origin : undefined;
 const placeApproval = bindDesignationApproval(document, async (target, {source, ...command}) => {
-  if (source !== 'place' || target !== pairedPlaceTarget() || exited || !pageActive || document.hidden || navigator.onLine === false) throw new Error('Connection changed');
-  return api('/api/place-associations', 'POST', JSON.stringify(command));
+  if ((source !== 'place' && source !== 'home') || target !== pairedPlaceTarget() || exited || !pageActive || document.hidden || navigator.onLine === false) throw new Error('Connection changed');
+  return api(source === 'home' ? '/api/home-designations/confirm' : '/api/place-associations', 'POST', JSON.stringify(command));
 }, () => { if (!exited && session.token && relayRestored) updates.start(); });
 const weatherSharing = new WeatherSharing({
   target: () => session.token ? session.credentials?.origin ?? location.origin : undefined,
@@ -578,7 +579,7 @@ function reconcileRemovedRows(change: ReturnType<ConversationState['receive']>):
 function currentReceipt(): string { return receiptCaption(conversation.visible); }
 function currentNewReplies(): string { return newReplyCaption(conversation.unreadCount); }
 
-interface Snapshot { revision: string; placeApproval?: unknown; availabilityChallenge?: AvailabilityChallenge; routingDecisions?: RoutingDecision[]; status: { subscribed: boolean; clientVersion?: string; photoAttachments?: number; factorHistoryProtocol?: number; placeAssociationProtocol?: number; placeConversationProtocol?: number; conversationDeleteProtocol?: number; deviceName?: string; sttProvider?: unknown; sttModel?: unknown } & LocationRelayStatus & HistoryStatus & WeatherStatus & HealthStatus & SwitchBotStatus; messages: Message[]; }
+interface Snapshot { revision: string; placeApproval?: unknown; homeApproval?:unknown; availabilityChallenge?: AvailabilityChallenge; routingDecisions?: RoutingDecision[]; status: { subscribed: boolean; clientVersion?: string; photoAttachments?: number; factorHistoryProtocol?: number; placeAssociationProtocol?: number; placeConversationProtocol?: number; homeConversationProtocol?: number; conversationDeleteProtocol?: number; deviceName?: string; sttProvider?: unknown; sttModel?: unknown } & LocationRelayStatus & HistoryStatus & WeatherStatus & HealthStatus & SwitchBotStatus; messages: Message[]; }
 function receiveUpdate(snapshot: Snapshot, initial = false, resumed = false): void {
   if (exited) return;
   connectionDiagnostics.receive(snapshot.routingDecisions);
@@ -603,8 +604,12 @@ function receiveUpdate(snapshot: Snapshot, initial = false, resumed = false): vo
   conversationDeleteSupported = snapshot.status.conversationDeleteProtocol === 1 && !!session.credentials;
   const pairedPlaces = snapshot.status.placeAssociationProtocol === 1 ? pairedPlaceTarget() : undefined;
   places.receive(pairedPlaces, snapshot.status.placeConversationProtocol === 1);
-  placeApproval.receive(pageActive && !document.hidden ? pairedPlaces : undefined, placeApprovalCard(snapshot.placeApproval));
-  placeConversationSupported = snapshot.status.placeConversationProtocol === 1 && !!session.credentials;
+  const pendingPlace = pairedPlaces ? placeApprovalCard(snapshot.placeApproval) : undefined;
+  const pendingHome = snapshot.status.homeConversationProtocol === 1 ? homeApprovalCard(snapshot.homeApproval) : undefined;
+  // Both sources start the same five-minute window at the owner's turn.
+  const pending = pendingPlace && pendingHome && pendingHome.expiresAt > pendingPlace.expiresAt ? pendingHome : pendingPlace ?? pendingHome;
+  placeApproval.receive(pageActive && !document.hidden ? pairedPlaceTarget() : undefined, pending);
+  placeConversationSupported = (snapshot.status.placeConversationProtocol === 1 || snapshot.status.homeConversationProtocol === 1) && !!session.credentials;
   const archive = archiveSettings.status();
   if (archivePanel.open && supportedHistory && (resumed || (!archive.settings && !archive.failed)))
     void archiveSettings.refresh();

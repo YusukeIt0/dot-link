@@ -34,6 +34,24 @@ export const locationRelationships: readonly RelationshipMapping<FactorSources>[
 }];
 
 type Mapping = RelationshipMapping<FactorSources>;
+const homeRoots = [
+  {reader:'get_switchbot_context', group:'devices[]', scope:'inventory', receipt:'response_context'},
+  {reader:'get_saved_home_devices', group:'matches[].device', scope:'designation', receipt:'matches[].device.response_context'},
+] as const;
+export const homeDeviceRelationships: Mapping[] = homeRoots.flatMap(({reader,group,scope,receipt}): Mapping[] => {
+  const origin = group+'.device_ref', from = reader+'.'+origin;
+  return [{
+    version:1,from,relation:'has_device_state',to:'home.device_state',provenance:'provider',
+    handoff:{arguments:{},reference_argument:'device_ref',match:{origin,result:'device_ref'}},
+    authorize:({switchbot},id)=>!!switchbot?.selectableDevice(id,scope,'state'),
+  },{
+    version:1,from,relation:'has_supported_operations',to:'home.supported_operations',provenance:'provider',
+    in_result:{fields:[group+'.device_ref',group+'.name',group+'.type',group+'.operations'],
+      use:'These are supported commands for this device. Inspect the original operation parameters and conditions. A capability or a saved room assignment does not authorize a command.',
+      response_context:receipt},
+    authorize:({switchbot},id)=>!!switchbot?.selectableDevice(id,scope,'operations'),
+  }];
+});
 const fixFrom = 'get_location_context.context.context_id';
 const mobilityFrom = 'get_mobility_context.mobility_read_id';
 const weatherFrom = 'get_weather_context.weather_read_id';

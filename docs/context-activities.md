@@ -200,7 +200,9 @@ A `place_ref` can start `read_related_context` along `designated_destination` an
 
 Use the existing sharing controls for each source. The same principle applies across factors: one-off context is enough for most conversations. When the person explicitly designates, corrects or forgets a relationship, or answers Dot’s specific question about it, the conversation can complete the change.
 
-For places, pass the current paired question to `propose_place_association`. For a self-contained instruction, send the whole original text and the chosen target. To ask about a possible future use, prepare the change with one yes/no question about the identified target in `intent.text`. If the person also asked for an answer, pass the answer in `intent.answer_text`. The relay joins it with the question on a new line and returns the complete `offer`. For a correction identify the prior ground by its `designation_ref` and say which target will replace it. Send the returned offer unchanged through the usual responder, including the evidence receipts for a guarded answer. A quoted or changed question and a second question cannot stand in for this offer. Clarify which target the person means before asking them to save it. Use `resolve_place_reply` after the person's next turn, supplying their whole reply and what it means in that conversation. The Mac checks the live paired runtime, the reply actually shown, the order of turns, and the owner and source versions at commit. A refusal or a one-time alternative leaves the suggested designation unsaved. If the person instead explicitly chooses another entrance for future meetings, resolve the original proposal with `choice: "redirect"`. Supply the new target and distinct excerpts of the reply naming it and instructing the ongoing change. The Mac retains the original purpose and checks the reply, both sources and any prior designation version. This can follow a decline already recorded for the same reply. A bare “yes” supplies no authority for a different target. The Mac checks distinct verbatim excerpts and filters common one-time qualifiers submitted as the instruction, such as “just today.” Dot remains responsible for interpreting the full reply in the person's language. Only a genuinely unresolved choice for the identified person should use the optional prefilled action. Leave an unbound host conversation as a one-off, and never report a save before the relay returns one.
+For places, pass the current paired question to `propose_place_association`. For a self-contained instruction, send the whole original text and the chosen target. To ask about a possible future use, prepare the change with one yes/no question about the identified target in `intent.text`. If the person also asked for an answer, pass the answer in `intent.answer_text`. The relay joins it with the question on a new line and returns the complete `offer`. For a correction identify the prior ground by its `designation_ref` and say which target will replace it. Send the returned offer unchanged through the usual responder, including the evidence receipts for a guarded answer. A quoted or changed question and a second question cannot stand in for this offer. Clarify which target the person means before asking them to save it. Use `resolve_place_reply` after the person's next turn, supplying their whole reply and what it means in that conversation. The Mac checks the live paired runtime, the reply actually shown, the order of turns, and the owner and source versions at commit. A short question such as “Use that one next time?” works when the preceding exchange identifies a single target. Dot checks that the proposed change describes that target and future use. One displayed question binds one specific prepared change across places and Home. A refusal or a one-time alternative leaves the suggested designation unsaved. If the person instead explicitly chooses another entrance for future meetings, resolve the original proposal with `choice: "redirect"`. Supply the new target and distinct excerpts of the reply naming it and instructing the ongoing change. The Mac retains the original purpose and checks the reply, both sources and any prior designation version. This can follow a decline already recorded for the same reply. A bare “yes” supplies no authority for a different target. The Mac checks distinct verbatim excerpts and filters common one-time qualifiers submitted as the instruction, such as “just today.” Dot remains responsible for interpreting the full reply in the person's language. Only a genuinely unresolved choice for the identified person should use the optional prefilled action. Leave an unbound host conversation as a one-off, and never report a save before the relay returns one.
+
+When one paired instruction makes several independent assignments, pass `instruction_part` to each place or Home proposal. Use the whole original instruction as usual. In each part, quote the distinct passage naming that target and purpose, and identify both excerpts within it. Opening words about future use can apply to both passages. If the person says to use one meter today and another from now on, submit only the ongoing assignment. For example, “From now on use the hall meter for the study and the garden meter for the bedroom” identifies two assignments. The relay checks each one against its source and returns the confirmed passages in `applied` with their `applied_count`. A retry of a confirmed passage keeps the original result. If an item returns `needs_clarification`, tell the person which assignments succeeded and clarify only the unresolved one. When an unresolved Home assignment has a short list of identifiable devices, use `propose_home_designation` with `clarify_part`, the same unfinished passage and the candidate references and names. Ask one question that names the room and the candidates. The already confirmed change can be acknowledged in the same message. Deliver the returned offer unchanged. If the next paired reply names one candidate, pass its exact text and the selected words to `respond_to_home_designation`. A reply such as “red, please” then completes only the outstanding room, with the source and pairing checked again. A bare “yes,” two possible choices, an older reply or a withdrawn device cannot complete the selection.
 
 A plan designation requires its selected historical reference. An independent point requires an independently specified place. Reading an old transcript does not establish current intent. Do not suggest reinstating a forgotten relationship from that transcript.
 
@@ -217,6 +219,60 @@ action, follow a request or accepted suggestion, or act within the owner’s
 standing instructions. Only `operate_switchbot_device` sends a
 command. An accepted request and a later observed device state are separate
 results. No physical action follows automatically from receiving an event.
+
+Use `get_saved_home_devices` when the owner refers to a room or a device they
+previously designated. Search for the relevant room or purpose. A match gives
+the owner's confirmed assignment, date and version-bound response context.
+An unavailable device can still have a confirmed assignment. Its current
+reading is unknown. If several match, identify which one the owner means.
+For an available device, use its current `device_ref` with
+`get_switchbot_context` to retrieve measurements only from the selected
+device. Include the assignment and observation receipts that informed the
+answer. A sensor reading cannot establish who is in the room.
+
+For a clear ongoing assignment, correction or forget request in the current
+authenticated typed or spoken turn, use `propose_home_designation` with the
+owner's original words. If future use is unclear, prepare a short confirmation,
+put any answer preceding the question in `answer_text`, send the returned offer unchanged through the appropriate responder, and use
+`respond_to_home_designation` with the actual next answer. A one-off use
+needs no proposal. Only an explicit fallback in the authenticated companion
+conversation can present a separate confirmation. If the same reply rejects
+the offered meter and designates a different one for future use, resolve it
+with `decision: "redirect"`, the new device's current reference and the owner's
+exact words identifying the device and requesting ongoing use. This preserves
+the original room. Include the original purpose's exact words when it is more
+specific than the room, omitting the rejected device's description. A refusal or a substitute just for today saves
+nothing. If several devices fit the owner's description, clarify which one.
+
+An operation on a designated device needs its own applicable owner instruction.
+Keep the original device reference, command, parameter and operation intent
+across retries. The source rechecks the active designation version, current
+provider inventory and the authenticated instruction before sending.
+When the paired owner gives a standing instruction for a specific designated
+device, call `retain_home_operation_instruction` during that turn. Include
+the exact action, parameter and purpose, including its timing and conditions.
+A future action is single-use unless the owner explicitly asks for it to recur.
+This records evidence in the running relay without sending a command.
+If the owner requests several actions together, send an `operation_part` for
+each action. For an immediate command, include it in `operation_intent`. For a
+future command, include it when retaining the instruction. Quote the target,
+action and any setting from the complete original turn. The retained purpose
+must identify its own timing or condition in that passage. For example,
+opening the study blind now and closing it at sunset are separate operations.
+The later provider call still requires the original standing instruction
+reference and a fresh device reference. Explain which command was accepted, which instruction was
+retained and which target or action still needs clarification.
+When the condition arises later, check the owner's original condition and
+use a fresh selected device reference and the original instruction reference.
+This can outlive the five-minute device reference while the original paired
+turn remains current. A new turn can contain a withdrawal, so it ends that
+proof even if someone later deletes the new turn. A fresh explicit instruction
+can establish the next scope. Losing the active pairing or conversation,
+deleting the original, restarting the relay, or changing the designation or
+grant also prevents reuse. A one-time request cannot be extended by replay.
+Leave an uncertain result alone. A new device reference cannot retry it.
+Report the provider's response and, when available, any subsequent observation
+as separate facts.
 
 ## Shared decision-factor contract
 
