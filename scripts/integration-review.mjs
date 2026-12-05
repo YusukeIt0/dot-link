@@ -13,6 +13,7 @@ const sha = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const maxSegments = 12;
 const limit = message => { throw new RangeError(message); };
+class PatchCapacityError extends RangeError {}
 const gitCommand = args => execFileSync('git', args, {encoding:'utf8', maxBuffer:500_001, timeout:45_000});
 const diffOptions = ['--no-ext-diff','--no-textconv','--no-renames'];
 
@@ -21,7 +22,7 @@ export function integrationInputs({main, base, head, branch}, readReceipt, git =
   const child = base !== main;
   function bounded(args) {
     try { return git(args); } catch (e) {
-      if (e.code === 'ENOBUFS') limit('Integration input exceeds its budget');
+      if (e.code === 'ENOBUFS') throw new PatchCapacityError('Integration input exceeds its budget');
       throw e;
     }
   }
@@ -53,7 +54,8 @@ export function integrationInputs({main, base, head, branch}, readReceipt, git =
     if (files?.length === 0) return '';
     const text = bounded(['--literal-pathspecs','diff',...diffOptions,'--full-index','--binary',a,b,'--',...(files??[])]);
     // A binary replacement cannot be characterized from opaque binary patch text.
-    if (text.includes('\nGIT binary patch\n') || text.includes('\uFFFD') || Buffer.byteLength(text)>500_000) limit('Patch exceeds readable input');
+    if (text.includes('\nGIT binary patch\n') || text.includes('\uFFFD')) limit('Patch exceeds readable input');
+    if (Buffer.byteLength(text)>500_000) throw new PatchCapacityError('Patch exceeds readable input');
     return text;
   }
   const tip = child ? base : head;
@@ -103,7 +105,7 @@ export function integrationInputs({main, base, head, branch}, readReceipt, git =
   outstanding.forEach(name=>upstreamFiles.add(name));
   // The reviewer already has pinned main. Only unapplied drift belongs in
   // the main-to-base patch; verified upstream merges are provenance.
-  const baseParts = [patch(main,lastMain,outstanding)];
+  const upstreamPatch = patch(main,lastMain,outstanding);
   const upstream = [...upstreamFiles];
   const segments = [], owners = new Map();
   let frontier = anchor;
@@ -138,30 +140,32 @@ export function integrationInputs({main, base, head, branch}, readReceipt, git =
   const affected = new Set([...residual,...fresh]);
   const shared = [...owners].filter(([name,layers]) => layers.length>1 || affected.has(name)).map(([name])=>name);
   const baseFiles = new Set([...outstanding,...(child ? residual : [])]);
-  // A final parent can have several uncovered merges. Keep the paths touched
-  // by its last product merge together and review the other fresh paths in
-  // the first layer. Each path still gets its full frontier-to-head patch.
-  let freshInBase = [];
-  let freshInChanges = fresh;
-  if (!child && fresh.length>50 && chain[lastProduct].length===3) {
-    const [merge, parent] = chain[lastProduct];
-    const latest = new Set(paths(parent,merge));
-    freshInBase = fresh.filter(name=>!latest.has(name));
-    freshInChanges = fresh.filter(name=>latest.has(name));
-    for (const name of freshInBase) baseFiles.add(name);
+  if (baseFiles.size>50 || (child && fresh.length>50)) limit('Integration layer exceeds its file budget');
+  const baseContext = upstreamPatch + (child ? patch(frontier,base,residual) : '');
+
+  // Only uncovered first-parent history may determine placement. Every selected
+  // file still carries its complete frontier-to-head patch, including overlaps.
+  function* partitions() {
+    if (child || fresh.length<=50) {
+      yield {earlier:[],later:fresh};
+      return;
+    }
+    const tried = new Set();
+    for (let i=lastProduct;i>=0;i--) {
+      const [merge,parent] = chain[i];
+      if (merge===frontier) break;
+      if (synchronized.has(merge)) continue;
+      const suffix = new Set(paths(parent,head));
+      const earlier = fresh.filter(name=>!suffix.has(name));
+      const later = fresh.filter(name=>suffix.has(name));
+      if (!later.length || later.length>50 || baseFiles.size+earlier.length>50) continue;
+      const key = JSON.stringify(later);
+      if (tried.has(key)) continue;
+      tried.add(key);
+      yield {earlier,later};
+    }
   }
-  if (baseFiles.size>50 || freshInChanges.length>50) limit('Integration layer exceeds its file budget');
-  if (child) baseParts.push(patch(frontier,base,residual));
-  if (freshInBase.length) baseParts.push(patch(frontier,head,freshInBase));
-  const baseDiff = baseParts.join('');
-  const diff = patch(child ? base : frontier,head,freshInChanges);
-  if (!diff.trim() || Buffer.byteLength(baseDiff)>500_000) limit('Empty current review or oversized integration context');
-  // Keep previously certified code available for cross-file reasoning. Attach
-  // an earlier change to the same layer as its fresh change when possible.
-  const newBuckets = () => [
-    {files:new Set(baseFiles),bytes:Buffer.byteLength(baseDiff),parts:[],included:[]},
-    {files:new Set(freshInChanges),bytes:Buffer.byteLength(diff),parts:[],included:[]},
-  ];
+
   function attach(buckets, item) {
     const {name,contents,size} = item;
     const available = buckets.filter(b=>(b.files.has(name) || b.files.size<50) && b.bytes+size<=500_000)
@@ -176,26 +180,60 @@ export function integrationInputs({main, base, head, branch}, readReceipt, git =
   const sharedNames = new Set(shared);
   const supporting = [...owners.keys()].filter(name=>!sharedNames.has(name)).sort();
   const required = [...shared,...supporting.filter(name=>!auxiliary(name))];
-  const requiredItems = [];
-  let bytesNeeded = Buffer.byteLength(baseDiff) + Buffer.byteLength(diff);
-  const cannotFit = () => limit('Cannot fit the complete integrated implementation. Narrow the uncovered change or review a smaller complete range.');
-  for (const name of required) {
-    const contents = patch(anchor,frontier,[name]);
-    if (!contents) continue;
-    const size = Buffer.byteLength(contents);
-    bytesNeeded += size;
-    // Across both layers only 100 different attachments and 1 MB can ever fit.
-    if (requiredItems.length===100 || bytesNeeded>1_000_000) cannotFit();
-    requiredItems.push({name,contents,size});
+  const capacityError = () => new RangeError('Cannot fit the complete integrated implementation. Narrow the uncovered change or review a smaller complete range.');
+  // Changing the boundary only moves whole patches. Check the combined size
+  // once, and reuse the mandatory patches when a later placement is tried.
+  let requiredItems;
+  function mandatoryPatches(freshBytes) {
+    if (requiredItems) return requiredItems;
+    const items = [];
+    let bytes = freshBytes;
+    for (const name of required) {
+      const contents = patch(anchor,frontier,[name]);
+      if (!contents) continue;
+      const size = Buffer.byteLength(contents);
+      bytes+=size;
+      if (items.length===100 || bytes>1_000_000) throw capacityError();
+      items.push({name,contents,size});
+    }
+    requiredItems = items;
+    return items;
   }
-  let buckets = newBuckets();
-  if (!requiredItems.every(item=>attach(buckets,item))) {
-    // Retry only on a placement failure. Smaller patches can use a nearly full
-    // layer without displacing a larger patch which only fits in the other one.
-    buckets = newBuckets();
-    const bySize = requiredItems.slice().sort((a,b)=>a.size-b.size);
-    if (!bySize.every(item=>attach(buckets,item))) cannotFit();
+
+  function chooseInputs() {
+    let lastLimit;
+    for (const {earlier,later} of partitions()) {
+      const firstFiles = new Set([...baseFiles,...earlier]);
+      let baseDiff,diff;
+      try {
+        baseDiff = baseContext + patch(frontier,head,earlier);
+        diff = patch(child ? base : frontier,head,later);
+        if (!diff.trim()) limit('Empty current review or oversized integration context');
+        if (Buffer.byteLength(baseDiff)>500_000) throw new PatchCapacityError('Empty current review or oversized integration context');
+      } catch (error) {
+        if (!(error instanceof PatchCapacityError)) throw error;
+        lastLimit=error;
+        continue;
+      }
+      const items = mandatoryPatches(Buffer.byteLength(baseDiff)+Buffer.byteLength(diff));
+      const newBuckets = () => [
+        {files:new Set(firstFiles),bytes:Buffer.byteLength(baseDiff),parts:[],included:[]},
+        {files:new Set(later),bytes:Buffer.byteLength(diff),parts:[],included:[]},
+      ];
+      let buckets = newBuckets();
+      if (!items.every(item=>attach(buckets,item))) {
+        buckets=newBuckets();
+        if (!items.slice().sort((a,b)=>a.size-b.size).every(item=>attach(buckets,item))) {
+          lastLimit = capacityError();
+          continue;
+        }
+      }
+      return {baseDiff,diff,buckets,freshInBase:earlier};
+    }
+    if (lastLimit) throw lastLimit;
+    limit('Integration layer exceeds its file budget');
   }
+  const {baseDiff,diff,buckets,freshInBase} = chooseInputs();
   // Process optional evidence once, after every required patch has a home.
   const omitted = [];
   for (const name of supporting.filter(auxiliary)) {
