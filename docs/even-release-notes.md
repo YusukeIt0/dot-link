@@ -4,17 +4,14 @@ Version history describes app changes. Check Even Hub for the version currently 
 
 Even Hub accepts at most 500 characters of change notes, including the review note.
 
-## Pending release
+## 0.5.3
 
-- Keep an existing Mac pairing working when the phone and Mac update in either order. You can still send messages, receive replies, and reopen earlier conversations.
+- Added the option to save, change or forget a place or Home device by asking Dot in your paired conversation (Mac 0.6.0).
+- Added deletion of individual conversations from your Mac.
+- Improved compatibility when your phone and Mac update in either order.
+- Added the Apache 2.0 license and attribution to the app package.
 
-- Tell Dot which linked Home device to use for a room. You can assign several clearly identified devices in one instruction. You can ask for a reading, correct the room after a move, or forget the assignment in the paired conversation.
-
-- Delete a selected conversation from your Mac in the paired companion. Saved places and your ChatGPT conversation are managed separately.
-
-- Tell Dot which place to use next time, change it, or ask Dot to forget it. On a compatible Mac, a reply in the paired conversation can complete the change.
-
-Dot Link’s own code and documentation move to Apache License 2.0. The companion includes the project license and attribution alongside third-party notices. Earlier MIT versions keep their original permissions.
+Review note: The `location` permission is used for optional phone location sharing via the Even SDK (`startAppLocationUpdates()` and `getAppLocation()`).
 
 ## 0.4.17
 
