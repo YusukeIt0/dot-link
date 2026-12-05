@@ -67,7 +67,7 @@ export function integrationInputs({main, base, head, branch}, readReceipt, git =
   const anchor = chain[0][1];
   if (!sha(anchor) || sharedAncestor(anchor,common)!==anchor) limit('Unverified first-parent baseline');
   const syncs = [], synchronized = new Map(), upstreamFiles = new Set(), featureFiles = new Set();
-  const baseParts = [];
+  const appliedUpstream = [];
   let lastMain = anchor;
   if (anchor!==common) {
     const mainHistory = git(['rev-list','--first-parent','--max-count=193',main]).trim().split('\n');
@@ -90,7 +90,7 @@ export function integrationInputs({main, base, head, branch}, readReceipt, git =
       // Raw deltas bind every old/new blob, file mode and path (including
       // deletions). The same path bytes were checked by paths(lastMain,second).
       changed.forEach(name=>upstreamFiles.add(name));
-      baseParts.push(patch(lastMain,second,changed));
+      appliedUpstream.push({merge,paths:changed});
       const sync = {merge,base:parent,head:second,previous:lastMain};
       syncs.push(sync);
       synchronized.set(merge,sync);
@@ -101,7 +101,9 @@ export function integrationInputs({main, base, head, branch}, readReceipt, git =
   }
   const outstanding = paths(lastMain,main);
   outstanding.forEach(name=>upstreamFiles.add(name));
-  baseParts.push(patch(main,lastMain,outstanding));
+  // The reviewer already has pinned main. Only unapplied drift belongs in
+  // the main-to-base patch; verified upstream merges are provenance.
+  const baseParts = [patch(main,lastMain,outstanding)];
   const upstream = [...upstreamFiles];
   const segments = [], owners = new Map();
   let frontier = anchor;
@@ -135,7 +137,7 @@ export function integrationInputs({main, base, head, branch}, readReceipt, git =
   const fresh = changedPaths.filter(name=>!upstreamFiles.has(name));
   const affected = new Set([...residual,...fresh]);
   const shared = [...owners].filter(([name,layers]) => layers.length>1 || affected.has(name)).map(([name])=>name);
-  const baseFiles = new Set([...upstream,...(child ? residual : [])]);
+  const baseFiles = new Set([...outstanding,...(child ? residual : [])]);
   if (baseFiles.size>50 || fresh.length>50) limit('Integration layer exceeds its file budget');
   if (child) baseParts.push(patch(frontier,base,residual));
   const baseDiff = baseParts.join('');
@@ -174,6 +176,7 @@ export function integrationInputs({main, base, head, branch}, readReceipt, git =
   const coverage = {version:1,branch,main,base,head,anchor,frontier,segments,
     ...(syncs.length ? {syncs} : {}),...(freshMerges.length ? {freshMerges} : {})};
   const manifest = {prior: Object.fromEntries(owners),upstream,shared,residual:child?residual:[],fresh,
+    ...(appliedUpstream.length ? {appliedUpstream,outstandingUpstream:outstanding} : {}),
     attachments:buckets.map(b=>b.included),priorEvidenceOnly:omitted,
     bytes:{context:buckets[0].bytes,change:buckets[1].bytes}};
   if (Buffer.byteLength(JSON.stringify(manifest))>32_000) limit('Oversized integration file map');
