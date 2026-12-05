@@ -69,12 +69,28 @@ test('an exact child code review can carry its scope without claiming historical
 test('retains only a supported bounded nested proof and rejects ambiguous review construction',()=>{
   const f=fixture(),proof={version:1,branch,segments:[{base,head,merge}],digest:'a'.repeat(64)};
   f.quality.integration=proof;f.rows[1].body=f.makeReview();assert.deepEqual(f.read().nested,proof);
+  const sync={base,head,merge,previous:tree};
+  const upstream={...proof,version:2,base,head,main,syncs:[sync]};
+  f.quality.integration=upstream;f.rows[1].body=f.makeReview();assert.deepEqual(f.read().nested,upstream);
+  for(const change of [{syncs:[]},{syncs:Array(32).fill(sync)},{syncs:[{...sync,previous:'unknown'}]},{main:'main'}]){
+    f.quality.integration={...upstream,...change};f.rows[1].body=f.makeReview();assert.equal(f.read(),null);
+  }
   for(const value of [null,{...proof,extra:'opaque'},{...proof,version:9},{...proof,segments:[]},{...proof,segments:Array(13).fill(proof.segments[0])},{...proof,segments:[{...proof.segments[0],other:'arbitrary'}]}]){
     f.quality.integration=value;f.rows[1].body=f.makeReview();assert.equal(f.read(),null);
   }
   delete f.quality.integration;f.rows[1].body=f.makeReview();
   f.source.body='<!-- dot-link-integration-review:v1 -->';
   assert.equal(f.read(),null);
+});
+
+test('links to the child acceptance only after the owning review has passed all checks',()=>{
+  const f=fixture(),published=[];
+  f.deps.onVerifiedAcceptance=id=>published.push(id);
+  assert.ok(f.read());
+  assert.deepEqual(published,[2]);
+  f.jobs.at(-1).conclusion='failure';
+  assert.equal(f.read(),null);
+  assert.deepEqual(published,[2]);
 });
 
 test('rejects a different graph, result tree, repository, ambiguous PR or target',()=>{
