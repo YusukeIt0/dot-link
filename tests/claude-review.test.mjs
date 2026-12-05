@@ -618,6 +618,10 @@ test('opt-in integration reassesses a real merge using only a currently authenti
   const tree=git('rev-parse','HEAD^{tree}');
   git('checkout','-q',branch);git('merge','--no-ff','-qm','integrate','child');
   const merge=git('rev-parse','HEAD');
+  const earlierFiles=Array.from({length:50},(_,i)=>'earlier-'+i);
+  for(const file of earlierFiles) writeFileSync(join(dir,file),'unreviewed '+file+'\n');
+  git('add','--',...earlierFiles);git('commit','-qm','earlier fresh paths');
+  const earlierHead=git('rev-parse','HEAD');
   git('checkout','-qb','fresh-child');
   const productHead=commit('consumer','consume the reader');
   git('checkout','-q',branch);git('merge','--no-ff','-qm','last product layer','fresh-child');
@@ -664,6 +668,9 @@ test('opt-in integration reassesses a real merge using only a currently authenti
   assert.ok(!schemaFor(childInput.outputs.integration_requirement).required.includes('integration_coverage'));
   const context=JSON.parse(readFileSync(join(f.dir,'.review/context.json'),'utf8'));
   assert.deepEqual(context.integration.coverage.segments.map(row=>row.pr),[24]);
+  assert.deepEqual(context.integration.manifest.freshInBase,earlierFiles.toSorted());
+  assert.equal(readFileSync(join(f.dir,'.review/base-changes.diff'),'utf8').trim(),
+    git('diff','--no-renames','--full-index','--binary',merge,parentHead,'--',...earlierFiles));
   assert.match(readFileSync(join(f.dir,'.review/changes.diff'),'utf8'),/\+consume the reader/);
   const attachments=[1,2].map(i=>readFileSync(join(f.dir,'.review/prior-layer-'+i+'.diff'),'utf8')).join('');
   assert.match(attachments,/\+certified reader/);
@@ -713,7 +720,7 @@ test('opt-in integration reassesses a real merge using only a currently authenti
   const body=syncedComments.at(-1).body;
   for(const sha of [sync,parentHead,upstream,base]) assert.ok(body.includes('/commit/'+sha+')'));
   assert.ok(body.includes('Freshly reviewed [merge '+parentHead.slice(0,12)+']'));
-  assert.ok(body.includes('/compare/'+merge+'...'+parentHead+')'));
+  assert.ok(body.includes('/compare/'+earlierHead+'...'+parentHead+')'));
   assert.ok(body.includes('/commit/'+productHead+')'));
   assert.ok(body.includes('[Fresh changes](https://github.com/'+repository.full_name+'/compare/'+merge+'...'+sync+')'));
   assert.ok(body.includes('/pull/24#issuecomment-40)'));

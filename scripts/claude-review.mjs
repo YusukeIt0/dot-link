@@ -7,7 +7,7 @@ import {publicReviewDecision} from './review-quota.mjs';
 import {marker as watchMarker} from './check-pinned-runtimes.mjs';
 import {hash, reviewInput, acceptanceMarker, trustedUser, dependencyBot, gatherContext, validateAssessment, acceptanceBlockers, scopeRevision, reviewDiscussion, authenticateComments, commentRevisionQuery} from './review-evidence.mjs';
 
-import {integrationInputs, integrationReceipt, verifyIntegrationCoverage, wantsIntegration, reviewContextLimit} from './integration-review.mjs';
+import {integrationInputs, integrationReceipt, verifyIntegrationCoverage, wantsIntegration, reviewContextLimit, integrationContext} from './integration-review.mjs';
 import {readIntegrationReceipt} from './integration-review-receipt.mjs';
 
 const repo = process.env.GITHUB_REPOSITORY;
@@ -355,7 +355,7 @@ if (mode === 'intake') {
   if (process.env.REVIEW_CONTEXT === '1') {
     context = gatherContext(s, path => get(`${root}/${path}`), path =>
       JSON.parse(gh(['api', `${root}/${path}`, '--paginate', '--slurp'])).flat());
-    if (integration) context.integration = {coverage:integration.coverage,manifest:integration.manifest};
+    if (integration) context = integrationContext(context,integration);
     const contextLimit = reviewContextLimit(context);
     if (contextLimit) {
       output('limit_kind',contextLimit);
