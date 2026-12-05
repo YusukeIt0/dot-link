@@ -10,7 +10,10 @@ next steps; maintainers decide what to adopt, close or merge.
 - A non-draft PR targeting `main` starts a review, including fork PRs.
 - Marking a draft PR ready requests a review.
 - Pushes by configured trusted authors start re-review. Trusted acceptance-record
-  creation/editing also starts re-review; ordinary comments do not.
+  creation/editing also starts re-review; ordinary comments do not. If a push
+  supersedes an authenticated acceptance record, the automatic review shows
+  **Waiting for acceptance** until a record for the current head arrives.
+  A PR without a prior record still gets its usual review.
 - The author or a maintainer with write access can request another review by
   posting this exact comment on the open issue or PR:
 
