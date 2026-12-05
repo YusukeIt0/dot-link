@@ -52,6 +52,7 @@ async function household(t:TestContext, includeBlind:boolean|'two blinds'=false)
   const sensors=[{id:'meter-a',name:'Blue tag',temperature:30},{id:'meter-b',name:'Red tag',temperature:21}];
   const reads:string[]=[], commands:string[]=[];
   const commandRequests:{id:string;command:string}[]=[];
+  let loseCommandResponse=false;
   let waitForInventory: (()=>Promise<void>) | undefined;
   const home=new SwitchBotContext(join(dir,'switchbot-consent.json'),{now:()=>now,ownerAuthorized:id=>pairing.authorizedSubject(id),
     generation:()=>generation, credentials:async()=>({token:'synthetic',secret:'synthetic',generation}),
@@ -65,6 +66,7 @@ async function household(t:TestContext, includeBlind:boolean|'two blinds'=false)
       }
       if(init?.method==='POST'){
         commands.push(id);commandRequests.push({id,command:JSON.parse(String(init.body)).command});
+        if(loseCommandResponse) throw new Error('Synthetic provider response lost after dispatch');
         return Response.json({statusCode:100,body:{}});
       }
       const barrier=waitForInventory;waitForInventory=undefined;
@@ -144,7 +146,8 @@ async function household(t:TestContext, includeBlind:boolean|'two blinds'=false)
     waitForInventory=async()=>{notify();await done;};
     return {entered,release};
   };
-  return {sensors,reads,commands,commandRequests,rpc,tool,phone,ask,reply,share,pair,legacy:device,holdInventory,advance:(ms:number)=>{now+=ms;}};
+  return {sensors,reads,commands,commandRequests,rpc,tool,phone,ask,reply,share,pair,legacy:device,holdInventory,
+    loseResponse:()=>{loseCommandResponse=true;},advance:(ms:number)=>{now+=ms;}};
 }
 
 test('oppositely assigned households select different meters with identical current names using real public MCP',async t=>{
@@ -537,6 +540,45 @@ async function pairedBlinds(t:TestContext) {
   const ref=async(room:string)=>(await f.tool('get_saved_home_devices',{query:room})).matches[0].device.device_ref as string;
   return {f,ref};
 }
+
+test('the exact saved-device attempt can be looked up after the owner changes topic without sending another command',async t=>{
+  for(const outcome of ['accepted','uncertain']) await t.test(outcome,async t=>{
+    const {f,ref}=await pairedBlinds(t);
+    const operation=await f.ask('Open the Window blind now.');
+    const command={device_ref:await ref('Office'),command:'turnOn',operation_intent:{
+      kind:'current_request',utterance_id:operation.utterance_id,owner_text:operation.instruction_text,
+      operation_part:{clause:'Open the Window blind now',target_words:'Window blind',action_words:'Open'},
+    }};
+    const operate=(override:Record<string,unknown>={})=>f.tool('operate_switchbot_device',{...command,...override});
+    if(outcome==='uncertain') f.loseResponse();
+    const receipt=await operate();
+    if(outcome==='accepted') assert.equal(receipt.status,'accepted');
+    else assert.equal(receipt.data?.reason,'switchbot_command_uncertain');
+    assert.deepEqual(f.commandRequests,[{id:'blind',command:'turnOn'}]);
+    await f.ask('Tell me the weather instead.');
+    assert.deepEqual(await operate(),receipt);
+    const fresh=await ref('Office');
+    assert.notEqual(fresh,command.device_ref);
+    const other=f.pair(), otherId=randomUUID();
+    assert.equal((await f.phone('/api/utterances',{id:otherId,text:operation.instruction_text},other)).code,200);
+    const denied=async(override:Record<string,unknown>)=>{
+      const result=await operate(override);
+      assert.ok(result.data?.reason);
+      assert.notDeepEqual(result,receipt);
+    };
+    for(const change of [
+      {device_ref:fresh}, {command:'turnOff'}, {parameter:'different'},
+      {operation_intent:{...command.operation_intent,owner_text:'Another instruction'}},
+      {operation_intent:{...command.operation_intent,operation_part:{...command.operation_intent.operation_part,clause:'blind'}}},
+      {operation_intent:{...command.operation_intent,utterance_id:otherId}},
+    ]) await denied(change);
+    await f.share(false);
+    await denied({});
+    await f.share(true);
+    await denied({});
+    assert.deepEqual(f.commandRequests,[{id:'blind',command:'turnOn'}]);
+  });
+});
 
 test('one paired turn can open a blind now and retain a separate instruction for later in either call order',async t=>{
   for(const first of ['operate','retain']) await t.test(first,async t=>{
