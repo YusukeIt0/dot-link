@@ -1,3 +1,5 @@
+import { HomeDesignationConversation } from './switchbot/designation-conversation.ts';
+import { HomeDesignations, validateHomeTarget } from './switchbot/designations.ts';
 import { SwitchBotContext } from './switchbot/context.ts';
 import { switchBotCredentials, switchBotGeneration } from './switchbot/credentials.ts';
 import { HealthContext } from './health/context.ts';
@@ -21,6 +23,8 @@ import { LocalGeography } from './geography/loader.ts';
 import { PairingAuthority } from './pairing-authority.ts';
 import { LocationHistoryStore } from './history/store.ts';
 import { ArchiveAuthority } from './history/archive-authority.ts';
+import { AssertionStore } from './relationships/assertion-store.ts';
+import { PlaceAssociations, validatePlace } from './relationships/place-associations.ts';
 import { archiveKeyProvider } from './history/archive-key.ts';
 import { EnvironmentHistory } from './history/environment-history.ts';
 import type { FactorArchives } from './history/archive-controls.ts';
@@ -130,8 +134,51 @@ if (notifications) {
   try { activation.push(new SharingActivation(resolve('.runtime/notification-sharing-activation.json'), bridge, notifications, Date.now, 'notification')); }
   catch { console.error('Notification activation unavailable; ordinary conversation remains available'); }
 }
-const server = bridgeServer(bridge, tokens, notifications, locations, history, weather, activation, health, archives, availability, switchbot);
+let places: PlaceAssociations | undefined;
+let placeTimer: NodeJS.Timeout | undefined;
+if (appExecutable) {
+  try {
+    const store = new AssertionStore(resolve('.runtime/associations'), archiveKeyProvider(appExecutable), {
+      namespace:'places', validate:validatePlace, ownerStatus:owner => pairing.subjectStatus(owner),
+    });
+    places = new PlaceAssociations(store, archives?.environment, (id, confirming) => bridge.currentDesignationQuestion(id, confirming),
+      Date.now, subject => pairing.isSoleAuthorizedSubject(subject));
+    let busy = false;
+    const maintain = async () => {
+      if (busy) return;
+      busy = true;
+      try { await places?.maintain(); } catch { /* A locked source stays unavailable until the next maintenance pass. */ }
+      finally { busy = false; }
+    };
+    void maintain();
+    placeTimer = setInterval(maintain, 60_000);
+    placeTimer.unref();
+  } catch { console.error('Saved places unavailable; ordinary conversation remains available'); }
+}
+let home: HomeDesignations | undefined;
+let homeConversation: HomeDesignationConversation | undefined;
+let homeTimer: NodeJS.Timeout | undefined;
+if (appExecutable && switchbot) {
+  try {
+    const store = new AssertionStore(resolve('.runtime/associations'), archiveKeyProvider(appExecutable), {
+      namespace:'home', validate:validateHomeTarget, ownerStatus:owner => pairing.subjectStatus(owner),
+    });
+    home = new HomeDesignations(store, switchbot);
+    homeConversation = new HomeDesignationConversation(home, bridge, owner => pairing.isSoleAuthorizedSubject(owner));
+    let maintaining = false;
+    const maintain = async () => {
+      if (maintaining) return;
+      maintaining = true;
+      try { await home?.maintain(); } catch { /* Retry when the owner store or source becomes available. */ }
+      finally { maintaining = false; }
+    };
+    void maintain();
+    homeTimer = setInterval(maintain,60_000);
+    homeTimer.unref();
+  } catch { console.error('Saved Home devices unavailable; ordinary Home sharing remains available'); }
+}
+const server = bridgeServer(bridge, tokens, notifications, locations, history, weather, activation, health, archives, availability, switchbot, undefined, places, homeConversation);
 server.requestTimeout = 15_000;
 server.headersTimeout = 10_000;
 server.listen(port, '127.0.0.1', () => console.log(`Private Dot bridge listening on 127.0.0.1:${port}; Dot connection not verified`));
-for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => {clearInterval(archiveTimer);archives?.authority.close();weather?.close();history?.close();locations.close();server.close(() => process.exit(0));});
+for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => {clearInterval(homeTimer);home?.close();clearInterval(placeTimer);places?.close();clearInterval(archiveTimer);archives?.authority.close();weather?.close();history?.close();locations.close();server.close(() => process.exit(0));});

@@ -16,6 +16,8 @@ import type { DeliveryRouting } from './delivery-routing.ts';
 import { commitDelivery } from './g2-availability.ts';
 import { routingFingerprintSchema } from './routing-diagnostics.ts';
 import { ToolRejection } from './tool-response.ts';
+import {DesignationParts, designationClarification, designationDraftHash, earlierDesignationSummary, type DesignationPart, type AppliedUnscoped} from './relationships/designation-parts.ts';
+import { ConversationErasures, type ConversationKind } from './conversation-erasures.ts';
 
 const SESSION = 'personal-g2';
 const OUTBOUND_LIMIT = 1000;
@@ -42,7 +44,7 @@ const utteranceSchema = z.object({
   deliveryNotSent: z.literal(true).optional(),
   callbackAcknowledgedAt: observationTime.optional().catch(undefined),
   routingFingerprint: routingFingerprintSchema,
-  reply: z.string().optional(), repliedAt: z.string().optional(), readAt: z.string().optional(),
+  guarded: z.boolean().optional(), reply: z.string().optional(), repliedAt: z.string().optional(), readAt: z.string().optional(),
   location_sharing_id: z.string().uuid().optional(), location_expires_at: z.string().datetime().optional(),
   photos: photosSchema.optional(), photosExpired: z.boolean().optional(), photoDigests: z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(MAX_PHOTOS).optional(),
 });
@@ -50,7 +52,7 @@ const outboundInput = z.object({
   message_id: z.string().uuid(), text: z.string().trim().min(1).max(8000),
   utterance_id: z.string().uuid().optional(),
 }).strict();
-const outboundRecord = outboundInput.extend({ createdAt: z.string(), initial_reply: z.boolean().optional(), audience: z.string().optional(), device_owner: z.string().optional(), location_sharing_id: z.string().uuid().optional(), location_expires_at: z.string().datetime().optional() });
+const outboundRecord = outboundInput.extend({ guarded:z.boolean().optional(), createdAt: z.string(), initial_reply: z.boolean().optional(), audience: z.string().optional(), device_owner: z.string().optional(), location_sharing_id: z.string().uuid().optional(), location_expires_at: z.string().datetime().optional() });
 const leaseEvent = z.object({
   at: z.number(), kind: z.enum(['created', 'renewed', 'unsubscribed', 'callback_gone', 'renewal_failed']),
   expiresAt: z.number(), requestedTtlMs: z.number().nullable().optional(),
@@ -108,12 +110,24 @@ export class NoUtteranceSubscriptionError extends Error {
   constructor() { super('Dot has not subscribed; nothing was sent'); }
 }
 
+type PairedTurnProof = {
+  owner:string; paired:()=>boolean; replyTo?:string; precedingTurn?:string; superseded:boolean;
+  parts?:DesignationParts; partOffer?:{signature:string;offerHash:string};
+  designation?:{signature:string;offerHash?:string;applied?:AppliedUnscoped;appliedDraft?:string};
+};
+
 export class Bridge {
   readonly changes = new ChangeSignal();
+  // These proofs come only from the current paired input path. A restored
+  // transcript can be read, but cannot authorize a new designation.
+  private readonly liveTurns = new Map<string,PairedTurnProof>();
   readonly routing?: DeliveryRouting;
   private state: State;
   private path: string;
   private photoStore: PhotoStore;
+  private erasures: ConversationErasures;
+  private erasureVersion=0;
+  private readonly recall = new WeakMap<object,()=>boolean>();
   private sender: WebhookSender;
   private hosts: string[];
   readonly latency: LatencyLog;
@@ -136,6 +150,7 @@ export class Bridge {
     this.latency = latency;
     this.path = path; this.sender = sender; this.hosts = hosts;
     mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+    this.erasures = new ConversationErasures(path+'.erased.sqlite');
     this.photoStore = new PhotoStore(`${path}.photos`);
     try {
       this.state = stateSchema.parse(this.photoStore.load(JSON.parse(readFileSync(path, 'utf8'))));
@@ -144,11 +159,12 @@ export class Bridge {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('Bridge state could not be loaded');
       this.state = { version: 1, messages: [], outbound: [] }; this.save();
     }
+    this.refreshErasures();
     this.expirePhotos();
     // Migrate inline bodies and remove files left by interrupted writes.
     this.save();
   }
-  close(): void { this.closed = true; this.photoStore.close(); clearTimeout(this.photoExpiryTimer); this.photoExpiryTimer = undefined; }
+  close(): void { this.closed = true; this.erasures.close(); this.photoStore.close(); clearTimeout(this.photoExpiryTimer); this.photoExpiryTimer = undefined; }
   private schedulePhotoExpiry(): void {
     clearTimeout(this.photoExpiryTimer); this.photoExpiryTimer = undefined;
     if (this.closed) return;
@@ -188,6 +204,7 @@ export class Bridge {
     else this.schedulePhotoExpiry();
   }
   private save(next = this.state): void {
+    if(this.refreshErasures()) next=this.withoutErased(next);
     const prepared = this.photoStore.prepare(next);
     const temporary = `${this.path}.tmp`;
     writeFileSync(temporary, JSON.stringify(prepared.state), { mode: 0o600 });
@@ -216,8 +233,155 @@ export class Bridge {
   hasPreviousSubscription(): boolean {
     return !!this.state.subscription || !!this.state.leaseHistory?.length || this.state.messages.length > 0;
   }
-  status() { return { subscribed: !!this.active(), messageCount: this.state.messages.length, sessionId: SESSION }; }
+  status() { this.refreshErasures(); return { subscribed: !!this.active(), messageCount: this.state.messages.length, sessionId: SESSION }; }
+  /** Opening a transcript never issues or renews this pairing-bound confirmation context. */
+  currentDesignationQuestion(id: string, confirming = false) {
+    this.refreshErasures();
+    const item = this.state.messages.find(message => message.id === id);
+    if (!item?.device_owner || !item.recipient || (!confirming && item.status === 'replied') || item.deliveryNotSent ||
+        item.recipient !== this.deliveryRecipient() || !this.routing?.ownerAuthorized(item.device_owner)) return;
+    const createdAt = Date.parse(item.createdAt), age = this.now() - createdAt;
+    if (age >= 0 && age < 5 * 60_000) return {owner:item.device_owner, createdAt};
+  }
+  authenticatedDesignationTurn(id:string,latestOnly=false) {
+    const question=this.currentDesignationQuestion(id,true);
+    const item=this.state.messages.find(row=>row.id===id);
+    const proof=this.liveTurns.get(id);
+    if (!question || !item || this.closed || !proof?.paired()) return;
+    if(latestOnly && (proof.superseded || this.state.messages.filter(row=>row.device_owner===question.owner && row.recipient===item.recipient).at(-1)?.id!==id)) return;
+    return {...question,text:item.text};
+  }
+
+  /** Retain the original paired instruction while the same recipient and owner turn
+   * remain current. A removed later turn cannot make its predecessor current again. */
+  retainHomeOperationTurn(id: string, ownerText: string) {
+    const turn = this.authenticatedDesignationTurn(id,true);
+    const proof = this.liveTurns.get(id);
+    const recipient = this.deliveryRecipient(), generation = this.conversationGeneration;
+    if (!turn || turn.text !== ownerText || !proof || proof.superseded || !recipient) return;
+    const {owner,createdAt} = turn;
+    let ended = false;
+    const current = () => {
+      if (ended || this.closed) return false;
+      this.refreshErasures();
+      const row = this.state.messages.find(item => item.id === id);
+      ended = this.now() < createdAt || this.liveTurns.get(id) !== proof || proof.superseded ||
+        !proof.paired() || !this.routing?.ownerAuthorized(owner) ||
+        this.conversationGeneration !== generation || this.deliveryRecipient() !== recipient ||
+        !row || row.device_owner !== owner || row.recipient !== recipient || !!row.deliveryNotSent ||
+        (row.reply !== undefined && this.historical(row));
+      return !ended;
+    };
+    return current() ? {owner,current} : undefined;
+  }
+
+  /** A displayed offer and a legacy single change keep one immutable draft.
+   * An utterance with several independently identified changes uses explicit parts. */
+  claimDesignationDraft(id:string,source:'place'|'home',draft:unknown,offer?:string) {
+    const proof=this.liveTurns.get(id);
+    if(!proof || !this.authenticatedDesignationTurn(id,true)) return false;
+    const signature=this.designationSignature(source,draft,offer);
+    if(proof.designation) return proof.designation.signature===signature;
+    if(proof.parts?.inUse || proof.partOffer) return false;
+    proof.designation={signature,offerHash:offer && createHash('sha256').update(offer).digest('hex')};
+    return true;
+  }
+
+  applyDesignationPart(id:string,source:'place'|'home',part:DesignationPart,draft:unknown,apply:()=>Promise<{status:string}>) {
+    const proof=this.liveTurns.get(id),turn=this.authenticatedDesignationTurn(id,true);
+    if(!proof || !turn) throw new ToolRejection('designation_changed','The original paired owner turn is no longer current.');
+    if(this.answersDesignationOffer(id) || proof.designation?.offerHash || proof.partOffer) {
+      const replay=proof.partOffer && proof.parts?.replay(turn.text,source,part,draft);
+      return Promise.resolve(replay??designationClarification('designation_offer_bound',proof.parts?.applied()));
+    }
+    const parts=proof.parts??=new DesignationParts();
+    if(proof.designation){
+      const {applied,appliedDraft}=proof.designation;
+      if(!applied || !appliedDraft || !parts.includeEarlier(turn.text,applied,appliedDraft)) {
+        return Promise.resolve(designationClarification('designation_part_required',applied?[earlierDesignationSummary(turn.text,applied)]:[]));
+      }
+    }
+    return parts.apply(turn.text,source,part,draft,()=>this.authenticatedDesignationTurn(id,true)?.owner===turn.owner,apply);
+  }
+
+  /** An explicitly unresolved part can prompt one choice after another part
+   * was saved. The displayed offer cannot be rebound to different candidates. */
+  bindDesignationChoice(id:string,source:'place'|'home',part:DesignationPart,draft:unknown,offer:string) {
+    const proof=this.liveTurns.get(id),turn=this.authenticatedDesignationTurn(id,true);
+    if(!proof || !turn || proof.designation?.offerHash || this.answersDesignationOffer(id)) return false;
+    const signature=this.designationSignature(source,{part,draft},offer);
+    if(proof.partOffer) return proof.partOffer.signature===signature;
+    // A previously delivered sentence cannot acquire a new private candidate list.
+    if(this.state.messages.some(row=>row.id===id && row.reply===offer) ||
+        this.state.outbound.some(row=>row.utterance_id===id && row.device_owner===turn.owner && row.text===offer)) return false;
+    const parts=proof.parts??=new DesignationParts();
+    if(proof.designation){
+      const {applied,appliedDraft}=proof.designation;
+      if(!applied || !appliedDraft || !parts.includeEarlier(turn.text,applied,appliedDraft)) return false;
+    }
+    if(!parts.canClarify(turn.text,part)) return false;
+    proof.partOffer={signature,offerHash:createHash('sha256').update(offer).digest('hex')};
+    return true;
+  }
+
+  recordDesignationApplied(id:string,source:'place'|'home',description:{purpose:string;target?:string},draft:unknown) {
+    const claim=this.liveTurns.get(id)?.designation;
+    if(claim && !claim.offerHash && this.authenticatedDesignationTurn(id,true)) {
+      claim.applied={source,...description};
+      claim.appliedDraft=designationDraftHash(source,draft);
+    }
+  }
+
+  designationConflict(id:string) {
+    const proof=this.liveTurns.get(id),turn=this.authenticatedDesignationTurn(id,true);
+    if(!proof || !turn) return;
+    if(proof.parts?.inUse) return designationClarification('designation_part_required',proof.parts.applied());
+    if(proof.designation?.applied) return designationClarification('designation_part_required',[earlierDesignationSummary(turn.text,proof.designation.applied)]);
+  }
+
+  /** A rejected preparation made no change. Release only its own reservation. */
+  releaseDesignationDraft(id:string,source:'place'|'home',draft:unknown,offer?:string) {
+    const proof=this.liveTurns.get(id);
+    if(proof?.designation?.signature===this.designationSignature(source,draft,offer)) delete proof.designation;
+  }
+
+  private designationSignature(source:'place'|'home',draft:unknown,offer?:string) {
+    return createHash('sha256').update(JSON.stringify([source,draft,offer])).digest('hex');
+  }
+
+  answersDesignationOffer(id:string) {
+    const turn=this.authenticatedDesignationTurn(id,true), priorId=this.liveTurns.get(id)?.precedingTurn;
+    const prior=priorId?this.liveTurns.get(priorId):undefined;
+    const offerHash=prior?.partOffer?.offerHash??prior?.designation?.offerHash;
+    if(!turn || !priorId || !offerHash) return false;
+    const displayed=this.displayedDesignationReply(turn.owner,priorId,id,turn.text);
+    return !!displayed && createHash('sha256').update(displayed).digest('hex')===offerHash;
+  }
+
+  /** Dot interprets the words. The bridge establishes who said them, what
+   * reply was on screen and whether another turn has since intervened. */
+  matchesDesignationReply(input:{owner:string;questionId:string;offer:string;answerId:string;answerText:string}) {
+    const {owner,questionId,offer,answerId,answerText}=input;
+    return this.displayedDesignationReply(owner,questionId,answerId,answerText)===offer;
+  }
+
+  private displayedDesignationReply(owner:string,questionId:string,answerId:string,answerText:string) {
+    const answer=this.authenticatedDesignationTurn(answerId,true);
+    const origin=this.authenticatedDesignationTurn(questionId);
+    if (answer?.owner!==owner || origin?.owner!==owner || answer.text!==answerText || !answerText.trim()) return;
+    const turns=this.state.messages.filter(q=>q.device_owner===owner && q.recipient===this.deliveryRecipient());
+    if (turns.at(-1)?.id!==answerId || turns.at(-2)?.id!==questionId) return;
+    const proof=this.liveTurns.get(answerId);
+    if(proof?.precedingTurn!==questionId) return;
+    const parent=proof.replyTo;
+    const original=turns.at(-2)!;
+    if (parent===questionId) return !this.historical(original) ? original.reply : undefined;
+    const followup=this.state.outbound.find(row=>'dot:'+row.message_id===parent && row.utterance_id===questionId && row.device_owner===owner);
+    return followup && !this.historical(followup) ? followup.text : undefined;
+  }
+
   recentQuestion(receivedAt?: string) {
+    this.refreshErasures();
     const recipient = this.deliveryRecipient(), routing = this.routing;
     if (this.closed || !recipient || !routing) return {match: 'none'};
     const now = this.now();
@@ -271,12 +435,83 @@ export class Bridge {
     });
     return response.status;
   }
-  private publicMessage(item: State['messages'][number]) {
-    const { photos: _photos, photoDigests, recipient: _recipient, device_owner: _owner, routingFingerprint: _fingerprint, callbackAcknowledgedAt: _callbackAt, ...message } = item;
-    const chat = this.routing?.find('question',item.id);
-    return { ...message, ...(chat?.claimed ? {status:'chat_handoff' as const} : {}), ...(photoDigests?.length ? { photoCount: photoDigests.length } : {}) };
+  private historical(record:{guarded?:boolean}) {
+    if(record.guarded===false) return false;
+    // Pre-upgrade replies have no evidence provenance. A live, guarded reply
+    // loses its new-alert eligibility when recall is revoked or the relay restarts.
+    try {return !this.recall.get(record)?.();} catch {return true;}
   }
-  history(owner?: string) { this.expirePhotos(); return this.state.messages.filter(m => !m.device_owner || m.device_owner === owner).map(item => this.publicMessage(item)); }
+
+  private withoutErased(state:State) {
+    const removed=(kind:ConversationKind,id:string,owner?:string)=>{
+      const erasingOwner=this.erasures.owner(kind,id);
+      return !!erasingOwner && (!owner || erasingOwner===owner);
+    };
+    return {...state,messages:state.messages.filter(q=>!removed('question',q.id,q.device_owner)),
+      outbound:state.outbound.filter(m=>!removed('message',m.message_id,m.device_owner) && !(m.utterance_id && removed('question',m.utterance_id,m.device_owner)))};
+  }
+
+  private refreshErasures(force=false) {
+    if(this.closed) return false;
+    const version=this.erasures.version();
+    if(!force && version===this.erasureVersion) return false;
+    this.state=this.withoutErased(this.state);
+    this.routing?.eraseConversations((kind,id)=>this.erasures.owner(kind,id)!==undefined);
+    this.erasureVersion=version;
+    if(!force) this.changes.emit();
+    return true;
+  }
+
+  private questionOwners() {
+    const owners=new Map<string,string|undefined>();
+    // The question ring is shorter than the outbound ring. Count explicit
+    // ownership on its remaining pages only when the question itself is gone.
+    for(const page of this.state.outbound) if(page.utterance_id) {
+      const id=page.utterance_id;
+      // Older follow-ups could take an observed recipient at delivery time.
+      // Only pages written with the new provenance field kept the original owner.
+      const confirmed=page.guarded!==undefined ? page.device_owner : undefined;
+      if(!owners.has(id)) owners.set(id,confirmed);
+      else if(owners.get(id)!==confirmed) owners.set(id,undefined);
+    }
+    for(const question of this.state.messages) owners.set(question.id,question.device_owner);
+    return owners;
+  }
+
+  async deleteConversation(owner:string,reference:string,current:()=>boolean):Promise<{deleted:true}> {
+    const denied=()=>new ToolRejection('conversation_delete_unavailable','This local conversation is unavailable for this pairing.');
+    const match=/^(question|message):([a-fA-F\d-]+)$/.exec(reference);
+    if(!/^[a-f\d]{64}$/.test(owner) || !match || !z.uuid().safeParse(match[2]).success) throw denied();
+    const kind=match[1] as ConversationKind, id=match[2];
+    return this.serial(async()=>{
+      if(this.closed || !current() || (this.routing && !this.routing.ownerAuthorized(owner))) throw denied();
+      this.refreshErasures();
+      const previous=this.erasures.owner(kind,id);
+      if(previous!==undefined && previous!==owner) throw denied();
+      if(previous===undefined) {
+        const assigned=kind==='question' ? this.questionOwners().get(id) :
+          this.state.outbound.find(m=>m.message_id===id && !m.utterance_id)?.device_owner;
+        if(assigned!==owner) throw denied();
+        const messages=kind==='question' ? [...this.state.outbound.filter(m=>m.utterance_id===id && (!m.device_owner || m.device_owner===owner)).map(m=>m.message_id),
+          ...(this.routing?.conversationMessageIds(id)??[])] : [id];
+        if(!current()) throw denied();
+        this.erasures.record(owner,kind==='question'?id:undefined,messages);
+      }
+      // Removal from memory precedes secondary cleanup. A failed write can be
+      // retried by its owner and restart applies the same fence before serving.
+      this.refreshErasures(true);
+      this.save();
+      return {deleted:true};
+    });
+  }
+
+  private publicMessage(item: State['messages'][number], owner?:string) {
+    const { guarded:_guarded, photos: _photos, photoDigests, recipient: _recipient, device_owner: _owner, routingFingerprint: _fingerprint, callbackAcknowledgedAt: _callbackAt, ...message } = item;
+    const chat = this.routing?.find('question',item.id);
+    return { ...message, ...(owner && item.device_owner===owner ? {delete_ref:'question:'+item.id} : {}),
+      ...(item.reply!==undefined && this.historical(item) ? {historical_only:true as const} : {}), ...(chat?.claimed ? {status:'chat_handoff' as const} : {}), ...(photoDigests?.length ? { photoCount: photoDigests.length } : {}) };
+  }
+  history(owner?: string) { this.refreshErasures(); this.expirePhotos(); return this.state.messages.filter(m => !m.device_owner || m.device_owner === owner).map(item => this.publicMessage(item,owner)); }
   private pendingMessages(limit = 10) {
     let count = 0;
     const messages: State['messages'] = [];
@@ -291,6 +526,7 @@ export class Bridge {
     return messages;
   }
   pending(limit = 10) {
+    this.refreshErasures();
     this.expirePhotos();
     const messages = this.pendingMessages(limit);
     const at = new Date().toISOString();
@@ -327,14 +563,20 @@ export class Bridge {
   }
 
   outboundHistory(owner?: string) {
+    this.refreshErasures();
+    const owners=owner ? this.questionOwners() : undefined;
     return this.state.outbound.filter(m => !m.initial_reply && (!m.device_owner || m.device_owner === owner)).map(m => ({
       id: `dot:${m.message_id}`, kind: 'proactive' as const, text: '', reply: m.text,
       status: 'replied', createdAt: m.createdAt,
       ...(m.utterance_id ? {utterance_id: m.utterance_id} : {}),
+      ...(owner && m.device_owner===owner && (!m.utterance_id || owners?.get(m.utterance_id)===owner)
+        ? {delete_ref:m.utterance_id?'question:'+m.utterance_id:'message:'+m.message_id} : {}),
+      ...(this.historical(m) ? {historical_only:true as const} : {}),
       ...(m.location_sharing_id ? {location_sharing_id: m.location_sharing_id, location_expires_at: m.location_expires_at} : {}),
     }));
   }
   recentAnnouncements(raw: unknown = {}, forLocation = false) {
+    this.refreshErasures();
     if (!z.object({}).strict().safeParse(raw).success) throw new ReadResponseError();
     const messages: {text: string; created_at: string}[] = [];
     if (this.closed) return {messages};
@@ -350,8 +592,9 @@ export class Bridge {
     }
     return {messages};
   }
-  hasStoredMessage(id: string) { return this.state.outbound.some(message => message.message_id === id) || !!this.routing?.outbound(id); }
+  hasStoredMessage(id: string) { this.refreshErasures(); return this.state.outbound.some(message => message.message_id === id) || !!this.routing?.outbound(id); }
   private answerableQuestion(id: string) {
+    this.refreshErasures();
     return this.state.messages.find(item => item.id === id && !item.deliveryNotSent);
   }
   sendMessage(input: unknown, stillAllowed?: () => boolean, location?: LocationDelivery, visible = stillAllowed, sourceOwner?: string, sourceReceipt?: string) {
@@ -363,6 +606,11 @@ export class Bridge {
     const parsed = outboundInput.safeParse(input);
     if (!parsed.success) throw new BridgeResponseError('invalid_arguments');
     const p = parsed.data;
+    const erased=()=>{
+      this.refreshErasures();
+      return this.erasures.owner('message',p.message_id)!==undefined || !!(p.utterance_id && this.erasures.owner('question',p.utterance_id));
+    };
+    if(erased()) throw new BridgeResponseError(p.utterance_id?'utterance_unknown':'message_id_conflict');
     const original = p.utterance_id ? this.answerableQuestion(p.utterance_id) : undefined;
     if (p.utterance_id && !original && !this.hasStoredMessage(p.message_id)) throw new BridgeResponseError('utterance_unknown');
     const owner = original?.device_owner ?? sourceOwner;
@@ -374,7 +622,7 @@ export class Bridge {
     const routed = routing && (!original || !!original.recipient);
     const audience = JSON.stringify([destination ?? null, owner ?? null]);
     const authorized = () => {
-      if (this.closed || (stillAllowed && !stillAllowed()) || (owner && !routing?.ownerAuthorized(owner))) return false;
+      if (this.closed || erased() || (stillAllowed && !stillAllowed()) || (owner && !routing?.ownerAuthorized(owner))) return false;
       if (!destination && !(stillAllowed && sourceOwner)) return false;
       if (destination !== this.deliveryRecipient() || (destination && conversation !== this.conversationGeneration)) return false;
       if (!original) return true;
@@ -402,6 +650,7 @@ export class Bridge {
     const reading = routed && !this.hasStoredMessage(p.message_id) && !storedAnswer
       ? await routing.availability.check(owner) : undefined;
     return commitDelivery(reading, action => this.serial(action), observation => {
+      if(erased()) throw new BridgeResponseError(p.utterance_id?'utterance_unknown':'message_id_conflict');
       if (stillAllowed && !stillAllowed()) throw new Error('Message context is no longer valid');
       checkAccess();
       const existing = this.state.outbound.find(m => m.message_id === p.message_id);
@@ -437,16 +686,21 @@ export class Bridge {
         }
         const at = new Date(this.now()).toISOString();
         let messages = this.state.messages;
+        const guarded=!!stillAllowed;
+        const recordOwner=question ? question.device_owner : routed ? owner??observation?.owner : undefined;
         if (initialReply) {
           const { photos: _photos, ...retained } = question!;
-          messages = messages.map(item => item === question ? { ...retained, reply: p.text, repliedAt: at, status: 'replied' as const,
-            ...(diagnosis?.fingerprint ? {routingFingerprint: diagnosis.fingerprint} : {}),
-            ...(routed && observation?.owner ? {device_owner: observation.owner} : {}),
-            ...(location ? {location_sharing_id: location.sharing_id, location_expires_at: location.expires_at} : {}) } : item);
+          const replied={ ...retained, guarded, reply:p.text, repliedAt:at, status:'replied' as const,
+            ...(diagnosis?.fingerprint ? {routingFingerprint:diagnosis.fingerprint} : {}),
+            ...(location ? {location_sharing_id:location.sharing_id, location_expires_at:location.expires_at} : {}) };
+          if(visible) this.recall.set(replied,visible);
+          messages = messages.map(item=>item===question?replied:item);
         }
-        // Rotate in acceptance order. Retried retained IDs never refresh that order.
-        // Persist first-answer pairing and its retry identity in one transaction.
-        const record = { ...p, createdAt: at, ...(routed && observation?.owner ? {device_owner: observation.owner, audience} : {}), ...(initialReply ? {initial_reply: true} : {}), ...(location ? {location_sharing_id: location.sharing_id, location_expires_at: location.expires_at} : {}) };
+        // The receipt identity and first answer commit in one snapshot.
+        const record={...p,guarded,createdAt:at,...(recordOwner?{device_owner:recordOwner}:{}),
+          ...(routed && recordOwner?{audience}:{}),...(initialReply?{initial_reply:true}:{}),
+          ...(location?{location_sharing_id:location.sharing_id,location_expires_at:location.expires_at}:{})};
+        if(visible) this.recall.set(record,visible);
         const outbound = [...this.state.outbound, record].slice(-OUTBOUND_LIMIT);
         this.save({ ...this.state, messages, outbound });
         diagnosis?.commit();
@@ -508,6 +762,7 @@ export class Bridge {
         const recipient = this.routing ? (renewed ? previous.recipient ?? previous.id : randomUUID()) : undefined;
         this.save({ ...this.state, subscription: {...sub, recipient}, leaseHistory: this.leaseHistory(kind, sub, params.ttlMs) });
         if (kind === 'created') this.conversationGeneration++;
+        else if (!current) for (const turn of this.liveTurns.values()) turn.superseded = true;
         return { id, refreshBefore: new Date(sub.expiresAt).toISOString(), cursor: null, truncated: false as const };
       });
     } finally { this.pendingChecks.delete(check); }
@@ -526,31 +781,48 @@ export class Bridge {
       return {};
     });
   }
-  async submit(input: unknown, deviceOwner?: string, { terminalSendFailure = false } = {}) {
+  async submit(input: unknown, deviceOwner?: string, { terminalSendFailure = false, paired }: {terminalSendFailure?:boolean; paired?:()=>boolean} = {}) {
     // Previously an utterance queued behind an in-flight subscription. Keep that
     // outcome when nothing is subscribed yet; with an active subscription, never wait.
     if (!this.active() && this.subscribing.size) await Promise.allSettled([...this.subscribing]);
     return this.serial(async () => {
       this.expirePhotos();
-      const { text, id, photos } = z.object({ text: z.string().trim().max(4000), id: z.string().uuid(), photos: photosSchema.optional() })
+      const { text, id, photos, reply_to } = z.object({ text: z.string().trim().max(4000), id: z.string().uuid(), photos: photosSchema.optional(),
+        reply_to:z.string().max(40).optional() })
         .strict().refine(value => !!value.text || !!value.photos?.length).parse(input);
+      this.refreshErasures();
+      if(this.erasures.owner('question',id)) throw new BridgeResponseError('utterance_unknown');
       const photoDigests = photos?.map(photoDigest) ?? [];
       const existing = this.state.messages.find(item => item.id === id);
       if (existing) {
         if ((existing.device_owner && existing.device_owner !== deviceOwner) ||
             (existing.recipient && existing.recipient !== this.deliveryRecipient())) throw new Error('Original utterance recipient unavailable');
         if (existing.text !== text || JSON.stringify(existing.photoDigests ?? []) !== JSON.stringify(photoDigests)) throw new Error('Utterance ID already used for different content');
-        return this.publicMessage(existing);
+        return this.publicMessage(existing,deviceOwner);
       }
       const sub = this.active();
       if (!sub) throw new NoUtteranceSubscriptionError();
       const retained = this.state.messages.slice(-99);
       if (retained.reduce((n, item) => n + photoBytes(item.photos), 0) + photoBytes(photos) > this.photoRetention.maxBytes) throw new PhotoStorageFullError();
       const message: State['messages'][number] = { id, text, createdAt: new Date(this.now()).toISOString(), status: 'pending',
-        ...(this.routing ? {recipient: this.deliveryRecipient(), device_owner: deviceOwner} : {}),
+        ...(this.routing ? {recipient:this.deliveryRecipient(),device_owner:deviceOwner} : {}),
         ...(photoDigests.length ? { photos, photoDigests } : {}) };
       this.latency.mark(id, 'utterance_created');
       this.save({ ...this.state, messages: [...retained, message] });
+      if (deviceOwner) {
+        const liveIds = new Set(this.state.messages.map(row => row.id));
+        let precedingTurn: string | undefined;
+        for (const [key,turn] of this.liveTurns) {
+          if (turn.owner === deviceOwner && !turn.superseded) {
+            precedingTurn=key;
+            turn.superseded=true;
+            delete turn.parts;
+            if(turn.designation){delete turn.designation.applied;delete turn.designation.appliedDraft;}
+          }
+          if (!liveIds.has(key)) this.liveTurns.delete(key);
+        }
+        if (paired?.()) this.liveTurns.set(id,{owner:deviceOwner,paired,replyTo:reply_to,precedingTurn,superseded:false});
+      }
       const event = { eventId: `evt_${id}`, name: 'utterance.created', timestamp: message.createdAt,
         // Keep the event schema compatible; photos travel only through the authenticated tool.
         data: { session_id: SESSION, utterance_id: id, text: photoDigests.length ? `${text}${text ? '\n\n' : ''}[${photoDigests.length} photo(s) attached. Read get_pending_utterances to view the images.]` : text }, cursor: null };
@@ -573,7 +845,9 @@ export class Bridge {
       }
       // Legacy companions keep the same ID on retry and rely on pending pickup.
       // A separate pending read can also deliver this input while the callback connects.
-      const current = this.state.messages.find(item => item.id === id)!;
+      this.refreshErasures();
+      const current = this.state.messages.find(item => item.id === id);
+      if(!current) throw new BridgeResponseError('utterance_unknown');
       const updated = { ...current, status: deliveryStatus,
         ...(callbackAcknowledgedAt && {callbackAcknowledgedAt}),
         ...(terminalSendFailure && callbackNotSent && !current.readAt ? { deliveryNotSent: true as const, photos: undefined } : {}) };
@@ -581,7 +855,7 @@ export class Bridge {
       this.save({ ...this.state,
         ...(callbackGone ? { subscription: undefined, leaseHistory: this.leaseHistory('callback_gone', sub) } : {}),
         messages: this.state.messages.map(item => item === current ? updated : item) });
-      return this.publicMessage(updated);
+      return this.publicMessage(updated,deviceOwner);
     });
   }
   async reply(input: unknown) {
@@ -600,7 +874,7 @@ export class Bridge {
       if (!message.reply) {
         // Publish only after persistence succeeds, so a failed write remains retryable.
         const { photos: _photos, ...retained } = message;
-        const replied = { ...retained, reply: text, repliedAt: new Date().toISOString(), status: 'replied' as const };
+        const replied = { ...retained, guarded:false, reply: text, repliedAt: new Date().toISOString(), status: 'replied' as const };
         this.save({ ...this.state, messages: this.state.messages.map(item => item === message ? replied : item) });
         this.latency.mark(utterance_id, 'reply_stored');
       }

@@ -10,6 +10,7 @@ const recordSchema = z.object({
   kind: z.enum(['question', 'message', 'notification']),
   id: z.string().uuid(),
   messageId: z.string().uuid().optional(),
+  questionId: z.string().uuid().optional(),
   digest: z.string().regex(/^[a-f0-9]{64}$/),
   audience: z.string().regex(/^[a-f0-9]{64}$/),
   source: z.string().regex(/^[a-f0-9]{64}$/).optional(),
@@ -115,6 +116,30 @@ export class DeliveryRouting {
     this.write(this.records.filter(record => record !== entry));
     this.forget(entry.receipt);
   }
+  conversationMessageIds(question:string) {
+    return this.records.flatMap(entry=>{
+      if(entry.kind==='notification') return [];
+      const linked=entry.kind==='question' && entry.id===question || entry.questionId===question ||
+        this.grants.get(entry.receipt)?.delivery.questionId===question;
+      return linked && entry.messageId ? [entry.messageId] : [];
+    });
+  }
+
+  eraseConversations(erased:(kind:'question'|'message',id:string)=>boolean) {
+    let changed=false;
+    const retained=this.records.flatMap(entry=>{
+      if(entry.kind==='notification' || !(erased(entry.kind,entry.id) || (entry.messageId && erased('message',entry.messageId)) ||
+          (entry.questionId && erased('question',entry.questionId)))) return [entry];
+      this.forget(entry.receipt);
+      if(!entry.claimed) {changed=true;return [];}
+      // The claimed receipt must still deny a second native send, including
+      // after restart. Its text digest and source binding have no further use.
+      if(entry.digest==='0'.repeat(64)) return [entry];
+      changed=true;
+      return [{kind:entry.kind,id:entry.id,receipt:entry.receipt,claimed:true,digest:'0'.repeat(64),audience:entry.audience}];
+    });
+    if(changed) this.write(retained);
+  }
   private write(records: Reservation[]) {
     const temporary = this.path + '.tmp';
     writeFileSync(temporary, JSON.stringify({version: 1, records}), {mode: 0o600});
@@ -133,7 +158,7 @@ export class DeliveryRouting {
     if (entry && (entry.audience !== audience || !this.sameSource(entry, input.source))) throw new ToolRejection('delivery_access_changed', 'Only the original guarded response can authorize this handoff.');
     if (entry && !this.sameContent(entry, input)) throw new ToolRejection('delivery_conflict', 'This delivery belongs to different content or a different recipient. Keep the original identity.');
     if (!entry) {
-      entry = {kind, id, digest: this.contentDigest(input), audience, source: this.sourceDigest(input.source), receipt: randomUUID(), claimed: false, messageId: input.messageId,
+      entry = {kind, id, digest: this.contentDigest(input), audience, source: this.sourceDigest(input.source), receipt: randomUUID(), claimed: false, messageId: input.messageId, questionId: input.questionId,
         ...(kind === 'question' && question ? {questionBinding: questionBinding(audience, id, question.receivedAt), routingFingerprint: question.routingFingerprint} : {})};
       const sameKind = this.records.filter(record => record.kind === kind);
       const oldest = sameKind.length >= retentionPerKind ? sameKind[0] : undefined;

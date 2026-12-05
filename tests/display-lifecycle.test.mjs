@@ -1786,3 +1786,308 @@ for (const source of ['manual', 'wake', 'takeover']) for (const automatic of [fa
  assert.equal(vm.runInContext('progress.phase',app.context),'idle');
  assert.equal(vm.runInContext('photos.length',app.context),1);
 });
+
+const deletionPairing = () => ({origin: 'https://fixture.tailtest.ts.net', token: 'o'.repeat(43),
+  resumeToken: 'r'.repeat(43), appOrigin: 'https://fixture.example', expiresAt: Date.now() + 60000});
+const questionRef = 'question:11111111-1111-4111-8111-111111111111';
+const messageRef = 'message:22222222-2222-4222-8222-222222222222';
+const deletionRows = [
+  {id: 'question', text: 'Synthetic question', reply: 'Synthetic answer', status: 'replied', delete_ref: questionRef},
+  {...proactive('followup'), delete_ref: questionRef},
+  {...proactive('separate'), delete_ref: messageRef},
+];
+function deletionSnapshot(app, rows = deletionRows) {
+  const value = app.snapshot(rows);
+  return {...value, status: {...value.status, conversationDeleteProtocol: 1}};
+}
+
+test('only a current Mac and a visible owned conversation expose deletion', async t => {
+  const app = await launch({nativePairing: deletionPairing(), language: 'en', skipInitialUpdate: true});
+  t.after(app.close);
+  await app.deliver(app.snapshot(deletionRows));
+  const button = app.element('conversation-delete');
+  assert.equal(button.hidden, true);
+  await app.deliver(deletionSnapshot(app)); assert.equal(button.hidden, false);
+  await app.deliver(deletionSnapshot(app, [proactive('unowned')]));
+  assert.equal(button.hidden, true);
+  await app.deliver(deletionSnapshot(app, [{...proactive('notification'), kind: 'notification', delete_ref: messageRef}]));
+  assert.equal(button.hidden, true);
+  const legacy = await launch({language: 'en', skipInitialUpdate: true});
+  t.after(legacy.close);
+  await legacy.deliver(deletionSnapshot(legacy)); assert.equal(legacy.element('conversation-delete').hidden, true);
+});
+
+test('cancel and failed removal preserve the visible text and a successful group removal respects later navigation', async t => {
+  const posted = [];
+  let complete;
+  const app = await launch({nativePairing: deletionPairing(), language: 'en', skipInitialUpdate: true, request(url, init) {
+    if (!url.endsWith('/api/conversations/delete')) return;
+    posted.push(JSON.parse(init.body));
+    return new Promise(resolve => { complete = resolve; });
+  }});
+  t.after(app.close);
+  await app.deliver(deletionSnapshot(app));
+  const button = app.element('conversation-delete');
+  const body = () => app.element('hud-content').textContent;
+  const status = () => app.element('conversation-delete-status').textContent;
+  let confirm = false;
+  app.context.confirm = prompt => { assert.match(prompt, /Synthetic message separate/); return confirm; };
+  await button.click(); assert.deepEqual(posted, []); assert.match(body(), /separate/);
+  confirm = true;
+  const failed = button.click(); await flush();
+  assert.equal(button.disabled, true);
+  complete({ok: false, status: 500}); await failed; await flush();
+  assert.match(body(), /separate/); assert.match(status(), /confirm deletion/);
+  await app.deliver(deletionSnapshot(app, [])); // Ignore the superseded long poll.
+  assert.match(body(), /separate/);
+  await app.deliver(deletionSnapshot(app)); // Fresh authoritative history after failure.
+  app.element('previous').click();
+  assert.match(body(), /followup/);
+  app.context.confirm = prompt => { assert.match(prompt, /question, its answer and linked follow-ups/); return true; };
+  const removing = button.click(); await flush();
+  app.element('next').click(); assert.match(body(), /separate/);
+  complete({status: 200, ok: true, json: async () => ({deleted: true})}); await removing; await flush();
+  assert.deepEqual(posted, [{delete_ref: messageRef}, {delete_ref: questionRef}]);
+  assert.match(body(), /separate/); assert.equal(app.element('conversation-position').textContent, '1 / 1');
+  await app.deliver(deletionSnapshot(app)); // The old revision cannot resurrect the removed group.
+  await app.deliver(deletionSnapshot(app, [deletionRows[2]]));
+  assert.equal(app.element('conversation-position').textContent, '1 / 1');
+  await app.deliver(deletionSnapshot(app, []));
+  assert.doesNotMatch(body(), /separate|Synthetic/); assert.doesNotMatch(app.physical.get(2), /separate|Synthetic/);
+  assert.equal(app.element('conversation-position').textContent, '0 / 0'); assert.equal(button.hidden, true);
+});
+
+test('a delete response arriving after pairing changes cannot change the replacement session', async t => {
+  let complete;
+  const app = await launch({nativePairing: deletionPairing(), language: 'en', skipInitialUpdate: true,
+    request: url => url.endsWith('/api/conversations/delete') ? new Promise(resolve => { complete = resolve; }) : undefined});
+  t.after(app.close);
+  await app.deliver(deletionSnapshot(app));
+  app.context.confirm = () => true;
+  const removing = app.element('conversation-delete').click(); await flush();
+  await app.evaluate("forgetPairing('Replacement session');");
+  complete({status: 200, ok: true, json: async () => ({deleted: true})}); await removing; await flush();
+  assert.equal(app.element('conversation-delete').hidden, true);
+  assert.equal(app.element('conversation-delete-status').textContent, '');
+  assert.equal(app.element('pair-notice').textContent, 'Replacement session');
+});
+
+test('removing an unanswered question also ends the wait, and a delayed send acknowledgement cannot restore it', async t => {
+  const pending = {id: 'waiting', status: 'accepted', text: 'Pending synthetic question',
+    createdAt: new Date().toISOString(), delete_ref: questionRef};
+  let release, submitted;
+  const app = await launch({nativePairing: deletionPairing(), language: 'en', skipInitialUpdate: true,
+    request(url, init) {
+      if (url.endsWith('/api/utterances')) {
+        submitted = JSON.parse(init.body);
+        return new Promise(resolve => { release = resolve; });
+      }
+    }});
+  t.after(app.close);
+  await app.deliver(deletionSnapshot(app, [pending]));
+  assert.equal(vm.runInContext('progress.phase',app.context), 'waiting');
+  await app.deliver(deletionSnapshot(app, []));
+  assert.equal(vm.runInContext('progress.phase',app.context), 'idle');
+  const input = app.element('transcript');
+  input.value = 'Synthetic submission'; input.oninput();
+  const sending = app.element('send').click();
+  for (let n = 0; n < 10 && !release; n++) await new Promise(resolve => setImmediate(resolve));
+  assert.ok(submitted);
+  const row = {...submitted, status: 'accepted', createdAt: new Date().toISOString(), delete_ref: 'question:' + submitted.id};
+  await app.deliver(deletionSnapshot(app, [row]));
+  await app.deliver(deletionSnapshot(app, []));
+  release({status:200, ok:true, json:async()=>row}); await sending; await flush();
+  assert.equal(vm.runInContext('conversation.count',app.context), 0);
+  assert.equal(vm.runInContext('progress.phase',app.context), 'idle');
+  assert.equal(input.value, '');
+  assert.doesNotMatch(app.element('hud-content').textContent, /Synthetic submission/);
+});
+
+test('history withdrawal or remote deletion drops only the identified spoken and pending announcements', async t => {
+  const spoken = [];
+  let cancelled = 0;
+  const app = await launch({nativePairing: deletionPairing(), language:'en', nativeReadAloud:true,
+    speak: item => spoken.push(item), cancelSpeech: () => cancelled++});
+  t.after(app.close);
+  const first = proactive('first'), other = proactive('other');
+  await app.deliver(deletionSnapshot(app,[first, other]));
+  assert.deepEqual(spoken.map(item => item.text), [first.reply]);
+  const before = cancelled;
+  await app.deliver(deletionSnapshot(app,[first, {...other, historical_only:true}]));
+  assert.equal(cancelled, before);
+  await app.deliver(deletionSnapshot(app,[{...other, historical_only:true}]));
+  assert.equal(cancelled, before + 1);
+  spoken[0].onend();
+  await app.advance(3000);
+  assert.deepEqual(spoken.map(item => item.text), [first.reply]);
+});
+
+function placeSnapshot(app, rows = [], approval) {
+  const snapshot = app.snapshot(rows);
+  return {...snapshot, status: {...snapshot.status, placeAssociationProtocol: 1, placeConversationProtocol: 1},
+    ...(approval ? {placeApproval: approval} : {})};
+}
+
+test('a fallback choice stays on the paired phone conversation, without waking G2 or turning a gesture into approval', async t => {
+  const posted = [];
+  const app = await launch({nativePairing: deletionPairing(), language: 'en', nativeReadAloud: true, request(url, init) {
+    if (url.endsWith('/api/place-associations')) {
+      assert.equal(init.method, 'POST'); posted.push(JSON.parse(init.body));
+      return Promise.resolve({ok: true, status: 204});
+    }
+  }});
+  t.after(app.close);
+  const card = {id: 'a', revision: 'v', expiresAt: Date.now() + 60_000, kind: 'point', action: 'save',
+    label: 'Garden meeting', description: 'West side', detail: 'Blue door'};
+  assert.equal(app.element('place-approval').hidden, true);
+  await app.advance(30_000);
+  assert.equal(app.hidden(), true);
+  await app.deliver(placeSnapshot(app, [], card));
+  assert.equal(app.hidden(), true);
+  assert(!app.calls.some(([type]) => type === 'speech'));
+  assert.equal(app.element('place-approval').hidden, false);
+  assert.match(app.element('place-approval-prompt').textContent, /Blue door/);
+  await app.emit(singleTap);
+  assert.deepEqual(posted, []);
+  await app.element('place-approval-accept').click();
+  assert.deepEqual(posted, [{action: 'approve', proposal: 'a', revision: 'v'}]);
+  assert.equal(app.element('place-approval').hidden, true);
+  const legacy = await launch({language: 'en'});
+  t.after(legacy.close);
+  await legacy.deliver(placeSnapshot(legacy, [], card));
+  assert.equal(legacy.element('place-approval').hidden, true);
+});
+
+test('typed consent follows only the latest visible reply of this pairing and a lost response never rebinds the retry', async t => {
+  let fail = true;
+  const sent = [];
+  const app = await launch({nativePairing: deletionPairing(), language: 'en', skipInitialUpdate: true, request(url, init) {
+    if (url.endsWith('/api/utterances')) {
+      const body = JSON.parse(init.body);
+      sent.push(body);
+      if (fail) { fail = false; return Promise.reject(Error('Lost acknowledgement')); }
+      return Promise.resolve({ok: true, status: 200, json: async () => ({...body, status: 'accepted'})});
+    }
+  }});
+  t.after(app.close);
+  const initial = {id: crypto.randomUUID(), text: 'Which gate?', reply: 'Use the west gate next time?', status: 'replied',
+    createdAt: new Date(app.now()).toISOString()};
+  await app.deliver(placeSnapshot(app, [initial]));
+  const input = app.element('transcript');
+  input.value = 'Yes, there next time.'; input.oninput();
+  await app.element('send').click();
+  assert.equal(sent[0].reply_to, initial.id);
+  const other = {...initial, id: crypto.randomUUID(), createdAt: new Date(app.now() + 1).toISOString()};
+  await app.deliver(placeSnapshot(app, [initial, other]));
+  await app.element('send').click();
+  assert.equal(sent[0].id, sent[1].id);
+  assert.equal(sent[1].reply_to, undefined);
+});
+
+for (const variant of ['history navigation', 'notification', 'withdrawn reply', 'old relay', 'new reply while typing', 'browsing away and back while typing']) {
+  test('typed text omits conversation binding for ' + variant, async t => {
+    const sent = [];
+    const app = await launch({nativePairing: deletionPairing(), skipInitialUpdate: true, request(url, init) {
+      if (!url.endsWith('/api/utterances')) return;
+      const body = JSON.parse(init.body); sent.push(body);
+      return Promise.resolve({ok: true, status: 200, json: async () => ({...body, status: 'accepted'})});
+    }});
+    t.after(app.close);
+    const rows = [{...proactive(crypto.randomUUID()), createdAt: new Date(app.now()).toISOString()},
+      {...proactive(crypto.randomUUID()), createdAt: new Date(app.now() + 1).toISOString(),
+        ...(variant === 'notification' ? {kind: 'notification'} : {}), ...(variant === 'withdrawn reply' ? {historical_only: true} : {})}];
+    await app.deliver(variant === 'old relay' ? app.snapshot(rows) : placeSnapshot(app, rows));
+    if (variant === 'history navigation') app.element('previous').click();
+    const input = app.element('transcript'); input.value = 'Synthetic reply'; input.oninput();
+    if (variant === 'browsing away and back while typing') {
+      app.element('previous').click(); app.element('next').click();
+    }
+    if (variant === 'new reply while typing') {
+      await app.deliver(placeSnapshot(app, [...rows, {...proactive(crypto.randomUUID()), createdAt: new Date(app.now() + 2).toISOString()}]));
+    }
+    await app.element('send').click(); assert.equal(sent.length, 1);
+    assert.equal(sent[0].reply_to, undefined);
+  });
+}
+
+for (const changed of [true, false]) {
+  test('voice consent captures the visible reply before recording; intervening turn = ' + changed, async t => {
+    const sent = [];
+    let transcribed;
+    const app = await launch({nativePairing: deletionPairing(), skipInitialUpdate: true, request(url, init) {
+      if (url.endsWith('/api/transcribe')) return new Promise(resolve => {transcribed = resolve;});
+      if (!url.endsWith('/api/utterances')) return;
+      const body = JSON.parse(init.body); sent.push(body);
+      return Promise.resolve({ok: true, status: 200, json: async () => ({...body, status: 'accepted'})});
+    }});
+    t.after(app.close);
+    const question = {...proactive('dot:' + crypto.randomUUID()), createdAt: new Date(app.now()).toISOString()};
+    await app.deliver(placeSnapshot(app, [question]));
+    app.element('auto-send').checked = true;
+    await app.element('record').click();
+    await app.emit({audioEvent: {audioPcm: new Uint8Array(3200)}});
+    await app.element('record').click(); await flush();
+    if (changed) await app.deliver(placeSnapshot(app, [question,
+      {...proactive('dot:' + crypto.randomUUID()), createdAt: new Date(app.now() + 1).toISOString()}]));
+    transcribed({status: 200, ok: true, json: async () => ({text: 'Yes, there next time'})});
+    for (let i = 0; i < 100 && !sent.length; i++) await new Promise(resolve => setImmediate(resolve));
+    assert.equal(sent.length, 1); assert.equal(sent[0].reply_to, changed ? undefined : question.id);
+  });
+}
+
+test('a recovered outgoing ID never acquires the reply on screen after relaunch', async t => {
+  const owner = deletionPairing(), sent = [];
+  const app = await launch({nativePairing: owner, skipInitialUpdate: true, request(url, init) {
+    if (!url.endsWith('/api/utterances')) return;
+    const body = JSON.parse(init.body); sent.push(body);
+    return Promise.resolve({ok: true, status: 200, json: async () => ({...body, status: 'accepted'})});
+  }});
+  t.after(app.close);
+  const text = 'Same reply as before', prior = crypto.randomUUID();
+  const digest = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))).toString('hex');
+  app.saved.set('dot-pending:' + owner.origin, JSON.stringify({digest, id: prior}));
+  await app.deliver(placeSnapshot(app, [{...proactive(crypto.randomUUID()), createdAt: new Date(app.now()).toISOString()}]));
+  const input = app.element('transcript'); input.value = text; input.oninput();
+  await app.element('send').click();
+  assert.deepEqual(sent, [{id: prior, text}]);
+});
+
+test('the Home fallback names both device assignments and sends just the selected correction to the paired relay', async t => {
+  const posted = [];
+  const app = await launch({nativePairing:deletionPairing(),language:'en',request(url,init) {
+    if (url.endsWith('/api/home-designations/confirm')) {
+      posted.push(JSON.parse(init.body));
+      return Promise.resolve({ok:true,status:204});
+    }
+  }});
+  t.after(app.close);
+  const expiresAt = Date.now() + 60_000;
+  const old = {id:'same',revision:'p',expiresAt:expiresAt-1000,kind:'point',action:'save',
+    label:'Meeting place',description:'Garden',detail:'Old gate'};
+  const home = {proposal:'same',revision:'h',expiresAt,action:'correct',status:'awaiting_owner_confirmation',
+    previous:{room:'Studio',name:'Meter',description:'Blue tag'},proposed:{room:'Bedroom',name:'Meter',description:'Red tag'}};
+  const snapshot = placeSnapshot(app,[],old);
+  await app.deliver({...snapshot,status:{...snapshot.status,homeConversationProtocol:1},homeApproval:home});
+  const prompt = app.element('place-approval-prompt').textContent;
+  for (const detail of ['Studio','Blue tag','Bedroom','Red tag']) assert.ok(prompt.includes(detail),detail);
+  assert.deepEqual(posted,[]);
+  await app.element('place-approval-accept').click();
+  assert.deepEqual(posted,[{action:'approve',proposal:'same',revision:'h'}]);
+  assert.equal(app.element('place-approval').hidden,true);
+});
+
+test('opening sharing settings offers no place list and reads no stored places', async t => {
+  const html = await readFile(new URL('../index.html', import.meta.url), 'utf8');
+  assert.doesNotMatch(html, /id="place-(?:panel|entry|proposal|refresh)"/);
+  const app = await launch({nativePairing: deletionPairing(), language: 'en', skipInitialUpdate: true});
+  t.after(app.close);
+  const older = app.snapshot();
+  const settings = app.element('location-settings');
+  settings.open = true;
+  await settings.ontoggle?.();
+  for (const snapshot of [older, {...older, status: {...older.status, placeAssociationProtocol: 1}}, placeSnapshot(app)]) {
+    await app.deliver(snapshot);
+    assert.equal(app.element('place-approval').hidden, true);
+  }
+  assert(!app.networkCalls.some(url => url.endsWith('/api/place-associations')));
+});

@@ -129,6 +129,8 @@ Keep Dot Link running in Even Hub to let it answer the Mac while you use another
 
 Hold to record on G2 and release to stop, or tap the microphone in the Even companion. Tap the same button again to stop and transcribe; the adjacent trash button discards recording or transcription without sending. Recordings are limited to 30 seconds. **Send after transcription** is on by default; turn it off to edit the text before sending with the up arrow. Use the left/right arrows to browse conversation history and the speaker button to turn read aloud on or off. **Display settings** controls idle timeout, wake gestures and head-raise behavior.
 
+To delete a local conversation, use the arrows to select its question, answer or a follow-up on the paired phone. Choose **Delete from this Mac** and confirm. Deleting any part of that exchange removes the question, first answer and linked follow-ups. Deleting a standalone message from Dot removes that message. To forget a saved place, ask Dot in the paired conversation. ChatGPT manages its own copy of the conversation.
+
 In **Operation settings**, **Disable hold-to-record** blocks manual recording on both G2 and the phone and discards any manual recording in progress. It does not enable wake listening; use separately enabled Hey dot or text input.
 
 The companion's Mac connection section contains setup instructions, a copyable download URL, pairing-code entry and **Revoke this device**. If copying is unavailable, enter the displayed URL in your Mac browser. Older public companions may show these controls separately. Revoke stops this device immediately. If the Mac is unreachable, Dot Link saves the removal request and retries while running or when reopened. The existing connection section shows whether Mac removal is still pending. If saving fails, keep the app open; reopening may restore the connection. You can also remove connections from the Mac. Update both the Mac and Even companion to use persistent disconnect and cross-origin retry.
@@ -234,6 +236,14 @@ two afternoons?” or “What rain was forecast for Saturday when we planned the
 walk on Thursday?” Dot selects relevant fields from available local records.
 Reading history makes no new provider request. [Storage, access and deletion](privacy.md#history-settings).
 
+## Remember a place for a particular purpose
+
+Talk to Dot as usual. A question about today’s meeting place needs no setup. If Dot asks, “Use the south entrance next time?” and you reply, “Yes, same place next time,” that reply can save the designation. You can also tell Dot to change the meeting entrance or forget it. A correction applies to the specified entrance. The other places you use keep their own meanings.
+
+On a compatible paired companion, Dot Link can match your reply to the question you were answering. If a change needs on-screen confirmation, the conversation shows the specific proposal. You can confirm it or skip it. A chat without a verified link to the paired participant can still use the place for that conversation. Its messages alone cannot change the Mac’s saved designations.
+
+An independently specified point stays until you change or forget it or remove its owner pairing. A designated plan depends on access to the original plan. A link to a saved place follows your corrections to that place. Forgetting a designation stops future local use and leaves past replies available to read. A fresh designation and confirmation are required to remember it again. Your Mac cannot erase a conversation or memory already held by the external Dot.
+
 ## Updates
 
 Use **Check for updates** in the Mac app. Automatic updates are currently paused. No GitHub account or token is required. Starting a manual update interrupts the active conversation while the Mac app restarts. After you choose **Update**, Dot Link first refreshes the running app and continues the approved update automatically; you do not need to quit, reopen it, or approve the same update again. A progress window shows download, verification, preparation and installation; after restart it shows connection recovery, then automatically opens Dot Link and closes the progress window. A paused connection stays paused. Percentages are shown only when progress is measured. Closing the progress window does not cancel the update. If the app says **Finish the current settings operation, then click Retry update**, finish that operation and choose **Retry update**.
@@ -297,6 +307,10 @@ configuration, or the wake phrase.
 
 ## Optional weather context
 
+With current location and weather sharing enabled, Dot can use a location it
+has just read to discover the corresponding forecast reader. This works with
+your existing sharing choices and requires no additional setup.
+
 Open **Sharing settings → Weather context** on the companion for your selected Mac.
 Read the disclosure and the MET Norway service terms. With Even 0.4.1 and Mac
 0.5.0, turning Weather on shares both forecasts and satellite estimates of recent
@@ -351,6 +365,22 @@ lets Dot read linked device names and available states, and operate supported
 devices when you ask, accept a suggestion, or give a standing instruction.
 You can change those instructions in the conversation. Turn SwitchBot off to
 stop new reads and commands once the Mac confirms the change.
+
+You can tell Dot which device to use for a room. In the paired conversation,
+say or type “From now on, use the hall meter for my study.” Later you can ask
+“How warm is the study?” The Mac looks up the same device even if you rename
+it. If you move the sensor, tell Dot which room to use from now on. To remove
+the assignment, ask Dot to forget it. You can still ask for a one-time reading
+without saving a room. If one instruction clearly assigns two rooms, Dot can
+save both. If one room's device is unclear, the confirmed room stays saved
+while Dot asks you to choose the other room's device by name.
+
+When your wording leaves future use open, Dot can ask a short question in the
+conversation. Answer it there. If a separate confirmation is needed, Dot can
+offer one tap in that same paired conversation. The Mac checks the owner and
+the selected device before saving. Turning sharing off or replacing the
+connected account ends access to its saved assignments. Sharing again starts
+a new grant.
 
 If an earlier build shared device state only, updating the Mac turns SwitchBot
 sharing off. Turn it on if you want to allow both reading and control. If the

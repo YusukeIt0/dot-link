@@ -21,6 +21,66 @@ observation, forecast or walking plan could materially change the answer, use
 evidence need not interrupt the conversation or prompt another settings request.
 Silence is a valid result.
 
+Use evidence you already have when it answers the question. If a known reader can
+answer for the target, call it directly. When a connection between sources is unclear, `discover_related_context` can
+suggest the next reader. An empty request lists the installed mappings. Each
+`from` path names an ordinary reader followed by the field in its result that
+holds the starting identifier. For example, copy the location read's
+`context.context_id` into `reference` and use
+`get_location_context.context.context_id` as `from` to discover a forecast
+reader for the current fix. The reverse mapping applies to current-location
+forecasts. A forecast for a separately specified place cannot identify the
+phone's location. Walking and terrain reads can point back to their origin.
+Use the returned `handoff.arguments` for the suggested reader. A scoped
+lookup fills `reference_argument` with the original reference. Supply any
+additional required arguments from the person's request or verified evidence.
+For example, walking needs a destination. Compare `match.origin` on the starting
+result with `match.result` on the subsequent read. If either field is missing or
+the values differ, discard the connection. The phone may have moved between calls.
+
+Some mappings identify evidence already present in the original result. Read
+the fields listed under `in_result` and use the indicated response mapping.
+Examples include geographic references from the recorded map release, returned
+walking alternatives and modeled terrain for a candidate, MET forecasts, and
+separately authorized NOAA rain estimates. For Polar, match the source date
+and category and use phone-clock evidence only when available for that date.
+A missing estimate, clock observation or route profile leaves that part unknown.
+
+A lookup evaluates one step and checks at most 32 matching declarations.
+`partial` means additional mappings may apply. A more specific `relation`
+narrows the lookup. An unavailable reference gives no basis for a conclusion
+about the place or the person. A result contains only capability descriptions.
+Use the original or suggested reader for evidence, attribution, times and receipts.
+
+For a present forecast at a past measured position, select an observation in
+`get_location_history` or request `location: ["position"]` in `get_factor_history`.
+Use its `point_ref` with `get_weather_context` in `observed_point` mode. Add
+`geography` to the history fields when the map context recorded at the time
+matters. Keep the phone measurement time separate from the forecast valid time.
+A place summary alone cannot authorize this lookup.
+
+For a historical walking plan, select `mobility: ["endpoints"]` in
+`get_factor_history`. A retained plan with a requested destination can return a
+short-lived `plan_ref`. In `read_related_context`, use kind `archived_plan`
+and the relations `requested_destination`, then `forecast_at`. Specify the
+forecast validity window, the latest time by which the forecast had to be
+available on the Mac (`known_at`), and the weather fields that matter. A plan
+records a request. Its creation time cannot establish a journey or arrival time.
+
+This lookup can return archived forecast editions requested for the exact
+destination coordinates. A shared map label or weather cell cannot identify a
+meeting entrance. Compare provider issue time and local availability across
+eligible editions. Keep the same starting reference, path, window and fields
+when following a cursor. Partial coverage can leave a later edition or an
+alternative unresolved. An empty complete search means no matching retained
+forecast was found. The lookup makes no provider requests.
+
+The empty request to `read_related_context` describes the installed roots and
+directions. A request can follow up to four named relations. The relay bounds
+candidate and evidence volume and checks each contributing source before
+returning evidence. Use every contributing page's response mapping. After a
+relay restart or reference expiry, obtain a new authorized starting read.
+
 An explicit Weather read can also include a recent estimate of rain in nearby
 areas derived from NOAA. The model forecast and satellite grid carry separate
 source and time information. Use the area relevant to the person's plan. If
@@ -44,7 +104,9 @@ prove a venue entry or visit. Answer using supported facts; ask whether a visit
 occurred only when that distinction changes the answer and the conversation
 does not already resolve it.
 
-For a response using more than one factor, `respond_to_context` composes the
+When the person asks a question directly in official chat, answer in that chat.
+Use a delivery tool for that answer only if the person asks for delivery.
+For a Dot Link delivery using more than one factor, `respond_to_context` composes the
 existing source guards and stores one message through the normal bridge queue.
 Each available result includes `response_context` with its argument mapping and
 `expires_no_later_than`; revocation or source changes may invalidate it sooner.
@@ -58,8 +120,17 @@ and mobility receipts must accompany their returned `context_id`. Specified-plac
 weather can be used without current-location sharing. Health and recent-place
 reads supply `health_read_ids` and `history_context_ids`. Saved forecasts and
 walking plans supply `archive_read_ids` in each source's `response_context.arguments`.
-Include those IDs when that source informed the reply. Each array is bounded to
-eight receipts; duplicates/order do not change retry identity.
+Include those IDs when that source informed the reply. An additional registered
+reader can supply `factor_read_ids` in its response mapping, keyed by its tool
+name. Only the source that issued a read receipt can validate it. Discovery
+references and fix identifiers cannot authorize a response.
+
+Each source array accepts up to eight IDs. If an answer needs a ninth receipt
+from one source, the relay rejects the entire response before delivery. Reconsider
+which question can be answered with a complete, smaller set of evidence, or
+withhold that answer. Dropping a receipt while retaining its conclusion would
+misrepresent the evidence. Within the budget, ordering and duplicates do not
+change retry identity.
 
 All selected guards run again inside the bridge's commit queue, immediately before
 storage. Revocation/deletion, expiry, movement and attached phone-clock history
@@ -124,6 +195,21 @@ Provider acquisition and unchanged device transport need not be repeated solely
 to validate wording. Never edit one person's activity as a substitute for this
 product behavior.
 
+## Owner-confirmed place designations
+
+Use a place once through the ordinary reader whenever that answers the question. Use `get_saved_places` with a particular purpose to find explicit designations. With several authorized pairings, include the current paired question’s `utterance_id`. A direct read from the connected Dot requires a unique authorized owner. A result includes the owner-confirmed purpose, its confirmation time, the origin of each applicable path and its requested point. A match on search text identifies candidates. Only an owner's explicit decision to keep two designations for the same purpose connects them. The same coordinates can support the same forecast lookup while leaving the physical entrances distinct.
+
+A `place_ref` can start `read_related_context` along `designated_destination` and `forecast_at`. A corrected venue reference follows the current designation. A dependent plan requires the original authorized archive row. If its access ends, a new lookup may still find an independently confirmed venue. Different applicable points remain ambiguous even if only one has a forecast. Match each forecast row’s `applies_to_point` to the original ground’s `point_tag` to identify its destination. If the person has already specified the south entrance, use its forecast directly. Ask which entrance they mean only if the current conversation leaves a choice that matters. Tags are private to one lookup. They establish spatial applicability and cannot serve as read or response credentials. Keep the guards for all material paths. Confirmation time is when the owner designated the place. The forecast's knowledge cutoff describes which forecast editions the Mac had at that time.
+
+Use the existing sharing controls for each source. The same principle applies across factors: one-off context is enough for most conversations. When the person explicitly designates, corrects or forgets a relationship, or answers Dot’s specific question about it, the conversation can complete the change.
+
+For places, pass the current paired question to `propose_place_association`. For a self-contained instruction, send the whole original text and the chosen target. To ask about a possible future use, prepare the change with one yes/no question about the identified target in `intent.text`. If the person also asked for an answer, pass the answer in `intent.answer_text`. The relay joins it with the question on a new line and returns the complete `offer`. For a correction identify the prior ground by its `designation_ref` and say which target will replace it. Send the returned offer unchanged through the usual responder, including the evidence receipts for a guarded answer. A quoted or changed question and a second question cannot stand in for this offer. Clarify which target the person means before asking them to save it. Use `resolve_place_reply` after the person's next turn, supplying their whole reply and what it means in that conversation. The Mac checks the live paired runtime, the reply actually shown, the order of turns, and the owner and source versions at commit. A short question such as “Use that one next time?” works when the preceding exchange identifies a single target. Dot checks that the proposed change describes that target and future use. One displayed question binds one specific prepared change across places and Home. A refusal or a one-time alternative leaves the suggested designation unsaved. If the person instead explicitly chooses another entrance for future meetings, resolve the original proposal with `choice: "redirect"`. Supply the new target and distinct excerpts of the reply naming it and instructing the ongoing change. The Mac retains the original purpose and checks the reply, both sources and any prior designation version. This can follow a decline already recorded for the same reply. A bare “yes” supplies no authority for a different target. The Mac checks distinct verbatim excerpts and filters common one-time qualifiers submitted as the instruction, such as “just today.” Dot remains responsible for interpreting the full reply in the person's language. Only a genuinely unresolved choice for the identified person should use the optional prefilled action. Leave an unbound host conversation as a one-off, and never report a save before the relay returns one.
+
+When one paired instruction makes several independent assignments, pass `instruction_part` to each place or Home proposal. Use the whole original instruction as usual. In each part, quote the distinct passage naming that target and purpose, and identify both excerpts within it. Opening words about future use can apply to both passages. If the person says to use one meter today and another from now on, submit only the ongoing assignment. For example, “From now on use the hall meter for the study and the garden meter for the bedroom” identifies two assignments. The relay checks each one against its source and returns the confirmed passages in `applied` with their `applied_count`. A retry of a confirmed passage keeps the original result. If an item returns `needs_clarification`, tell the person which assignments succeeded and clarify only the unresolved one. When an unresolved Home assignment has a short list of identifiable devices, use `propose_home_designation` with `clarify_part`, the same unfinished passage and the candidate references and names. Ask one question that names the room and the candidates. The already confirmed change can be acknowledged in the same message. Deliver the returned offer unchanged. If the next paired reply names one candidate, pass its exact text and the selected words to `respond_to_home_designation`. A reply such as “red, please” then completes only the outstanding room, with the source and pairing checked again. A bare “yes,” two possible choices, an older reply or a withdrawn device cannot complete the selection.
+
+A plan designation requires its selected historical reference. An independent point requires an independently specified place. Reading an old transcript does not establish current intent. Do not suggest reinstating a forgotten relationship from that transcript.
+
+
 ## SwitchBot in an existing activity
 
 Use `get_switchbot_context` to discover the linked inventory when indoor context
@@ -136,6 +222,62 @@ action, follow a request or accepted suggestion, or act within the owner’s
 standing instructions. Only `operate_switchbot_device` sends a
 command. An accepted request and a later observed device state are separate
 results. No physical action follows automatically from receiving an event.
+
+Use `get_saved_home_devices` when the owner refers to a room or a device they
+previously designated. Search for the relevant room or purpose. A match gives
+the owner's confirmed assignment, date and version-bound response context.
+An unavailable device can still have a confirmed assignment. Its current
+reading is unknown. If several match, identify which one the owner means.
+For an available device, use its current `device_ref` with
+`get_switchbot_context` to retrieve measurements only from the selected
+device. When the owner asks in official chat, answer there unless they
+explicitly request delivery elsewhere. For guarded delivery, include the
+assignment and observation receipts that informed the response. A sensor
+reading cannot establish who is in the room.
+
+For a clear ongoing assignment, correction or forget request in the current
+authenticated typed or spoken turn, use `propose_home_designation` with the
+owner's original words. If future use is unclear, prepare a short confirmation,
+put any answer preceding the question in `answer_text`, send the returned offer unchanged through the appropriate responder, and use
+`respond_to_home_designation` with the actual next answer. A one-off use
+needs no proposal. Only an explicit fallback in the authenticated companion
+conversation can present a separate confirmation. If the same reply rejects
+the offered meter and designates a different one for future use, resolve it
+with `decision: "redirect"`, the new device's current reference and the owner's
+exact words identifying the device and requesting ongoing use. This preserves
+the original room. Include the original purpose's exact words when it is more
+specific than the room, omitting the rejected device's description. A refusal or a substitute just for today saves
+nothing. If several devices fit the owner's description, clarify which one.
+
+An operation on a designated device needs its own applicable owner instruction.
+Keep the original device reference, command, parameter and operation intent
+across retries. The source rechecks the active designation version, current
+provider inventory and the authenticated instruction before sending.
+When the paired owner gives a standing instruction for a specific designated
+device, call `retain_home_operation_instruction` during that turn. Include
+the exact action, parameter and purpose, including its timing and conditions.
+A future action is single-use unless the owner explicitly asks for it to recur.
+This records evidence in the running relay without sending a command.
+If the owner requests several actions together, send an `operation_part` for
+each action. For an immediate command, include it in `operation_intent`. For a
+future command, include it when retaining the instruction. Quote the target,
+action and any setting from the complete original turn. The retained purpose
+must identify its own timing or condition in that passage. For example,
+opening the study blind now and closing it at sunset are separate operations.
+The later provider call still requires the original standing instruction
+reference and a fresh device reference. Explain which command was accepted, which instruction was
+retained and which target or action still needs clarification.
+When the condition arises later, check the owner's original condition and
+use a fresh selected device reference and the original instruction reference.
+This can outlive the five-minute device reference while the original paired
+turn remains current. A new turn can contain a withdrawal, so it ends that
+proof even if someone later deletes the new turn. A fresh explicit instruction
+can establish the next scope. Losing the active pairing or conversation,
+deleting the original, restarting the relay, or changing the designation or
+grant also prevents reuse. A one-time request cannot be extended by replay.
+Leave an uncertain result alone. A new device reference cannot retry it.
+Report the provider's response and, when available, any subsequent observation
+as separate facts.
 
 ## Shared decision-factor contract
 

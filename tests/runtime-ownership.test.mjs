@@ -133,3 +133,24 @@ test('handoff drops local playback queues without cancelling replacement native 
   const old = {}; s.playback.speak(old); s.playback.stop(false); old.onerror();
   assert.equal(cancelled, 0); assert.equal(s.timers.size, 0); assert.equal(s.failures(), 0);
 });
+
+test('removing a spoken reply cancels only that item and drops ineligible queued replies', () => {
+  const s = speechFixture();
+  const allowed = new Set(['first', 'second', 'third']);
+  const first = {}, second = {}, third = {};
+  let cancelled = 0;
+  s.synthesis.cancel = () => cancelled++;
+  s.playback.speak(first, () => allowed.has('first'));
+  s.playback.speak(second, () => allowed.has('second'));
+  s.playback.speak(third, () => allowed.has('third'));
+  assert.deepEqual(s.spoken, [first]);
+  allowed.delete('second'); s.playback.reconcile();
+  assert.equal(cancelled, 0, 'removing another reply leaves the current one playing');
+  allowed.delete('first'); s.playback.reconcile();
+  assert.equal(cancelled, 1);
+  assert.deepEqual(s.spoken, [first, third]);
+  first.onerror(); first.onend();
+  assert.equal(s.failures(), 0); assert.equal(s.playback.active, true);
+  third.onend(); assert.equal(s.playback.active, false);
+  s.playback.stop();
+});

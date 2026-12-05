@@ -1,3 +1,6 @@
+import { bindDesignationApproval } from './designation-approval.ts';
+import { homeApprovalCard } from './home-approval.ts';
+import { placeApprovalCard } from './place-approval.ts';
 import { FactorHistorySettings, historySources, historyPeriods, type HistoryPeriod, type HistorySource } from './factor-history-settings.ts';
 import { SwitchBotSharing, type SwitchBotStatus } from './switchbot-sharing.ts';
 import { HealthSharing, healthStatusKey, type HealthStatus } from './health-sharing.ts';
@@ -81,6 +84,10 @@ const photos: PhotoAttachment[] = [];
 let photoRevision = 0;
 let photoSelecting = false;
 let photosSupported = false;
+let conversationDeleteSupported = false;
+let placeConversationSupported = false;
+let deletingConversation = false;
+let deletionNotice: 'pending' | 'deleted' | 'failed' | undefined;
 const transcript = el<HTMLTextAreaElement>('transcript');
 const resizeTranscript = installTranscriptSize(transcript, document.querySelector<HTMLElement>('main')!);
 const pairingInput = el<HTMLTextAreaElement>('pair-code');
@@ -269,6 +276,11 @@ el<HTMLSelectElement>('factor-history-period').onchange = event => {
   if (historyPeriods.includes(value)) void archiveSettings.change({action: 'period', period: value});
 };
 renderArchiveSettings();
+const pairedPlaceTarget = () => session.token && session.credentials ? session.version + ':' + session.credentials.origin : undefined;
+const placeApproval = bindDesignationApproval(document, async (target, {source, ...command}) => {
+  if ((source !== 'place' && source !== 'home') || target !== pairedPlaceTarget() || exited || !pageActive || document.hidden || navigator.onLine === false) throw new Error('Connection changed');
+  return api(source === 'home' ? '/api/home-designations/confirm' : '/api/place-associations', 'POST', JSON.stringify(command));
+}, () => { if (!exited && session.token && relayRestored) updates.start(); });
 const weatherSharing = new WeatherSharing({
   target: () => session.token ? session.credentials?.origin ?? location.origin : undefined,
   api: input => session.location('/api/weather', input), changed: () => renderWeatherStatus(),
@@ -397,7 +409,13 @@ el<HTMLInputElement>('location-share').onchange = () => locationSharing.setEnabl
 el<HTMLInputElement>('mobility-share').onchange = () => locationSharing.setMobilityEnabled(el<HTMLInputElement>('mobility-share').checked);
 const connectionTransitions = new ConnectionTransitions({
   session,
-  stopUpdates: () => updates.stop(), cancelPlayback: () => playback.cancel(),
+  stopUpdates: () => {
+    updates.stop(); placeApproval.receive();
+    placeConversationSupported = false; draftReplyTo = transcript.value.trim() ? null : undefined;
+    recordedReplyTo = null; pendingReplyTo = undefined;
+    conversationDeleteSupported = false; deletingConversation = false; deletionNotice = undefined;
+  },
+  cancelPlayback: () => playback.cancel(),
   stopLocation: () => { historySharing.reset(); weatherSharing.reset(); healthSharing.reset(); switchbotSharing.reset(); archiveSettings.receive(undefined, false); locationSharing.setEnabled(false); }, clearLegacyPairing: () => pairing.forget(),
   resetInteraction: (pairing, newIdentity) => {
     transcriptionController?.abort(); transcriptionController = undefined;
@@ -528,18 +546,37 @@ function reportTiming(id: string): void {
 function showMessage(): void {
   const message = conversation.selectedForDisplay();
   if (!message) return;
-  const current = () => conversation.find(message.id) ?? message;
+  const id = message.id;
+  const current = () => conversation.find(id);
   display(() => {
     const item = current();
+    if (!item) return '';
     return item.reply || item.photosExpired || item.status === 'chat_handoff' || item.status === 'failed' ? `${conversation.position(item.id)}/${conversation.count}` :
       t('even.waiting_for_name', { name: wakeNamePreferences.assistantName });
-  }, () => conversationText(current(), Date.now(), wakeNamePreferences.assistantName), message.id,
-    () => conversationHudText(current(), Date.now(), wakeNamePreferences.assistantName));
+  }, () => { const item = current(); return item ? conversationText(item, Date.now(), wakeNamePreferences.assistantName) : ''; }, id,
+    () => { const item = current(); return item ? conversationHudText(item, Date.now(), wakeNamePreferences.assistantName) : ''; });
+}
+function reconcileRemovedRows(change: ReturnType<ConversationState['receive']>): void {
+  for (const id of change.removedIds ?? []) {
+    progress.stopWaiting(id);
+    if (id === pendingId) {
+      if (pendingText === draftIdentity(transcript.value.trim(), photos)) {
+        transcript.value = ''; draftReplyTo = undefined; resizeTranscript(); clearPhotos();
+      }
+      clearPendingSend();
+      if (progress.phase === 'sending') progress.setPhase('idle');
+    }
+  }
+  playback.reconcile();
+  if (change.removedVisible) {
+    if (conversation.selected) showMessage();
+    else display(() => t('even.g2_connected'), idleVoicePrompt);
+  }
 }
 function currentReceipt(): string { return receiptCaption(conversation.visible); }
 function currentNewReplies(): string { return newReplyCaption(conversation.unreadCount); }
 
-interface Snapshot { revision: string; availabilityChallenge?: AvailabilityChallenge; routingDecisions?: RoutingDecision[]; status: { subscribed: boolean; clientVersion?: string; photoAttachments?: number; factorHistoryProtocol?: number; deviceName?: string; sttProvider?: unknown; sttModel?: unknown } & LocationRelayStatus & HistoryStatus & WeatherStatus & HealthStatus & SwitchBotStatus; messages: Message[]; }
+interface Snapshot { revision: string; placeApproval?: unknown; homeApproval?:unknown; availabilityChallenge?: AvailabilityChallenge; routingDecisions?: RoutingDecision[]; status: { subscribed: boolean; clientVersion?: string; photoAttachments?: number; factorHistoryProtocol?: number; placeAssociationProtocol?: number; placeConversationProtocol?: number; homeConversationProtocol?: number; conversationDeleteProtocol?: number; deviceName?: string; sttProvider?: unknown; sttModel?: unknown } & LocationRelayStatus & HistoryStatus & WeatherStatus & HealthStatus & SwitchBotStatus; messages: Message[]; }
 function receiveUpdate(snapshot: Snapshot, initial = false, resumed = false): void {
   if (exited) return;
   connectionDiagnostics.receive(snapshot.routingDecisions);
@@ -561,6 +598,14 @@ function receiveUpdate(snapshot: Snapshot, initial = false, resumed = false): vo
   const supportedHistory = snapshot.status.factorHistoryProtocol === 1;
   const target = session.token ? session.version + ':' + (session.credentials?.origin ?? location.origin) : undefined;
   archiveSettings.receive(target, supportedHistory);
+  conversationDeleteSupported = snapshot.status.conversationDeleteProtocol === 1 && !!session.credentials;
+  const pairedPlaces = snapshot.status.placeAssociationProtocol === 1 ? pairedPlaceTarget() : undefined;
+  const pendingPlace = pairedPlaces ? placeApprovalCard(snapshot.placeApproval) : undefined;
+  const pendingHome = snapshot.status.homeConversationProtocol === 1 ? homeApprovalCard(snapshot.homeApproval) : undefined;
+  // Both sources start the same five-minute window at the owner's turn.
+  const pending = pendingPlace && pendingHome && pendingHome.expiresAt > pendingPlace.expiresAt ? pendingHome : pendingPlace ?? pendingHome;
+  placeApproval.receive(pageActive && !document.hidden ? pairedPlaceTarget() : undefined, pending);
+  placeConversationSupported = (snapshot.status.placeConversationProtocol === 1 || snapshot.status.homeConversationProtocol === 1) && !!session.credentials;
   const archive = archiveSettings.status();
   if (archivePanel.open && supportedHistory && (resumed || (!archive.settings && !archive.failed)))
     void archiveSettings.refresh();
@@ -576,6 +621,8 @@ function receiveUpdate(snapshot: Snapshot, initial = false, resumed = false): vo
   progress.connection = 'online'; progress.dotConnected = subscribed === true; attachLocation();
   if (snapshot.status.deviceName) { hostName = snapshot.status.deviceName; namedHost = true; }
   const update = conversation.receive(snapshot.messages, initial, message => locationSharing.acceptsAnnouncement(message));
+  recheckReplyContext();
+  reconcileRemovedRows(update);
   if (pendingId && !busy && progress.phase === 'error') settleDraft(conversation.find(pendingId));
   for (const message of snapshot.messages) {
     // A stored answer completes the request even when consent/freshness blocks
@@ -588,7 +635,11 @@ function receiveUpdate(snapshot: Snapshot, initial = false, resumed = false): vo
     const spokenText = withoutMessageUrls(message.reply ?? '');
     if (tts && spokenText && 'speechSynthesis' in window) {
       const speech = new SpeechSynthesisUtterance(spokenText); speech.lang = speechLocale();
-      playback.speak(speech);
+      const id = message.id;
+      playback.speak(speech, () => {
+        const current = conversation.find(id);
+        return !!current && !current.historical_only && locationSharing.acceptsAnnouncement(current);
+      });
     }
   }
   if (update.waiting) progress.restoreWaiting(update.waiting.id, update.waiting.createdAt, Date.now());
@@ -617,6 +668,7 @@ const updates = new LiveUpdates<Snapshot>(async (revision, signal) => {
   }
 }, receiveUpdate, error => {
   progress.connectionFailure = connectionFailure(error, navigator.onLine);
+  placeApproval.receive();
   progress.connection = 'offline'; updateRuntime();
 });
 
@@ -686,17 +738,69 @@ function setReadAloud(enabled: boolean): void {
   updateRuntime();
 }
 el('tts').onclick = () => setReadAloud(!tts);
-el('previous').onclick = () => { standby?.activity(); conversation.navigate(-1); showMessage(); };
-el('next').onclick = () => { standby?.activity(); conversation.navigate(1); showMessage(); };
+el('previous').onclick = () => { standby?.activity(); conversation.navigate(-1); showMessage(); recheckReplyContext(); };
+el('next').onclick = () => { standby?.activity(); conversation.navigate(1); showMessage(); recheckReplyContext(); };
+el('conversation-delete').onclick = async () => {
+  const row = conversation.visible;
+  const ref = row?.delete_ref;
+  const version = session.version;
+  if (!row || !ref || deletingConversation || !canDeleteVisible()) return;
+  const snippet = (row.text || row.reply || t('even.photos_count', {count: row.photoCount ?? 0})).slice(0, 120);
+  const prompt = ref.startsWith('question:') ? 'even.conversation_delete_question' : 'even.conversation_delete_message';
+  if (!confirm(message(prompt, getLanguage(), {item: snippet})) || !session.isCurrent(version) ||
+      conversation.visibleId !== row.id || conversation.visible?.delete_ref !== ref || deletingConversation || !canDeleteVisible()) return;
+  deletingConversation = true; deletionNotice = 'pending'; renderPhoneStatus();
+  try {
+    const result = await api<{deleted: boolean}>('/api/conversations/delete', 'POST', JSON.stringify({delete_ref: ref}));
+    if (!session.isCurrent(version) || exited) return;
+    if (result?.deleted !== true) throw new Error('Deletion not confirmed');
+    reconcileRemovedRows(conversation.removeConfirmed(ref));
+    deletionNotice = 'deleted';
+  } catch {
+    if (!session.isCurrent(version) || exited) return;
+    deletionNotice = 'failed';
+  } finally {
+    if (session.isCurrent(version) && !exited) {
+      deletingConversation = false;
+      // Replace even an earlier in-flight snapshot. An interrupted acknowledgement
+      // may follow a committed delete, so reconcile with a fresh Mac read.
+      updates.start();
+      renderPhoneStatus();
+    }
+  }
+};
+function canDeleteVisible() {
+  const row = conversation.visible;
+  return typeof row?.delete_ref === 'string' && row.id === conversation.selected?.id && row.kind !== 'notification' &&
+    (row.delete_ref.startsWith('question:') || row.delete_ref.startsWith('message:')) &&
+    conversationDeleteSupported && !exited && progress.connection === 'online';
+}
 let pendingId: string | undefined;
 let pendingText: string | undefined;
+// A typed draft or recording can start before a new reply moves the thread.
+// null means it began without a current reply, undefined means typing has not started.
+let draftReplyTo: string | null | undefined;
+let recordedReplyTo: string | null = null;
+let pendingReplyTo: string | undefined;
+function currentReply(id: string | null | undefined) {
+  if (!id || !placeConversationSupported || !session.credentials || progress.connection !== 'online') return;
+  const row = conversation.find(id);
+  if (row?.reply && !row.historical_only && row.kind !== 'notification' && locationSharing.acceptsAnnouncement(row) &&
+      conversation.selected?.id === id && conversation.position(id) === conversation.count &&
+      (!conversation.visibleId || conversation.visibleId === id)) return id;
+}
+function recheckReplyContext() {
+  if (draftReplyTo && !currentReply(draftReplyTo)) draftReplyTo = null;
+  if (recordedReplyTo && !currentReply(recordedReplyTo)) recordedReplyTo = null;
+  if (pendingReplyTo && !currentReply(pendingReplyTo)) pendingReplyTo = undefined;
+}
 function draftIdentity(text: string, attachments: PhotoAttachment[]): string {
   return attachments.length ? JSON.stringify({text, photos: attachments}) : text;
 }
 function clearPendingSend(): void {
   pendingDelivery.clear();
   pendingId = undefined;
-  pendingText = undefined;
+  pendingText = undefined; pendingReplyTo = undefined;
 }
 function showSendProblem(message: string): void {
   progress.setPhase('error');
@@ -715,7 +819,7 @@ function settleDraft(message?: Message): boolean {
   }
   if (!message.reply && !['accepted', 'replied', 'chat_handoff'].includes(message.status)) return false;
   if (pendingText === draftIdentity(transcript.value.trim(), photos)) {
-    transcript.value = ''; resizeTranscript(); clearPhotos();
+    transcript.value = ''; draftReplyTo = undefined; resizeTranscript(); clearPhotos();
   }
   clearPendingSend();
   progress.waiting(message.id, message.createdAt, Date.now());
@@ -769,29 +873,42 @@ sendButton.onclick = async () => {
   busy = true; sendButton.disabled = true;
   updateRuntime(false);
   const version = session.version;
+  let submittedId: string | undefined;
   try {
     if (definitelyUnsent(conversation.find(pendingId))) clearPendingSend();
     if (pendingText !== identity) {
-      const preparedId = await pendingDelivery.prepare(identity, audioTraceId, id => definitelyUnsent(conversation.find(id)));
+      const firstId = audioTraceId ?? crypto.randomUUID();
+      const preparedId = await pendingDelivery.prepare(identity, firstId, id => definitelyUnsent(conversation.find(id)));
       if (exited || !session.isCurrent(version)) return;
+      // After relaunch the digest can recover the same outgoing ID, but it
+      // cannot identify the original reply. Never bind that retry to a new one.
+      pendingReplyTo = preparedId === firstId ? currentReply(draftReplyTo) : undefined;
       pendingId = preparedId; pendingText = identity; audioTraceId = undefined;
     }
     if (version !== session.version || exited) return;
-    progress.begin(pendingId!, 'sending'); updateRuntime();
-    timing.mark(pendingId!, 'utterance_sent');
-    const message = await api<Message>('/api/utterances', 'POST', JSON.stringify({id:pendingId,text, ...(attachments.length ? {photos: attachments} : {})}));
-    timing.mark(pendingId!, 'utterance_accepted');
-    reportTiming(pendingId!);
+    submittedId = pendingId!;
+    progress.begin(submittedId, 'sending'); updateRuntime();
+    timing.mark(submittedId, 'utterance_sent');
+    pendingReplyTo = currentReply(pendingReplyTo);
+    const message = await api<Message>('/api/utterances', 'POST', JSON.stringify({id:submittedId,text,
+      ...(pendingReplyTo ? {reply_to: pendingReplyTo} : {}), ...(attachments.length ? {photos: attachments} : {})}));
+    if (pendingId !== submittedId) return;
+    timing.mark(submittedId, 'utterance_accepted');
+    reportTiming(submittedId);
     if (!settleDraft(message) && !settleDraft(conversation.find(pendingId))) showSendProblem(t('even.delivery_not_confirmed'));
   } catch (error) {
-    if (version !== session.version || exited) return;
+    if (version !== session.version || exited || (submittedId && pendingId !== submittedId)) return;
     if (!settleDraft(conversation.find(pendingId))) {
       showSendProblem(error instanceof LocalizedRequestError ? error.message : t('even.delivery_not_confirmed'));
     }
   }
   finally { if (!exited && session.isCurrent(version)) { busy = false; sendButton.disabled = !transcript.value.trim(); flushPendingDisplay(); syncRuntimeEffects(); } }
 };
-transcript.oninput = () => { sendButton.disabled = busy || !transcript.value.trim(); syncRuntimeEffects(); };
+transcript.oninput = () => {
+  if (!transcript.value.trim()) draftReplyTo = undefined;
+  else if (draftReplyTo === undefined) draftReplyTo = currentReply(conversation.visibleId) ?? null;
+  sendButton.disabled = busy || !transcript.value.trim(); syncRuntimeEffects();
+};
 
 let bridge: EvenAppBridge | undefined;
 let clip: Uint8Array | undefined;
@@ -905,6 +1022,7 @@ function renderPhoneLabels(): void {
   phoneLabel('transcript', t('even.message_to_dot'));
   phoneLabel('previous', t('even.previous_conversation'));
   phoneLabel('next', t('even.next_conversation'));
+  phoneLabel('conversation-delete', t('even.conversation_delete'));
   phoneLabel('discard', t('even.discard_recording'));
   phoneLabel('send', t('even.send_to_dot'));
   phoneLabel('camera', t('even.take_photo'));
@@ -919,6 +1037,13 @@ function renderReadAloudControl(): void {
   phoneLabel('tts', `${t('even.read_aloud')} ${tts ? 'ON' : 'OFF'}`);
 }
 function renderPhoneStatus(): void {
+  const remove = el<HTMLButtonElement>('conversation-delete');
+  remove.hidden = !canDeleteVisible();
+  remove.disabled = deletingConversation;
+  const outcome = el('conversation-delete-status');
+  const notice = deletionNotice === 'pending' ? t('even.conversation_deleting') :
+    deletionNotice === 'failed' ? t('even.conversation_delete_failed') : deletionNotice === 'deleted' ? t('even.conversation_deleted') : '';
+  if (outcome.textContent !== notice) outcome.textContent = notice;
   const selected = conversation.selected;
   const position = `${selected ? conversation.position(selected.id) : 0} / ${conversation.count}`;
   const counter = el('conversation-position');
@@ -981,7 +1106,7 @@ function applyLanguage(): void {
   setLanguage(next); document.documentElement.lang = next;
   renderLanguageOptions();
   renderStaticAccessibility();
-  renderLocationStatus(); renderHistoryStatus(); renderWeatherStatus(); renderHealthStatus(); renderSwitchBotStatus(); renderArchiveSettings();
+  renderLocationStatus(); renderHistoryStatus(); renderWeatherStatus(); renderHealthStatus(); renderSwitchBotStatus(); renderArchiveSettings(); placeApproval.render();
   for (const { element, key } of staticLabels) {
     // Runtime status/controls may have replaced the initial label.
     if (supportedLanguages.some(locale => element.textContent === message(key, locale))) element.textContent = t(key);
@@ -1036,7 +1161,7 @@ const recorder = new VoiceInput({
         flushPendingDisplay();
         return;
       }
-      transcript.value = text; resizeTranscript(); sendButton.disabled = false;
+      draftReplyTo = recordedReplyTo; transcript.value = text; resizeTranscript(); sendButton.disabled = false;
       progress.review(); notice.textContent = '';
       display(() => t('even.transcribed'), text);
       busy = false; clearClip();
@@ -1069,6 +1194,9 @@ const recorder = new VoiceInput({
         else display(() => t('even.g2_connected'), () => recorder.source === 'wake' ? idleVoicePrompt() : (operationPreferences.disableHoldRecording ? idleVoicePrompt() : t('even.no_audio_received_hold_to_speak_again')));
       }
       if (state === 'idle' && conversation.hasPendingDisplay) flushPendingDisplay();
+      if (state === 'starting' || (state === 'recording' && recorder.source === 'wake')) {
+        recordedReplyTo = currentReply(conversation.visibleId) ?? null;
+      }
       if (state === 'starting') { progress.setPhase('microphone'); audioTraceId = undefined; clearClip(); display(() => t('even.starting_microphone'), () => holdRecording ? t('even.release_to_stop') : t('even.use_the_recording_button_to_stop')); }
       if (state === 'recording') {
         standby?.activity();
@@ -1228,7 +1356,7 @@ discardButton.onclick = () => {
 // A hidden phone page is not an explicit glasses-app exit. Keep the receiver
 // and app-level standby alive; physical display power remains OS-owned.
 window.addEventListener('pagehide', () => {
-  exitDiagnostics.record('pagehide'); pageActive = false; hasCurrentMacStatus = false;
+  exitDiagnostics.record('pagehide'); pageActive = false; hasCurrentMacStatus = false; placeApproval.receive();
   glassesAvailability.invalidate(); updateRuntime(false);
 });
 function stopSession(): void {
@@ -1236,6 +1364,7 @@ function stopSession(): void {
   exitDiagnostics.record('stop-session');
   stopAvailabilityEvents?.(); glassesAvailability.invalidate();
   void locationSharing.stop();
+  placeApproval.receive();
   exited = true; pageActive = false; session.stop(); clearPhotos(); pendingText = undefined;
   renderConnectionHeader();
   disconnectRetry.stop(); clearTimeout(disconnectRestoreTimer);
@@ -1250,6 +1379,7 @@ function retireSupersededRuntime(): void {
   stopAvailabilityEvents?.(); glassesAvailability.invalidate();
   runtimeNative.retire();
   disconnectRetry.stop(); clearTimeout(disconnectRestoreTimer);
+  placeApproval.receive();
   exited = true; pageActive = false; clearPhotos(); pendingText = undefined;
   session.stop(); updates.stop();
   if (statusTimer) clearInterval(statusTimer); statusTimer = undefined;
@@ -1511,9 +1641,10 @@ window.addEventListener('offline', () => {
     glassesAvailability.cancelReading();
     glassesAvailability.refreshCase(bridge);
   } else glassesAvailability.invalidate();
+  placeApproval.receive();
   progress.connectionFailure = 'phone'; progress.connection = 'offline'; updateRuntime();
 });
-document.addEventListener('visibilitychange', () => { exitDiagnostics.record(document.hidden ? 'hidden' : 'visible'); if (exited) return; standby?.check(); updateRuntime(); if (!document.hidden) { if (!disconnectRestoreReady && bridge) void restoreRelay(bridge); else if (disconnectJournal.pending.length) void disconnectRetry.run(); if (session.token && relayRestored) updates.start(); } });
+document.addEventListener('visibilitychange', () => { exitDiagnostics.record(document.hidden ? 'hidden' : 'visible'); if (exited) return; if (document.hidden) placeApproval.receive(); standby?.check(); updateRuntime(); if (!document.hidden) { if (!disconnectRestoreReady && bridge) void restoreRelay(bridge); else if (disconnectJournal.pending.length) void disconnectRetry.run(); if (session.token && relayRestored) updates.start(); } });
 
 void connect().catch(() => {
   if (exited) return;

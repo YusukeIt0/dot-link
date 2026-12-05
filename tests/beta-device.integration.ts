@@ -39,6 +39,16 @@ test('beta CORS, single-use exchange, session revocation, and legacy-key boundar
   assert.equal((await invoke('/api/transcribe','OPTIONS',{'Origin':'null','Access-Control-Request-Method':'POST'})).status,403);
   assert.equal((await invoke('/api/transcribe','OPTIONS',{'Access-Control-Request-Method':'DELETE'})).status,403);
   assert.equal((await invoke('/api/mcp','OPTIONS',{'Access-Control-Request-Method':'POST'})).status,403);
+  for (const [path, method] of [['/api/updates', 'GET'], ['/api/utterances', 'POST']]) {
+    const result = await invoke(path, 'OPTIONS', {'Access-Control-Request-Method':method,'Access-Control-Request-Headers':'accept,authorization'});
+    assert.equal(result.status,204);
+    assert((result.headers['access-control-allow-headers'] as string).toLowerCase().split(', ').includes('accept'));
+    assert.equal((await invoke(path,method)).status,401);
+  }
+  for (const [path, method] of [['/api/updates','POST'],['/api/utterances','GET'],['/api/messages','GET'],
+    ['/api/transcribe','POST'],['/api/pair','POST'],['/api/pair/resume','POST'],['/api/pair/revoke','POST']]) {
+    assert.equal((await invoke(path,'OPTIONS',{'Access-Control-Request-Method':method,'Access-Control-Request-Headers':'accept'})).status,403);
+  }
   assert.equal((await invoke('/api/status','GET',{Authorization:`Bearer ${master}`})).status,401);
   assert.equal((await invoke('/api/status','GET')).status,401);
   const invite = pairing.issue(`https://${host}`, app);

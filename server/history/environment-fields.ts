@@ -196,3 +196,19 @@ export function projectEnvironment(source: 'weather' | 'mobility', row: ArchiveR
     ...(data.terrain_requested ? {terrain: mobilitySource.terrain} : {}),
   }, ...selected};
 }
+
+/** Reopen the coordinates explicitly requested for a walking plan. A snapped
+ * routing endpoint or a terrain sample cannot supply this relationship. */
+export function archivedPlanDestination(row: ArchiveRecord): WeatherPoint | undefined {
+  const data = row.payload as PlanPart | null;
+  if (row.version !== 1 || data?.kind !== 'planned_route_or_model_terrain' || data.walking_requested !== true) return;
+  const {latitude, longitude} = object(object(data.values.endpoints).destination);
+  if (typeof latitude === 'number' && Number.isFinite(latitude) && Math.abs(latitude) <= 90 &&
+      typeof longitude === 'number' && Number.isFinite(longitude) && Math.abs(longitude) <= 180) return {latitude, longitude};
+}
+
+export function forecastForSpecifiedPoint(row: ArchiveRecord, point: WeatherPoint) {
+  const data = row.payload as ForecastPart | null;
+  return data?.kind === 'model_forecast' && data.scope.mode === 'specified' &&
+    data.scope.place.latitude === point.latitude && data.scope.place.longitude === point.longitude;
+}

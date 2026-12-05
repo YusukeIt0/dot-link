@@ -59,9 +59,13 @@ test('selected history preserves source, exact bounds, gaps and only the request
   assert.ok(legacy.next_cursor);
   assert.throws(() => h.store.readSelectedHistory({cursor: legacy.next_cursor!}), {reason: 'history_cursor_expired'});
   const read = h.store.readSelectedHistory({...window, fields: ['clock', 'position'], limit: 3});
-  assert.deepEqual(read.entries[0], {id: first.entries[0].id, source: 'phone_location', measured_at: iso(begin), received_at: iso(begin),
+  assert.match(read.entries[0].point_ref!,/^[a-f0-9-]{36}$/);
+  assert.match(read.entries[1].point_ref!,/^[a-f0-9-]{36}$/);
+  assert.notEqual(read.entries[0].point_ref,read.entries[1].point_ref);
+  assert.equal(h.store.observedPoint(read.entries[0].point_ref!)?.geographySelected,false);
+  assert.deepEqual(read.entries[0], {point_ref:read.entries[0].point_ref,id: first.entries[0].id, source: 'phone_location', measured_at: iso(begin), received_at: iso(begin),
     latitude: 10, longitude: 20, accuracy: 5, timezone: 'Etc/UTC', utc_offset_minutes: 0});
-  assert.deepEqual(read.entries[1], {id: second.entries[0].id, source: 'phone_location', measured_at: iso(begin + 1000),
+  assert.deepEqual(read.entries[1], {point_ref:read.entries[1].point_ref,id: second.entries[0].id, source: 'phone_location', measured_at: iso(begin + 1000),
     latitude: 10, longitude: 20, accuracy: 5, received_at: iso(begin + 1000), timezone: null, utc_offset_minutes: null});
   for (const fields of [[], ['not_a_field'], ['clock', 'clock']]) {
     assert.throws(() => h.store.readSelectedHistory({...window, fields}), {reason: 'invalid_arguments'});
@@ -101,4 +105,7 @@ test('large geography is fetched only when selected and consumes only its own pa
   assert.equal(entry.geography.lines.length, 2);
   assert.equal('latitude' in entry, false);
   assert.equal('received_at' in entry, false);
+  assert.equal(entry.point_ref,undefined);
+  const together=h.store.readSelectedHistory({...window,fields:['position','geography'],limit:1});
+  assert.equal(h.store.observedPoint(together.entries[0].point_ref!)?.geographySelected,true);
 });

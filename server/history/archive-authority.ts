@@ -373,6 +373,40 @@ export class ArchiveAuthority {
     });
   }
 
+  /** The policy envelope authenticates the original owner and grant even after
+   * erasure. Only the source generation key can open the reference inside. */
+  sealBinding(lease: ArchiveLease, purpose: string, plain: Buffer): string {
+    const domain = JSON.stringify(['dot-link:archive-binding:v1', lease.owner, lease.source, purpose]);
+    return this.use(lease, key => {
+      const sealed = sealArchive(key, domain, plain);
+      const envelope = Buffer.concat([Buffer.from(lease.stamp, 'ascii'), sealed]);
+      return sealArchive(this.unlocked!.key, domain + ':policy', envelope).toString('base64url');
+    });
+  }
+
+  openBinding(owner: string, source: ArchiveSource, purpose: string, binding: string) {
+    if (!binding || binding.length > 16_384 || !/^[A-Za-z0-9_-]+$/.test(binding)) return 'unavailable';
+    const domain = JSON.stringify(['dot-link:archive-binding:v1', owner, source, purpose]);
+    try {
+      this.ensureLocationAccess(source);
+      const state = this.state();
+      if (!this.unlocked) return 'unavailable';
+      const bytes = Buffer.from(binding, 'base64url');
+      if (bytes.toString('base64url') !== binding) return 'unavailable';
+      const envelope = openArchive(this.unlocked.key, domain + ':policy', bytes);
+      try {
+        const ownerStatus = this.options.ownerStatus(owner);
+        if (ownerStatus === 'unavailable') return 'unavailable';
+        const grant = state.sources[source];
+        if (ownerStatus === 'revoked' || state.owner !== owner || !grant?.enabled ||
+            grant.stamp !== envelope.toString('ascii', 0, 36)) return 'retired';
+        if (grant.since === undefined) return 'unavailable';
+        const lease = {owner, source, stamp: grant.stamp, since: grant.since};
+        return this.use(lease, key => ({lease, plain: openArchive(key, domain, envelope.subarray(36))}));
+      } finally { envelope.fill(0); }
+    } catch { return 'unavailable'; }
+  }
+
   private path(generation: string) { return join(this.records, generation + '.sqlite'); }
 
   private existingStore(key: Buffer, generation: string) {
@@ -415,6 +449,9 @@ export class ArchiveAuthority {
     return this.withStore(lease, store => store.updatePayload(id, edit));
   }
   read(lease: ArchiveLease, query: ArchiveQuery) { return this.withStore(lease, store => store.read(query)); }
+  recordsById(lease: ArchiveLease, ids: readonly string[]) {
+    return this.withStore(lease, store => ids.map(id => store.record(id)));
+  }
 
   close() {
     if (this.closed) return;

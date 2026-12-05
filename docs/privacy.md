@@ -56,6 +56,30 @@ An operation already sent can still take effect, and earlier conversations can
 retain information already shared. Replacing or removing the credentials ends
 the old grant.
 
+If you explicitly remember a Home device for a room, the Mac encrypts your
+room label, description, device name at confirmation and provider-specific
+device identity in the Home source's local store. Dot receives a short-lived
+device reference. Each lookup checks the same paired owner, account and
+uninterrupted sharing grant. Two devices with identical display names keep
+separate identities. The assignment records where you told Dot the device
+belonged. A new reading describes the sensor, and does not locate any person
+or pet.
+
+Correcting a designation immediately invalidates evidence for its old version.
+Forgetting one removes that assignment from future lookup. Ending its source
+grant blocks reuse immediately and local maintenance retires the encrypted
+entry. The new grant after sharing is turned on requires a new owner designation.
+Earlier messages already delivered remain governed by the conversation and
+service where you received them. Saving or changing an assignment sends no
+device command.
+
+When you explicitly give an ongoing instruction about a designated device, the
+running Mac relay can keep temporary evidence of the original paired turn and
+comparison hashes for the exact action, purpose, conditions and instruction. This evidence can outlive a five-minute
+device reference. A later turn from you ends its use because that turn may
+change your instruction. Closing the relay, changing the device assignment,
+ending the pairing or turning off sharing also ends its use.
+
 ## Optional Polar health context
 
 Health sharing starts off. In **Healthcare settings** on the Mac, each user registers
@@ -162,13 +186,31 @@ pending verification. See the [Polar API agreement](https://www.polar.com/en/leg
 
 ## Responses using several context sources
 
+Dot can request a list of supported connections between readers. The list
+contains public capability descriptions. To follow one from a previous read,
+the relay checks the source-issued identifier against the current source and
+sharing state. This lookup runs locally, returns only reader descriptions and
+creates no stored associations. Reading a suggested source still requires its
+normal consent. The lookup does not contact weather or map providers.
+
+When a selected walking-history entry includes its requested destination, the
+relay can issue a temporary reference to that plan. Looking up a forecast
+through it requires both walking-history and weather-history access for the
+same owner. The Mac reads the retained records locally and checks their versions
+and expiry. The reference expires within five minutes and is lost on restart.
+No separate copy of the destination or forecast is written to a relationship
+database.
+
 The connected AI can select relevant permitted location, weather, walking/terrain,
 recent-place and health evidence for a reply or an unprompted suggestion. The Mac rechecks every submitted
 source receipt before saving that message, including sharing stops, deletion,
 revocation and expiry. This includes history that influenced a suggestion even
 when the text mentions only the present. Silent decisions save no conversation message. Receipts and their bounded
 retry decisions stay in memory and do not create a combined sensor history or new
-data collection. Accepted answers use the ordinary conversation storage described
+data collection. When a new reader registers its own receipts, the relay verifies
+the issuing reader and its owner at commit. Dot's recent-announcement view also
+checks the original reader's recall permission. An answer that exceeds the
+per-source receipt limit is rejected before storage. Accepted answers use the ordinary conversation storage described
 above; stopping a source does not erase previously shared conversations. These
 checks depend on the AI submitting every source used in its reasoning or text;
 they do not infer provenance by inspecting generated prose.
@@ -258,6 +300,8 @@ When Soniox is selected, its [data handling policy](https://soniox.com/docs/secu
 The Microsoft endpoint is stored in local Mac settings. Review the official pricing and data handling links in Speech input and your agreement with the selected service. Dot Link does not guarantee provider-side retention or deletion.
 
 ## Disconnecting and deleting
+
+A current paired companion can delete a conversation that the Mac can attribute to its owner. This removes the selected question, its first answer, linked follow-ups and photos no remaining message uses. A standalone message from Dot can be deleted individually. The Mac records identifiers without message text before cleaning up, so a delayed delivery or a retry with the old identifiers cannot put the conversation back. Notifications, other conversations and saved place designations have separate lifecycles. Older messages with no recorded owner remain available to browse. The individual delete control appears only where ownership can be verified. Copies already delivered to an external service and historical backups are managed separately.
 
 - **“Revoke this device” on the Even side:** Immediately stops this device’s active connection and saves disconnect intent separately from ordinary pairing. While Dot Link is running, it retries Mac-side removal after network failures and again on reopening, without restoring the disconnected registration. A pending message distinguishes local stop from confirmed Mac removal. If native storage fails, the app reports that reopening may restore the connection; keep it open to retry or remove the connections on the Mac. It does not erase Mac conversation history or all Even-side language, display and duplicate-prevention records. Deletion through the Even SDK can also fail; Mac-side revocation is needed to reliably invalidate access.
 - **Removing Even connections on the Mac:** Open **Even connection settings → Remove all Even connections…**. After confirmation, this invalidates all connections registered with this Mac's pairing codes, their recovery credentials, and unused codes. Location context from those connections is no longer usable. It works while the relay is paused or offline; each phone shows the change when it next reaches this Mac. Pair again with a new code to resume use. Saved-registration counts can include older registrations for the same phone and are not device counts. ChatGPT connection settings and conversation history are kept. The separate legacy development key is not a code-paired connection and is not rotated by this action. The maintenance command `node scripts/beta-pair.mjs revoke-all` uses the same revocation boundary.
@@ -442,8 +486,14 @@ app/version/project User-Agent; the service also sees the outgoing IP address.
 It receives no phone identifier, conversation, name or location history. Rounded
 coordinates can still be sensitive and are not anonymous.
 
-Dot may request a fresh shared current location or an explicitly requested place
-with coordinate provenance. Specified-place requests do not change or establish
+Dot may request a forecast at a fresh shared current location, an explicitly
+requested place with coordinate provenance, or a selected phone measurement
+from your retained location history. For the last option, the Mac rechecks
+your history and weather permissions before and after the lookup and when
+Dot uses its answer. Only the rounded point is needed for MET. The precise
+measurement stays under location history retention and deletion controls,
+with no copy in Weather History. Reading location history by itself makes
+no weather request. Specified-place requests do not change or establish
 current location. With a valid location subscription, fresh location and weather
 consent, changes in the MET forecast can enrich the existing location event.
 Dot decides whether to speak. Geography downloads never block weather acquisition.
@@ -503,3 +553,11 @@ Based on [MET Norway](https://api.met.no/) data under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), normalized and subset by
 Dot Link. Source credit, valid/update/retrieval times and limitations accompany
 results. The companion includes [weather source and privacy details](../public/weather-sources.html).
+
+## Saved place designations
+
+Saving is optional. A suggestion and its current-turn evidence live for at most five minutes. A live paired conversation can register, correct or forget the particular relationship the owner specified. The Mac checks the authenticated input, current recipient, original versions and source grants behind the conversation. For an answer to an offer it also checks the displayed question, the exact next input and that no other owner turn intervened. Each displayed question binds one proposed change across places and Home. When one paired instruction explicitly assigns several targets, the Mac checks a separate verbatim passage for each purpose and selected target. It keeps these checks in memory for the live exchange and returns which passages resulted in confirmed changes. For a follow-up about one unresolved room, the candidate device identities and the exact question stay in memory for that exchange. Saving requires the next paired reply to identify one of the offered devices while its original source is still available. Dot interprets the full conversation, including which assignments the person intends to keep. A prefilled action is available when the identified participant needs to choose explicitly. A host chat message alone cannot authorize a durable change. The Mac uses a source-specific AES-GCM snapshot and a separate encrypted authority with a Secure Enclave-wrapped key. The first confirmed save creates the key. The snapshot contains owner-confirmed labels, descriptions, the purpose, confirmation time and version, and the point or source reference needed to resolve it. A plan-dependent reference and its labels are additionally sealed under the original mobility grant. No Polar or home device identity is copied into the place store.
+
+Independent designations have no periodic renewal. Source-dependent ones require the original owner's current grant and valid, unexpired evidence. A correction or deletion retires the affected version before old encrypted files are collected. Startup and maintenance retry interrupted cleanup. Restoring an old snapshot alone cannot restore its key or revive a forgotten association. A backup that restores both the earlier authoritative key state and the corresponding data on the same Mac is a separate recovery boundary. Confirmed pairing removal clears the previous owner's saved places. Temporary failure to check pairing or unlock an archive blocks use.
+
+A previously delivered reply remains readable in the paired owner's local conversation history. A reply whose relationship has been withdrawn remains available for manual browsing. The companion suppresses new alerts and read-aloud for it. Existing stored replies with unknown source permissions are also shown as history when upgrading. Reading a transcript does not send a new question, recreate a relationship or authorize its use in a new answer. Registering a forgotten designation again requires a new owner request and confirmation. An independent suggestion remains valid only while its own question and evidence are current. Each source continues to use its existing sharing control. Local deletion cannot withdraw content already delivered to the external Dot or control the host's memory.

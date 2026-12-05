@@ -291,13 +291,15 @@ export class LocationHistoryIndex implements HistoryReader {
       coverage: { kind: 'partial_observations', observation_count: points.length,
         first_observed_at: points[0]?.measured_at ?? null, last_observed_at: points.at(-1)?.measured_at ?? null,
         gaps, omitted_gap_count, capacity_omissions: stored?.capacityOmitted ?? this.capacityOmitted },
-      entries: [] as ReturnType<LocationHistoryIndex['present']>[], next_cursor: null as string | null,
+      entries: [] as (ReturnType<LocationHistoryIndex['present']> & {point_ref?:string})[], next_cursor: null as string | null,
     };
+    // The durable reader attaches a UUID to each explicitly selected phone position.
+    const pointRefBytes = stored && query.detail === 'observations' && (!query.fields || query.fields.includes('position')) ? 52 : 0;
     let next = offset;
     while (next < sections.length && result.entries.length < query.limit) {
       const entry = this.present(sections[next], query);
       result.entries.push(entry);
-      if (Buffer.byteLength(JSON.stringify(result)) > HISTORY_PAGE_BYTES - 128) { result.entries.pop(); break; }
+      if (Buffer.byteLength(JSON.stringify(result)) + pointRefBytes * result.entries.length > HISTORY_PAGE_BYTES - 128) { result.entries.pop(); break; }
       next++;
     }
     if (next < sections.length) {
