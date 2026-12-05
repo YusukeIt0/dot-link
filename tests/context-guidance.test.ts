@@ -84,6 +84,13 @@ test('MCP exposes registered decision factors and rejects an unwrapped or unclas
   const f = fixture(() => assert.fail('Discovery cannot fetch evidence'));
   const catalog: CatalogTool[] = (await f.invoke('tools/list')).result.tools;
   checkCatalog(catalog);
+  for (const name of ['discover_related_context', 'read_related_context']) {
+    const description = catalog.find(tool => tool.name === name)!.description;
+    const beforeCatalog = description.split('{}')[0];
+    assert.match(beforeCatalog, /evidence/i, name);
+    assert.match(beforeCatalog, /direct/i, name);
+    assert.match(beforeCatalog, /target/i, name);
+  }
   const unwrapped = {name: 'synthetic_factor', description: 'Synthetic factor'};
   // @ts-expect-error Raw definitions also fail registration in JavaScript at runtime.
   assert.throws(() => registerDecisionFactor(unwrapped, () => undefined), /decisionFactorTool/);
@@ -165,7 +172,10 @@ test('shared activity guidance ties selective history to its existing guarded re
   assert.match(selectiveHistory, /field/);
   assert.match(selectiveHistory, /window|period/);
   assert.match(conversationGuidance.response, /archive_read_ids/);
-  assert.equal(conversationGuidance.version, 6);
+  assert.equal(conversationGuidance.version, 7);
+  assert.match(conversationGuidance.response, /^For a question asked directly in official chat, .*in that chat without a delivery tool unless the person explicitly requests delivery\./);
+  assert.match(conversationGuidance.response, /paired G2 answers, explicit delivery requests and unprompted activities/);
+  assert.match(conversationGuidance.response, /Never send rejected content through another route, including official chat/);
   assert.match(conversationGuidance.response, /even indirectly/);
   assert.match(conversationGuidance.response, /get_recent_announcements/);
   assert.match(conversationGuidance.response, /stopped or deleted/);
