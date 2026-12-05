@@ -4,7 +4,7 @@ import {execFileSync} from 'node:child_process';
 import {mkdtempSync,rmSync,writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {coverageCurrent,integrationInputs,integrationMarker,integrationReceipt,reviewContextLimit,wantsIntegration} from '../scripts/integration-review.mjs';
+import {coverageCurrent,integrationInputs,integrationMarker,integrationReceipt,reviewContextLimit,verifyIntegrationCoverage,wantsIntegration} from '../scripts/integration-review.mjs';
 
 function fixture(t) {
   const dir=mkdtempSync(join(tmpdir(),'dot-stack-'));
@@ -33,9 +33,12 @@ function fixture(t) {
   const a=layer(1,{'dispatch':'one\n','reader':'old\n'});
   const b=layer(2,{'dispatch':'two\n','other':'new\n'});
   git(['checkout','-qb','current']);write('reader','updated\n');const head=commit('current');
-  const read=r=>receipts.get(r.merge)??null;
+  const read=r=>{
+    const receipt=receipts.get(r.merge);
+    return r.branch===branch && receipt?.base===r.base && receipt?.head===r.head ? receipt : null;
+  };
   const plan=(base,sha,at=main)=>integrationInputs({main:at,base,head:sha,branch},read,git);
-  return {git,main,a,b,head,receipts,plan,read,write,commit,branch};
+  return {git,main,a,b,head,receipts,plan,read,write,commit,branch,layer,revision};
 }
 test('an exact prior range is traceable and overlapping and fresh code is reassessed',t=>{
   const f=fixture(t),p=f.plan(f.b,f.head);
@@ -123,4 +126,157 @@ test('a common ancestor outside the shallow fetch is an input limit and Git fail
   assert.throws(()=>integrationInputs({...options,base:missing},f.read,shallow),RangeError);
   const failure=Object.assign(new Error('Cannot read repository'),{status:128,stderr:'fatal: unable to read repository'});
   assert.throws(()=>integrationInputs(options,f.read,()=>{throw failure;}),e=>e===failure);
+});
+
+function advanceMain(f, file='tooling', contents='upstream\n') {
+  f.git(['checkout','-q','main']);
+  f.write(file,contents);
+  return f.commit('advance main');
+}
+
+function syncMain(f, branch=f.branch) {
+  f.git(['checkout','-q',branch]);
+  f.git(['merge','-q','--no-ff','-m','synchronize main','main']);
+  return f.revision();
+}
+
+test('applied upstream history stays traceable without consuming the patch budget for outstanding main changes',t=>{
+  const f=fixture(t);
+  f.git(['checkout','-q','main']);
+  const files=Array.from({length:51},(_,i)=>'applied-'+String(i).padStart(2,'0'));
+  for(const name of files) f.write(name,name+'\n'+'x'.repeat(10_000)+'\n');
+  const syncedMain=f.commit('large upstream change');
+  const parent=syncMain(f);
+  f.git(['checkout','-q','current']);
+  f.git(['merge','--no-ff','-qm','update target',parent]);
+  const head=f.revision();
+  const initial=f.plan(parent,head,syncedMain);
+  assert.equal(initial.baseDiff,'');
+  assert.deepEqual(initial.manifest.appliedUpstream,[{merge:parent,paths:files}]);
+  assert.deepEqual(initial.manifest.upstream,files);
+  assert.deepEqual(initial.manifest.outstandingUpstream,[]);
+  assert.deepEqual(initial.coverage.syncs,[{merge:parent,base:f.b,head:syncedMain,previous:f.main}]);
+
+  f.git(['checkout','-q','main']);
+  const outstanding=Array.from({length:50},(_,i)=>'pending-'+String(i).padStart(2,'0'));
+  for(const name of outstanding) f.write(name,'only on newer main\n');
+  const later=f.commit('not synchronized');
+  const pending=f.plan(parent,head,later);
+  assert.deepEqual(pending.manifest.outstandingUpstream,outstanding);
+  assert.deepEqual(pending.manifest.upstream,[...files,...outstanding]);
+  assert.deepEqual(pending.manifest.appliedUpstream,initial.manifest.appliedUpstream);
+  assert.equal(pending.baseDiff,f.git(['diff','--no-renames','--full-index','--binary',later,syncedMain,'--',...outstanding]));
+  assert.match(pending.baseDiff,/^-only on newer main$/m);
+  assert.ok(!pending.baseDiff.includes('applied-'));
+  f.write('one-more','exceeds the remaining budget\n');
+  assert.throws(()=>f.plan(parent,head,f.commit('51 outstanding paths')),/file budget/);
+});
+
+test('a clean main sync keeps the latest product change fresh, and all prior receipts cover its next child',t=>{
+  const f=fixture(t);
+  const original=f.plan(f.b,f.head);
+  const main=advanceMain(f);
+  const parent=syncMain(f);
+  const final=f.plan(main,parent,main);
+  assert.deepEqual(final.coverage.segments.map(s=>s.pr),[1]);
+  assert.deepEqual(final.coverage.freshMerges,[{merge:f.b,base:f.a,head:f.receipts.get(f.b).head}]);
+  assert.match(final.diff,/\+two/);
+  assert.match(final.diff,/\+new/);
+  assert.match(final.attachments.join(''),/\+one/);
+  const reversed=f.git(['commit-tree',f.git(['rev-parse',parent+'^{tree}']).trim(),
+    '-p',main,'-p',f.b,'-m','same tree, opposite parents']).trim();
+  assert.throws(()=>f.plan(main,reversed,main),RangeError);
+  f.git(['checkout','-q','current']);
+  f.git(['merge','--no-ff','-qm','update target',parent]);
+  const child=f.plan(parent,f.revision(),main);
+  assert.deepEqual(child.coverage.segments,original.coverage.segments);
+  assert.deepEqual(child.manifest.fresh,['reader']);
+  assert.match(child.diff,/\+updated/);
+  assert.ok(!child.diff.includes('upstream'));
+});
+
+test('overlapping changes and hand-edited synchronization trees cannot certify prior work',t=>{
+  const f=fixture(t);
+  const main=advanceMain(f);
+  f.git(['checkout','-q',f.branch]);
+  f.git(['merge','--no-ff','--no-commit',main]);
+  f.write('injected','added while merging\n');
+  const contaminated=f.commit('include an unrelated edit in the sync');
+  assert.throws(()=>f.plan(main,contaminated,main), RangeError);
+
+  // Both sides independently produce the same blob. Git can merge without a
+  // textual conflict, but main touched a covered path.
+  const moved=advanceMain(f,'reader','old\n');
+  f.git(['checkout','-qb','overlap',f.b]);
+  const overlap=syncMain(f,'overlap');
+  assert.throws(()=>f.plan(moved,overlap,moved), RangeError);
+});
+
+test('successive disjoint main advances each contribute exactly one verified sync',t=>{
+  const f=fixture(t);
+  const firstMain=advanceMain(f);
+  const first=syncMain(f);
+  const main=advanceMain(f,'tooling','updated upstream\n');
+  const parent=syncMain(f);
+  f.git(['checkout','-q','current']);
+  f.git(['merge','--no-ff','-qm','update child',parent]);
+  const head=f.revision();
+  const proof=integrationReceipt(f.plan(parent,head,main).coverage);
+  assert.deepEqual(proof.syncs,[
+    {merge:first,base:f.b,head:firstMain,previous:f.main},
+    {merge:parent,base:first,head:main,previous:firstMain},
+  ]);
+  const refs={main,base:parent,head,branch:f.branch};
+  assert.ok(verifyIntegrationCoverage(proof,refs,f.read,f.git));
+  assert.equal(verifyIntegrationCoverage({...proof,syncs:proof.syncs.slice(1)},refs,f.read,f.git),false);
+  assert.equal(verifyIntegrationCoverage({...proof,syncs:[...proof.syncs].reverse()},refs,f.read,f.git),false);
+});
+
+test('a child reviewed after a sync can certify the next child only with the original evidence and sync lineage',t=>{
+  const f=fixture(t);
+  const original=integrationReceipt(f.plan(f.b,f.head).coverage);
+  assert.equal(original.version,1);
+  const main=advanceMain(f);
+  const parent=syncMain(f);
+  f.git(['checkout','-q','current']);
+  f.git(['merge','-q','--no-ff','-m','update target',parent]);
+  const head=f.revision();
+  const synchronized=integrationReceipt(f.plan(parent,head,main).coverage);
+  assert.equal(synchronized.version,2);
+  const sync={merge:parent,base:f.b,head:main,previous:f.main};
+  assert.deepEqual(synchronized.syncs,[sync]);
+  assert.deepEqual(synchronized.segments,original.segments);
+  const first={main,base:parent,head,branch:f.branch};
+  const current=(proof,options)=>verifyIntegrationCoverage(proof,options,f.read,f.git);
+  assert.equal(current(synchronized,first),true);
+  assert.equal(current(original,first),false);
+  const sameTree=f.git(['commit-tree',f.git(['rev-parse',head+'^{tree}']).trim(),'-p',head,'-m','same product tree']).trim();
+  assert.equal(current(synchronized,{...first,head:sameTree}),false);
+
+  f.git(['checkout','-q',f.branch]);
+  f.git(['merge','-q','--no-ff','-m','integrate reviewed child',head]);
+  const nextBase=f.revision();
+  f.receipts.set(nextBase,{base:parent,head,merge:nextBase,pr:3,main,
+    comment:3,run:'124',fingerprint:'3',summary:'verified',nested:synchronized});
+  f.git(['checkout','-qb','fourth']);
+  f.write('feature','another change\n');
+  const fourth=f.commit('next child');
+  const next={main,base:nextBase,head:fourth,branch:f.branch};
+  const evidence=f.plan(nextBase,fourth,main).coverage;
+  const proof=integrationReceipt(evidence);
+  assert.deepEqual(evidence.segments.map(r=>r.pr),[1,2,3]);
+  assert.equal(current(proof,next),true);
+  assert.equal(current({...proof,syncs:[sync,sync]},next),false);
+  assert.equal(current({...proof,syncs:[{...sync,base:main,head:f.b}]},next),false);
+  assert.equal(current({...proof,segments:[...proof.segments,proof.segments.at(-1)]},next),false);
+  f.receipts.get(f.a).fingerprint='changed';
+  assert.equal(current(proof,next),false);
+  f.receipts.get(f.a).fingerprint='f';
+  f.receipts.get(nextBase).nested={...synchronized,digest:'0'.repeat(64)};
+  assert.equal(current(proof,next),false);
+  f.receipts.get(nextBase).nested=synchronized;
+  // The latest main now touches code covered by the previous review. The
+  // already issued proof cannot verify with these new inputs.
+  const changed=advanceMain(f,'reader','different on main\n');
+  assert.throws(()=>f.plan(nextBase,fourth,changed),RangeError);
 });

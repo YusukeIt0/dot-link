@@ -2,7 +2,7 @@
 import {acceptanceBlockers, acceptanceFromComments, acceptanceMarker, authenticateComments, trustedUser, validateAssessment} from './review-evidence.mjs';
 import {adjudicationMarker, grok, grokBlockers, reviewAuthor, reviewMarker, selected} from './grok-review.mjs';
 import {assertReviewRun, latestReceipt} from './review-receipt.mjs';
-import {wantsIntegration} from './integration-review.mjs';
+import {validIntegrationReceipt, wantsIntegration} from './integration-review.mjs';
 
 const repository = 'YusukeIt0/dot-link';
 const marker = '<!-- dot-link-opus-review:v1 -->';
@@ -101,10 +101,7 @@ export function readIntegrationReceipt({merge, base, head, branch}, dependencies
         quality.acceptance.digest !== acceptance.digest || quality.acceptance.scope_digest !== acceptance.record.scope.digest) return null;
     const nested = quality.integration;
     if (wantsIntegration(source,source) && nested === undefined) return null;
-    if (nested !== undefined && (nested?.version !== 1 || nested.branch !== branch ||
-        !Array.isArray(nested.segments) || !nested.segments.length || nested.segments.length > 12 ||
-        !/^[a-f0-9]{64}$/.test(nested.digest) || Object.keys(nested).length !== 4 ||
-        nested.segments.some(r=>!r || Object.keys(r).length !== 3 || ![r.merge,r.base,r.head].every(sha)))) return null;
+    if (nested !== undefined && (!validIntegrationReceipt(nested) || nested.branch !== branch)) return null;
     const assessment = validateAssessment(quality.assessment,{acceptance});
     if (acceptanceBlockers(acceptance,assessment).length || grokBlockers(source,comments,independent).length) return null;
     const run = api(`actions/runs/${receipt.runId}`);
@@ -114,6 +111,7 @@ export function readIntegrationReceipt({merge, base, head, branch}, dependencies
     const jobs = jobPages.flatMap(p=>p.jobs);
     if (jobPages.some(p=>p.total_count !== jobs.length) || jobs.some(job=>String(job.run_id)!==receipt.runId)) return null;
     assertReviewRun(receipt,run,jobs);
+    dependencies.onVerifiedAcceptance?.(acceptance.comment_id);
     return {pr:number,run:receipt.runId,comment:receipt.commentId,fingerprint:receipt.fingerprint,main:receipt.main,
       base,head,merge,...(nested ? {nested} : {}),summary:summaryOf(number,ownerReview.body,assessment,independent,quality.acceptance.status)};
   } catch (error) {

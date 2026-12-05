@@ -78,10 +78,16 @@ else {
 const fs = require('node:fs'), args=process.argv.slice(2);
 const f=JSON.parse(fs.readFileSync('fixture.json'));
 fs.appendFileSync('git.jsonl',JSON.stringify(args)+'\\n');
-if(args.includes('fetch')) { if(f.failFetch) process.exit(1); }
-else if(f.gitDirectory) process.stdout.write(require('node:child_process').execFileSync('git',args,{
-  cwd:f.gitDirectory,env:{...process.env,PATH:process.env.PATH.split(':').slice(1).join(':')}
-}));
+const publicSource='https://github.com/YusukeIt0/dot-link.git';
+if(args.includes('fetch') && f.failFetch) process.exit(1);
+if(args.includes('fetch') && !args.includes(publicSource)) process.exit(0);
+if(f.gitDirectory) {
+  const from=args.indexOf(publicSource);
+  if(from>=0) args[from]=require('node:url').pathToFileURL(f.gitDirectory).href;
+  process.stdout.write(require('node:child_process').execFileSync('git',args,{
+    cwd:f.gitDirectory,env:{...process.env,PATH:process.env.PATH.split(':').slice(1).join(':')}
+  }));
+}
 else if(args[0]==='diff') process.stdout.write(f.baseDiff || '');
 else process.exit(2);
 `, {mode:0o700});
@@ -611,7 +617,11 @@ test('opt-in integration reassesses a real merge using only a currently authenti
   const childHead=commit('reader','certified reader');
   const tree=git('rev-parse','HEAD^{tree}');
   git('checkout','-q',branch);git('merge','--no-ff','-qm','integrate','child');
-  const merge=git('rev-parse','HEAD'), parentHead=commit('consumer','consume the reader');
+  const merge=git('rev-parse','HEAD');
+  git('checkout','-qb','fresh-child');
+  const productHead=commit('consumer','consume the reader');
+  git('checkout','-q',branch);git('merge','--no-ff','-qm','last product layer','fresh-child');
+  const parentHead=git('rev-parse','HEAD');
 
   // Obtain the archived receipt from the ordinary production reporter.
   const scopeIssue={number:73,title:'Reader',body:'Read selected input',state:'open'};
@@ -683,6 +693,33 @@ test('opt-in integration reassesses a real merge using only a currently authenti
   success(f.run('report',{...retry,REVIEW_PREPARED:'false',REVIEW_SCOPE_LIMITED:stale.outputs.scope_limited,REVIEW_LIMIT_KIND:stale.outputs.limit_kind}));
   assert.match(f.read().comments.at(-1).body,/Needs a smaller scope/);
   assert.throws(()=>latestReceipt(f.read().comments,98765));
+
+  git('checkout','-q','main');
+  const upstream=commit('upstream','separate main change');
+  git('checkout','-q',branch);git('merge','--no-ff','-qm','sync upstream','main');
+  const sync=git('rev-parse','HEAD');
+  const synced=use(t,{...automaticPR,issue:{...issue,pull_request:{},body:integrationMarker},main:upstream,gitDirectory:dir,
+    pr:{...pr,changed_files:60,base:{...pr.base,sha:upstream},head:{sha:sync,ref:branch,repo:repository}},responses,childComments});
+  success(synced.run('intake'));
+  const syncedInput=synced.run('prepare',{REVIEW_CONTEXT:'1'});success(syncedInput);
+  assert.equal(syncedInput.outputs.ready,'true');
+  const published=synced.run('report',{REVIEW_PREPARED:'true',REVIEW_CONTEXT_JSON:syncedInput.outputs.context,
+    REVIEW_JSON:JSON.stringify({...result,findings:[],assessment:{...assessment,scope:'unknown',requirements:[]},integration_coverage:'complete'})});
+  success(published);
+  const syncedComments=synced.read().comments;
+  const proof=latestReceipt(syncedComments,98765).quality.integration;
+  assert.equal(proof.version,2);
+  assert.deepEqual(proof.syncs,[{merge:sync,base:parentHead,head:upstream,previous:base}]);
+  const body=syncedComments.at(-1).body;
+  for(const sha of [sync,parentHead,upstream,base]) assert.ok(body.includes('/commit/'+sha+')'));
+  assert.ok(body.includes('Freshly reviewed [merge '+parentHead.slice(0,12)+']'));
+  assert.ok(body.includes('/compare/'+merge+'...'+parentHead+')'));
+  assert.ok(body.includes('/commit/'+productHead+')'));
+  assert.ok(body.includes('[Fresh changes](https://github.com/'+repository.full_name+'/compare/'+merge+'...'+sync+')'));
+  assert.ok(body.includes('/pull/24#issuecomment-40)'));
+  assert.ok(!body.includes('undefined)'));
+  const repeated=synced.run('intake',retry);success(repeated);assert.equal(repeated.outputs.accepted,'false');
+
 });
 
 function completePR(t, options = {}) {

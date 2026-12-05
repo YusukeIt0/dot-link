@@ -1,4 +1,4 @@
-import {coverageCurrent, wantsIntegration} from './integration-review.mjs';
+import {verifyIntegrationCoverage, wantsIntegration} from './integration-review.mjs';
 import {readIntegrationReceipt} from './integration-review-receipt.mjs';
 import {checksFailureOutput} from './check-output.mjs';
 import {collectCI, ciTarget, assertCI} from './ci-evidence.mjs';
@@ -59,6 +59,7 @@ async function main() {
   const jobs = gh(['api', `repos/${repository}/actions/runs/${receipt.runId}/jobs?filter=latest&per_page=100`, '--paginate', '--slurp']).flatMap(x => x.jobs);
   const checks = gh(['pr', 'checks', number, '--repo', repository, '--required', '--json', 'name,state,bucket'], true);
   const pr = api(`pulls/${number}`);
+  if (pr.base?.ref !== expectedBase) throw new Error('PR must target the expected base.');
   const mainSha = api('commits/main').sha;
   const base = expectedBase === 'main' ? undefined : {ref: expectedBase, sha: api(`commits/${encodeURIComponent(expectedBase)}`).sha};
   const baseComparison = expectedBase !== 'main' ? api(`compare/${base.sha}...${pr.head.sha}`) : undefined;
@@ -67,7 +68,8 @@ async function main() {
   const ciRun = evidence.run, ciJobs = evidence.jobs, ciComparison = evidence.comparison;
   const comments = readComments();
   const pages = path => gh(['api', `repos/${repository}/${path}`, '--paginate', '--slurp']).flat();
-  if (wantsIntegration(pr,pr) && !coverageCurrent(receipt.quality?.integration,
+  if (wantsIntegration(pr,pr) && !verifyIntegrationCoverage(receipt.quality?.integration,
+    {main:mainSha,base:base?.sha ?? mainSha,head:pr.head.sha,branch:base?.ref ?? pr.head.ref},
     range => readIntegrationReceipt(range,{api,pages,readNode,botId}))) {
     throw new Error('Integration review ranges are incomplete or changed. Request a fresh review.');
   }

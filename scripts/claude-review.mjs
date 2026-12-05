@@ -7,7 +7,7 @@ import {publicReviewDecision} from './review-quota.mjs';
 import {marker as watchMarker} from './check-pinned-runtimes.mjs';
 import {hash, reviewInput, acceptanceMarker, trustedUser, dependencyBot, gatherContext, validateAssessment, acceptanceBlockers, scopeRevision, reviewDiscussion, authenticateComments, commentRevisionQuery} from './review-evidence.mjs';
 
-import {integrationInputs, integrationReceipt, coverageCurrent, wantsIntegration, reviewContextLimit} from './integration-review.mjs';
+import {integrationInputs, integrationReceipt, verifyIntegrationCoverage, wantsIntegration, reviewContextLimit} from './integration-review.mjs';
 import {readIntegrationReceipt} from './integration-review-receipt.mjs';
 
 const repo = process.env.GITHUB_REPOSITORY;
@@ -32,12 +32,15 @@ if (['intake', 'report'].includes(mode) && !process.env.REVIEW_WRITE_TOKEN) {
   throw new Error('Configure the dotsweeper bot identity and publishing credential');
 }
 const owned = row => String(row.user?.id) === botId && row.user?.login === 'dotsweeper[bot]' && row.user?.type === 'Bot' && row.body?.startsWith(marker);
-function readSegment(range) {
+function integrationRefs(s) {
+  return {main:s.data.main,base:s.data.base?.sha ?? s.data.main,head:s.data.head,branch:s.data.base?.ref ?? s.pr.head.ref};
+}
+function readSegment(range, onVerifiedAcceptance) {
   return readIntegrationReceipt(range, {
     api: path => get(`${root}/${path}`),
     pages: path => JSON.parse(gh(['api', `${root}/${path}`, '--paginate', '--slurp'])).flat(),
     readNode: id => JSON.parse(gh(['api','graphql','-f',`query=${commentRevisionQuery}`,'-F',`id=${id}`])).data.node,
-    botId,
+    botId,onVerifiedAcceptance,
   });
 }
 function comments() {
@@ -145,7 +148,7 @@ function equivalentCompletedReview(s) {
     '--paginate', '--slurp'])).flatMap(page => page.jobs);
   try { assertReviewRun(receipt, run, jobs); } catch { return null; }
   if (wantsIntegration(s.issue,s.pr) &&
-      !coverageCurrent(receipt.quality?.integration,readSegment)) return null;
+      !verifyIntegrationCoverage(receipt.quality?.integration,integrationRefs(s),readSegment)) return null;
   return receipt;
 }
 // Public requests share durable daily bounds before the model or comment is claimed (docs/ai-review.md).
@@ -223,14 +226,18 @@ function render(s) {
   }
   const integrated = wantsIntegration(s.issue,s.pr);
   const coverage = context?.integration?.coverage;
+  const childAcceptance = new Map();
   let proof;
   if (integrated) {
     if (result.integration_coverage==='insufficient') throw new IncompleteIntegration(safeText(result.limitations));
-    if (result.integration_coverage!=='complete' || !coverage || coverage.main!==s.data.main ||
-        coverage.head!==s.data.head || coverage.base!==(s.data.base?.sha ?? s.data.main) ||
-        coverage.branch!==(s.data.base?.ref ?? s.pr.head.ref)) throw new InvalidResult('Incomplete integration assessment');
+    const refs=integrationRefs(s);
+    if (result.integration_coverage!=='complete' || !coverage || Object.entries(refs).some(([key,value])=>coverage[key]!==value)) {
+      throw new InvalidResult('Incomplete integration assessment');
+    }
     proof = integrationReceipt(coverage);
-    if (!coverageCurrent(proof,readSegment)) throw new InvalidResult('Source review changed');
+    const verified=verifyIntegrationCoverage(proof,refs,range=>
+      readSegment(range,commentId=>childAcceptance.set(range.merge,commentId)));
+    if (!verified) throw new InvalidResult('Source review or upstream merge changed');
   }
   const acceptance = context?.acceptance;
   // Only machine decisions belong in the receipt. Explanations appear once below.
@@ -262,8 +269,11 @@ function render(s) {
     `Reviewed ${s.data.kind === 'issue' ? 'main' : 'PR head'}: \`${(s.data.head || s.data.main).slice(0, 12)}\` · [Run](${runUrl})`,
     safeText(result.summary), ...blocks, ...assessmentBlocks,
     ...(proof ? ['### Reviewed integration ranges',
-      ...coverage.segments.map(r => `- [#${r.pr}](https://github.com/${repo}/pull/${r.pr}#issuecomment-${r.comment}) · \`${r.base.slice(0,12)}..${r.merge.slice(0,12)}\` · [review run](https://github.com/${repo}/actions/runs/${r.run})`),
-      `Fresh change \`${(s.data.base?.sha ?? coverage.frontier).slice(0,12)}..${coverage.head.slice(0,12)}\`. The current assessment includes cross-part behavior and current acceptance.`] : []),
+      ...coverage.segments.map(r => `- [#${r.pr} review](https://github.com/${repo}/pull/${r.pr}#issuecomment-${r.comment}) · \`${r.base.slice(0,12)}..${r.merge.slice(0,12)}\` · [review run](https://github.com/${repo}/actions/runs/${r.run}) · [child acceptance](https://github.com/${repo}/pull/${r.pr}#issuecomment-${childAcceptance.get(r.merge)})`),
+      ...(coverage.syncs ?? []).map(r => `- [Merge ${r.merge.slice(0,12)}](https://github.com/${repo}/commit/${r.merge}) brought [main ${r.head.slice(0,12)}](https://github.com/${repo}/commit/${r.head}) into [parent ${r.base.slice(0,12)}](https://github.com/${repo}/commit/${r.base}) after [main ${r.previous.slice(0,12)}](https://github.com/${repo}/commit/${r.previous}).`),
+      'Child acceptance records describe their own revisions. Upstream merge checks establish source history. The requirements above give this PR’s product and device evidence.',
+      ...(coverage.freshMerges ?? []).map(r => `- Freshly reviewed [merge ${r.merge.slice(0,12)}](https://github.com/${repo}/commit/${r.merge}) · [first-parent changes](https://github.com/${repo}/compare/${r.base}...${r.merge}) · [incoming head](https://github.com/${repo}/commit/${r.head}).`),
+      `[Fresh changes](https://github.com/${repo}/compare/${s.data.base?.sha ?? coverage.frontier}...${coverage.head}) were assessed in this run, including their interactions with earlier code and the current acceptance record.`] : []),
     ...(!s.pr ? [`### Classification proposal\n\n${triage.priority || 'No single priority'}: ${triage.priority_reason}\n\n${triage.labels.map(x => `- \`${x.name}\`: ${x.reason}`).join('\n')}`] : []),
     `### Next steps\n\n${safeText(result.next_steps)}`,
     `### Scope and limitations\n\n${safeText(result.limitations)}`,
@@ -320,8 +330,7 @@ if (mode === 'intake') {
     execFileSync('git',['-c','core.hooksPath=/dev/null','fetch','--no-tags','--depth=192','origin',...refs],
       {stdio:'pipe',timeout:60_000});
     try {
-      integration = integrationInputs({main:s.data.main,base:s.data.base?.sha ?? s.data.main,head:s.data.head,
-        branch:s.data.base?.ref ?? s.pr.head.ref},readSegment);
+      integration = integrationInputs(integrationRefs(s),readSegment);
     } catch (error) {
       if (!(error instanceof RangeError)) throw error;
       summary(error.message);
