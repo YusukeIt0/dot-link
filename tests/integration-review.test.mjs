@@ -127,6 +127,28 @@ test('a final split rejects too many earlier paths and an oversized final produc
   assert.throws(()=>f.plan(f.main,f.layer(5,latest)),/file budget/);
 });
 
+test('an earlier boundary can fit a mandatory prior patch that neither layer could attach at the latest boundary',t=>{
+  const f=fixture(t);
+  f.git(['checkout','-q',f.branch]);
+  const certified=f.layer(3,{mandatory:'m'.repeat(230_000)+'\n'});
+  function group(prefix,count,bytes) {
+    return Object.fromEntries(Array.from({length:count},(_,i)=>[prefix+i,(i===0?'x'.repeat(bytes):'new')+'\n']));
+  }
+  const first=f.layer(4,group('early-',40,240_000));
+  f.receipts.delete(first);
+  f.layer(5,group('middle-',5,165_000));
+  const head=f.layer(6,group('last-',10,285_000));
+  const p=f.plan(f.main,head);
+  assert.equal(p.coverage.frontier,certified);
+  assert.equal(p.manifest.fresh.length,55);
+  // The latest cut has about 405 KB and 285 KB: neither has room for
+  // the complete 230 KB required attachment. The preceding cut does.
+  assert.equal(p.manifest.freshInBase.length,40);
+  assert.ok(p.manifest.freshInBase.every(name=>name.startsWith('early-')));
+  assert.ok(p.manifest.attachments[0].includes('mandatory'));
+  for (const size of Object.values(p.manifest.bytes)) assert.ok(size<=500_000);
+});
+
 // A nearly full fresh file map leaves little room to move new paths between layers.
 function attachmentFixture(t, sizes) {
   const f=fixture(t);
@@ -278,6 +300,40 @@ test('applied upstream history stays traceable without consuming the patch budge
   assert.ok(!pending.baseDiff.includes('applied-'));
   f.write('one-more','exceeds the remaining budget\n');
   assert.throws(()=>f.plan(parent,head,f.commit('51 outstanding paths')),/file budget/);
+});
+
+test('a small follow-up and a trailing main sync preserve the full unreviewed product patches',t=>{
+  const f=fixture(t);
+  f.git(['checkout','-q',f.branch]);
+  const early=Object.fromEntries(Array.from({length:48},(_,i)=>['early-'+i,'first version\n']));
+  const unverified=f.layer(555,early);
+  f.receipts.delete(unverified);
+  const late=Object.fromEntries(Array.from({length:9},(_,i)=>['late-'+i,'second version\n']));
+  const lastChild=f.layer(561,late);
+  f.write('early-0','final early value\n');
+  f.write('late-0','final late value\n');
+  f.write('follow-up','follow-up only\n');
+  const followUp=f.commit('small review fix');
+  const main=advanceMain(f);
+  const head=syncMain(f);
+  const p=f.plan(main,head,main);
+  assert.deepEqual(p.coverage.segments.map(s=>s.pr),[1,2]);
+  assert.deepEqual(p.coverage.freshMerges.map(s=>s.merge),[unverified,lastChild]);
+  assert.deepEqual(p.manifest.appliedUpstream,[{merge:head,paths:['tooling']}]);
+  const fresh=[...Object.keys(early),...Object.keys(late),'follow-up'].sort();
+  assert.deepEqual(p.manifest.fresh,fresh);
+  const inBase=p.manifest.freshInBase;
+  const inChange=fresh.filter(name=>!inBase.includes(name));
+  assert.deepEqual(inChange.sort(),[...Object.keys(late),'early-0','follow-up'].sort());
+  for(const [i,names] of [inBase,inChange].entries()) {
+    const patch=i?p.diff:p.baseDiff;
+    const raw=f.git(['--literal-pathspecs','diff','--no-ext-diff','--no-textconv','--no-renames','--full-index','--binary',f.b,head,'--',...names]);
+    assert.equal(patch,raw);
+    assert.ok(new Set([...names,...p.manifest.attachments[i]]).size<=50);
+    assert.ok(Buffer.byteLength(patch+p.attachments[i])<=500_000);
+  }
+  assert.ok(verifyIntegrationCoverage(integrationReceipt(p.coverage),{main,base:main,head,branch:f.branch},f.read,f.git));
+  assert.throws(()=>f.plan(f.b,followUp),/file budget/);
 });
 
 test('a clean main sync keeps the latest product change fresh, and all prior receipts cover its next child',t=>{
