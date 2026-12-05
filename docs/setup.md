@@ -371,7 +371,9 @@ say or type “From now on, use the hall meter for my study.” Later you can as
 “How warm is the study?” The Mac looks up the same device even if you rename
 it. If you move the sensor, tell Dot which room to use from now on. To remove
 the assignment, ask Dot to forget it. You can still ask for a one-time reading
-without saving a room.
+without saving a room. If one instruction clearly assigns two rooms, Dot can
+save both. If one room's device is unclear, the confirmed room stays saved
+while Dot asks you to choose the other room's device by name.
 
 When your wording leaves future use open, Dot can ask a short question in the
 conversation. Answer it there. If a separate confirmation is needed, Dot can

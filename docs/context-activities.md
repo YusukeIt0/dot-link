@@ -253,6 +253,15 @@ device, call `retain_home_operation_instruction` during that turn. Include
 the exact action, parameter and purpose, including its timing and conditions.
 A future action is single-use unless the owner explicitly asks for it to recur.
 This records evidence in the running relay without sending a command.
+If the owner requests several actions together, send an `operation_part` for
+each action. For an immediate command, include it in `operation_intent`. For a
+future command, include it when retaining the instruction. Quote the target,
+action and any setting from the complete original turn. The retained purpose
+must identify its own timing or condition in that passage. For example,
+opening the study blind now and closing it at sunset are separate operations.
+The later provider call still requires the original standing instruction
+reference and a fresh device reference. Explain which command was accepted, which instruction was
+retained and which target or action still needs clarification.
 When the condition arises later, check the owner's original condition and
 use a fresh selected device reference and the original instruction reference.
 This can outlive the five-minute device reference while the original paired
