@@ -20,9 +20,9 @@ const endpoint = z.discriminatedUnion('kind', [
 const schema = z.object({subject:id, endpoint}).strict();
 export type PlaceTarget = z.infer<typeof schema>;
 export const validatePlace = (value: unknown) => schema.parse(value);
-const suggestion = z.object({utterance_id:id, label, description,
-  target:z.discriminatedUnion('kind', [coordinates.extend({kind:z.literal('point')}),
-    z.object({kind:z.literal('plan'), plan_ref:id}).strict(), z.object({kind:z.literal('place'), place_ref:id}).strict()])}).strict();
+const placeSuggestionTarget=z.discriminatedUnion('kind',[coordinates.extend({kind:z.literal('point')}),
+  z.object({kind:z.literal('plan'),plan_ref:id}).strict(),z.object({kind:z.literal('place'),place_ref:id}).strict()]);
+const suggestion = z.object({utterance_id:id,label,description,target:placeSuggestionTarget}).strict();
 const edit = {revision:id, proposal:id, label:label.optional(), description:description.optional()};
 const command = z.discriminatedUnion('action', [
   z.object({action:z.literal('save'), ...edit, alongside:id.optional(), version:id.optional()}).strict(),
@@ -51,11 +51,12 @@ export const savedPlacesTool = decisionFactorTool({
 
 export const proposePlaceTool = {
   name:'propose_place_association',
-  description:"When remembering, correcting or forgetting a place matters, prepare the whole change in conversation. Use intent.operation=forget and the selected ground’s designation_ref to forget it. Use the current paired utterance_id. For a clear standalone instruction include intent.kind=instruction and its whole text. If the labels are paraphrased, identify the person's own purpose_words and target_words. An everyday reply such as ‘yes, same place next time’ belongs to its preceding offer. Otherwise supply one natural yes/no question about that specific change in intent.kind=offer. To include an answer in the same message, pass it separately as intent.answer_text. Send the whole returned offer verbatim through the usual responder. If more than one choice is open, clarify first. Use resolve_place_reply with the person's next answer. Identify the purpose and target, and both old and new targets for a correction; use the old ground's designation_ref. No routine suggestion for a one-time choice, declined offer, inferred habit or reopened transcript. A forgotten relationship requires a fresh designation. A selected plan stays plan-dependent, a saved-place link uses its reference, and independent coordinates require an independently specified point. In a host chat without a verified owner turn, continue the conversation without claiming to save.",
+  description:"When remembering, correcting or forgetting a place matters, prepare the whole change in conversation. Use intent.operation=forget and the selected ground’s designation_ref to forget it. Use the current paired utterance_id. For a clear standalone instruction include intent.kind=instruction and its whole text. After declining a suggestion, use resolve_place_reply with choice=redirect if the owner explicitly designated another ongoing target in that same reply. If the labels are paraphrased, identify the person's own purpose_words and target_words. An everyday reply such as ‘yes, same place next time’ belongs to its preceding offer. Otherwise supply one natural yes/no question about that specific change in intent.kind=offer. To include an answer in the same message, pass it separately as intent.answer_text. Send the whole returned offer verbatim through the usual responder. If more than one choice is open, clarify first. Use resolve_place_reply with the person's next answer. Identify the purpose and target, and both old and new targets for a correction; use the old ground's designation_ref. No routine suggestion for a one-time choice, declined offer, inferred habit or reopened transcript. A forgotten relationship requires a fresh designation. A selected plan stays plan-dependent, a saved-place link uses its reference, and independent coordinates require an independently specified point. In a host chat without a verified owner turn, continue the conversation without claiming to save.",
   inputSchema:{type:'object', properties:{utterance_id:uuidProp,intent:placeIntentSchema,label:textProp,description:textProp,target:{
     oneOf:[{type:'object',properties:{kind:{const:'point'},latitude:{type:'number'},longitude:{type:'number'}},required:['kind','latitude','longitude'],additionalProperties:false},
       ...[['plan','plan_ref'],['place','place_ref']].map(([kind,field])=>({type:'object',properties:{kind:{const:kind},[field]:uuidProp},required:['kind',field],additionalProperties:false}))]}},
-    anyOf:[{required:['label','description','target']},{required:['intent'],properties:{intent:{required:['operation'],properties:{operation:{const:'forget'}}}}}],additionalProperties:false},
+    anyOf:[{required:['label','description','target']},{required:['intent'],properties:{intent:{required:['operation'],properties:{operation:{const:'forget'}}}}},
+      {required:['target','intent'],properties:{intent:{required:['kind','target_words','instruction_words'],properties:{kind:{const:'instruction'}}}}}],additionalProperties:false},
   annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:false},
 };
 
@@ -253,12 +254,26 @@ export class PlaceAssociations {
     return parsed.data;
   }
 
+  parseRedirectTarget(raw:unknown) { return placeSuggestionTarget.parse(raw); }
   prepareForConversation(raw:unknown) { return this.prepare(raw,true); }
 
   discardConversation(owner:string,id:string) {
     const p=this.proposals.get(id);
     if(p?.conversation && p.owner===owner) this.proposals.delete(id);
   }
+  differentConversationTargets(owner:string,first:string,second:string) {
+    const from=this.proposals.get(first),to=this.proposals.get(second);
+    if(!from?.conversation || !to?.conversation || from.owner!==owner || to.owner!==owner ||
+        !from.guard() || !to.guard()) return false;
+    const a=from.endpoint,b=to.endpoint;
+    // A bare point has no source identity to distinguish it from the same
+    // coordinates on the declined plan or saved place.
+    if(b.kind==='point') return from.point!==to.point;
+    if(a.kind==='place' && b.kind==='place') return a.entry!==b.entry;
+    if(a.kind==='plan' && b.kind==='plan') return this.archives?.distinctDesignatedPlans(owner,a.binding,b.binding)??false;
+    return true;
+  }
+
   conversationCard(owner:string,id:string) {
     const p=this.proposals.get(id);
     if(p?.owner!==owner || !p.conversation || this.now()>=p.expiresAt || !p.guard()) return;
@@ -329,7 +344,9 @@ export class PlaceAssociations {
     return {protocol:1,revision:state.revision,entries,proposals};
   }
 
-  async control(owner:string,raw:unknown,paired:()=>boolean,fromConversation=false) {
+  async control(owner:string,raw:unknown,paired:()=>boolean,fromConversation:true):Promise<void>;
+  async control(owner:string,raw:unknown,paired:()=>boolean,fromConversation?:false):Promise<Awaited<ReturnType<PlaceAssociations['settings']>>>;
+  async control(owner:string,raw:unknown,paired:()=>boolean,fromConversation=false):Promise<void|Awaited<ReturnType<PlaceAssociations['settings']>>> {
     const c=command.parse(raw);
     if(c.action==='forget'){
       const before=await this.store.state(owner);
@@ -376,7 +393,7 @@ export class PlaceAssociations {
       }
       await this.change(owner,c.revision,op,allowed,other=>other!==p && !purposes.has(purposeKey(other.label)));
     }
-    return this.settings(owner);
+    if(!fromConversation) return this.settings(owner);
   }
 
   // A fresh companion revision is required after every write. Preserve the card
