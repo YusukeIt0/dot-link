@@ -7,3 +7,7 @@ Captured using the official Even Hub Simulator 0.9.5 with the public Dot Link so
 The simulator does not fully reproduce status indicators on physical G2 glasses. These images illustrate the conversation layout only and do not establish physical-device behavior or the public availability of the captured build.
 
 English and Japanese use the same fictional conversation about taking a walk and visiting a cafe. Network responses are local fixtures; no Dot account, personal relay, microphone, location or private conversation is used.
+
+# README diagrams and icons
+
+`how-it-works.svg`, `quickstart.svg` and the `icon-*.svg` files are hand-drawn SVG illustrations of the setup described in the README. They contain no screenshots, user data or device captures. The diagram and step strip draw their own dark background so they read the same in GitHub's light and dark themes; their labels follow the README's Requirements, Quickstart and Privacy text and must be updated with it.

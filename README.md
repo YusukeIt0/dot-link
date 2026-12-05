@@ -18,6 +18,12 @@
   <br><sub>AI-generated illustrative scenes with simulator displays. Timing condensed.</sub>
 </p>
 
+## How it works
+
+<p align="center">
+  <img src="assets/readme/how-it-works.svg" alt="Even G2 connects by Bluetooth to the iPhone companion, which reaches your Mac over Tailscale. The Mac relays to your Dot in ChatGPT through an OpenAI Secure MCP Tunnel, adding the optional context you turn on: maps and routes, terrain, weather, Polar health, SwitchBot and Mac notifications. No developer server is in the path." width="880">
+</p>
+
 ## Milestones
 
 - **2026-09-29** · [ChatGPT dots officially announced](https://learn.chatgpt.com/docs/whats-new/devday-2026)
@@ -33,16 +39,16 @@
 
 | | Without Dot Link | With Dot Link |
 |---|---|---|
-| **Location** | One-time context | Updates as you move |
-| **Surroundings** | Search when needed | Nearby roads and places |
-| **Walking routes** | Separate requests | Routes from your location |
-| **Terrain** | General information | Elevation and slopes |
-| **Recent places** | Conversation and memory | Recorded locations and nearby places |
-| **Weather** | Forecast on request | Location-linked forecasts and optional nearby rain estimates |
-| **Health** | What you share | Polar data for context-aware suggestions |
-| **Indoor conditions** | What you describe | Available readings from linked SwitchBot devices |
-| **Historical context** | Conversation and memory | Past real-world context informs present decisions |
-| **Proactive help** | Conversation and connected context | Real-world context too |
+| <img src="assets/readme/icon-location.svg" width="20" height="20" alt="" align="top"> **Location** | One-time context | Updates as you move |
+| <img src="assets/readme/icon-surroundings.svg" width="20" height="20" alt="" align="top"> **Surroundings** | Search when needed | Nearby roads and places |
+| <img src="assets/readme/icon-routes.svg" width="20" height="20" alt="" align="top"> **Walking routes** | Separate requests | Routes from your location |
+| <img src="assets/readme/icon-terrain.svg" width="20" height="20" alt="" align="top"> **Terrain** | General information | Elevation and slopes |
+| <img src="assets/readme/icon-recent.svg" width="20" height="20" alt="" align="top"> **Recent places** | Conversation and memory | Recorded locations and nearby places |
+| <img src="assets/readme/icon-weather.svg" width="20" height="20" alt="" align="top"> **Weather** | Forecast on request | Location-linked forecasts and optional nearby rain estimates |
+| <img src="assets/readme/icon-health.svg" width="20" height="20" alt="" align="top"> **Health** | What you share | Polar data for context-aware suggestions |
+| <img src="assets/readme/icon-indoor.svg" width="20" height="20" alt="" align="top"> **Indoor conditions** | What you describe | Available readings from linked SwitchBot devices |
+| <img src="assets/readme/icon-history.svg" width="20" height="20" alt="" align="top"> **Historical context** | Conversation and memory | Past real-world context informs present decisions |
+| <img src="assets/readme/icon-proactive.svg" width="20" height="20" alt="" align="top"> **Proactive help** | Conversation and connected context | Real-world context too |
 
 </div>
 
@@ -128,7 +134,11 @@ No dedicated AI integration is required. You remain in control of your agent, pe
 
 ## Quickstart
 
-### 1. Install on your Mac
+<p align="center">
+  <img src="assets/readme/quickstart.svg" alt="Four steps: install on your Mac, connect your Dot on the Mac and in ChatGPT, pair Even on your iPhone and Mac, then start a conversation on G2 or iPhone." width="880">
+</p>
+
+### 1. Install on your Mac <img src="https://img.shields.io/badge/Mac-2c3530?style=flat-square" alt="Mac" align="top">
 
 ```sh
 curl -fsS https://raw.githubusercontent.com/YusukeIt0/dot-link/main/install.sh | /bin/bash
@@ -140,19 +150,19 @@ From Mac 0.5.4, the app is signed with a Developer ID and notarized by Apple, an
 
 For a rehearsal on a second Mac, stop after **Prepare this Mac** and leave the tunnel fields empty. Check your existing Dot connection on the Mac you normally use.
 
-### 2. Connect your Dot
+### 2. Connect your Dot <img src="https://img.shields.io/badge/Mac-2c3530?style=flat-square" alt="Mac" align="top"> <img src="https://img.shields.io/badge/ChatGPT-2c3530?style=flat-square" alt="ChatGPT" align="top">
 
 1. In the Mac app, follow **Connect your existing Dot**: create a tunnel, enter its **Tunnel ID** and **API key**, then start the relay.
 2. In ChatGPT **Plugins → Add → Add custom MCP server**, enter a name, choose **Tunnel** and this Mac’s tunnel, and set **Authentication** to **No authentication**. Review the notice, create the plugin, and connect it.
 3. Open **Home → Your dot**, select the plugin with **+**, and send the message from **Copy setup message** in the Mac app. Return to the Mac app and choose **Check connection to Dot** on the Mac. [Connection details](docs/setup.md#dot-connection).
 
-### 3. Pair Even
+### 3. Pair Even <img src="https://img.shields.io/badge/iPhone-2c3530?style=flat-square" alt="iPhone" align="top"> <img src="https://img.shields.io/badge/Mac-2c3530?style=flat-square" alt="Mac" align="top">
 
 1. On your iPhone, install **Tailscale** and connect using the same account as your Mac.
 2. Install and open [Dot Link in Even Hub](https://hub.evenrealities.com/landing?package_id=app.tripsurf.dotlink).
 3. On the Mac, choose **Connect Even → Create pairing code**. Paste the entire code into the Even companion and connect within two minutes. Each code works once.
 
-### 4. Start a conversation
+### 4. Start a conversation <img src="https://img.shields.io/badge/G2-2c3530?style=flat-square" alt="G2" align="top"> <img src="https://img.shields.io/badge/iPhone-2c3530?style=flat-square" alt="iPhone" align="top">
 
 Hold to speak on G2 and release to stop, or type a message in the iPhone companion. **Send after transcription** sends recognized speech automatically; turn it off to review before sending. Check that your Dot's reply appears on G2.
 
@@ -164,7 +174,8 @@ Keep Dot Link open on G2, the Mac awake, and both devices connected to Tailscale
 
 ## Privacy & Updates
 
-Your Mac is the relay. Conversations and shared context never pass through a server operated by the developer; messages and context you share go to your existing Dot through OpenAI.
+> [!NOTE]
+> **Your Mac is the relay.** Conversations and shared context never pass through a server operated by the developer; messages and context you share go to your existing Dot through OpenAI. See [How it works](#how-it-works).
 
 Local Whisper transcribes speech on your Mac. Choosing an external speech-recognition service sends recordings directly to that provider under your own account and charges. Read-aloud uses your iPhone's speech engine, separately from speech recognition.
 

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 150" width="960" height="150" role="img" aria-label="Four setup steps: install on your Mac, connect your Dot on the Mac and in ChatGPT, pair Even on your iPhone, then start a conversation on G2 or iPhone.">
+  <rect width="960" height="150" rx="14" fill="#141817"/>
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" text-anchor="middle">
+    <g fill="#1b221d" stroke="#344637" stroke-width="1.5">
+      <rect x="14" y="14" width="210" height="122" rx="10"/><rect x="258" y="14" width="210" height="122" rx="10"/>
+      <rect x="502" y="14" width="210" height="122" rx="10"/><rect x="746" y="14" width="200" height="122" rx="10"/>
+    </g>
+    <g fill="#d1edc8"><circle cx="38" cy="38" r="12"/><circle cx="282" cy="38" r="12"/><circle cx="526" cy="38" r="12"/><circle cx="770" cy="38" r="12"/></g>
+    <g fill="#141817" font-size="13" font-weight="700"><text x="38" y="43">1</text><text x="282" y="43">2</text><text x="526" y="43">3</text><text x="770" y="43">4</text></g>
+    <g fill="none" stroke="#ebeee9" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="99" y="30" width="40" height="26" rx="3"/><path d="M91 61h56l-5 5h-46z"/>
+      <rect x="314" y="32" width="34" height="22" rx="3"/><path d="M308 58h46l-4 4h-38z"/>
+      <path d="M386 34h26a6 6 0 0 1 6 6v12a6 6 0 0 1-6 6h-14l-8 6v-6h-4a6 6 0 0 1-6-6v-12a6 6 0 0 1 6-6z"/>
+      <rect x="596" y="26" width="22" height="38" rx="5"/>
+      <circle cx="831" cy="46" r="11"/><circle cx="861" cy="46" r="11"/><path d="M842 45q4-4 8 0"/>
+    </g>
+    <path d="M361 44h12" stroke="#aebdaf" stroke-width="2" stroke-dasharray="2 3"/>
+    <g font-size="15" font-weight="600" fill="#ebeee9"><text x="119" y="96">Install on your Mac</text><text x="363" y="96">Connect your Dot</text><text x="607" y="96">Pair Even</text><text x="846" y="96">Start a conversation</text></g>
+    <g font-size="13" fill="#aebdaf"><text x="119" y="118">Mac</text><text x="363" y="118">Mac and ChatGPT</text><text x="607" y="118">iPhone and Mac</text><text x="846" y="118">G2 or iPhone</text></g>
+    <g fill="#59665c"><path d="M232 68l12 7-12 7z"/><path d="M476 68l12 7-12 7z"/><path d="M720 68l12 7-12 7z"/></g>
+  </g>
+</svg>
