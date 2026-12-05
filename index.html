@@ -96,36 +96,6 @@
         <p id="switchbot-disclosure" class="note" data-i18n="even.switchbot_disclosure">Dot can read the names and available states of linked devices and operate supported devices when you ask or under instructions you gave earlier.</p>
         <p id="switchbot-status" class="note" role="status"></p>
       </div>
-      <details id="place-panel" class="display-settings">
-        <summary data-i18n="even.places_title">Saved places</summary>
-        <p class="note" id="place-intro" data-i18n="even.places_intro">Tell Dot on your glasses or in this app which places to remember, change or forget. You can also view or remove saved places here.</p>
-        <button type="button" class="secondary" id="place-refresh" data-i18n="even.places_refresh" hidden>Refresh places</button>
-        <p class="note" role="status" id="place-status"></p>
-        <fieldset id="place-controls" hidden>
-          <legend class="sr-only" data-i18n="even.places_title">Saved places</legend>
-          <label for="place-proposal" data-i18n="even.places_proposed">Suggestions from Dot</label>
-          <select id="place-proposal"></select>
-          <p id="place-proposal-empty" class="note" data-i18n="even.places_no_suggestions">No suggestions to confirm.</p>
-          <div id="place-proposal-fields" hidden>
-            <p id="place-proposal-detail" class="note"></p>
-            <label for="place-label" data-i18n="even.places_name">Place name</label>
-            <input id="place-label" type="text" maxlength="120" required autocomplete="off">
-            <label for="place-description" data-i18n="even.places_meaning">Place description</label>
-            <input id="place-description" type="text" maxlength="500" required autocomplete="off">
-            <button type="button" id="place-save" data-i18n="even.places_save">Save as a new place</button>
-          </div>
-          <label for="place-entry" data-i18n="even.places_saved">Saved places</label>
-          <select id="place-entry"></select>
-          <p id="place-entry-empty" class="note" data-i18n="even.places_no_entries">No saved places.</p>
-          <div id="place-entry-fields" hidden>
-            <p id="place-entry-detail" class="note"></p>
-            <button type="button" class="secondary" id="place-correct" data-i18n="even.places_correct">Replace with this suggestion</button>
-            <button type="button" class="secondary" id="place-alongside" data-i18n="even.places_alongside">Keep both for the same purpose</button>
-            <button type="button" class="secondary" id="place-forget" data-i18n="even.places_forget">Forget this place</button>
-          </div>
-          <p class="note" data-i18n="even.places_erasure">Forgetting a place removes it from future use on this Mac. Past conversations remain viewable. Your Mac cannot erase messages or memories already held by Dot.</p>
-        </fieldset>
-      </details>
       <details id="factor-history-panel" class="display-settings">
         <summary data-i18n="even.archive_title">History</summary>
         <div id="factor-history-controls" hidden>

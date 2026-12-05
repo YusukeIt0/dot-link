@@ -1,7 +1,6 @@
 import { bindDesignationApproval } from './designation-approval.ts';
 import { homeApprovalCard } from './home-approval.ts';
 import { placeApprovalCard } from './place-approval.ts';
-import { bindPlaceAssociationPanel } from './place-association-settings.ts';
 import { FactorHistorySettings, historySources, historyPeriods, type HistoryPeriod, type HistorySource } from './factor-history-settings.ts';
 import { SwitchBotSharing, type SwitchBotStatus } from './switchbot-sharing.ts';
 import { HealthSharing, healthStatusKey, type HealthStatus } from './health-sharing.ts';
@@ -277,8 +276,6 @@ el<HTMLSelectElement>('factor-history-period').onchange = event => {
   if (historyPeriods.includes(value)) void archiveSettings.change({action: 'period', period: value});
 };
 renderArchiveSettings();
-const places = bindPlaceAssociationPanel(document, text => confirm(text), command => command
-  ? api('/api/place-associations', 'POST', JSON.stringify(command)) : api('/api/place-associations'));
 const pairedPlaceTarget = () => session.token && session.credentials ? session.version + ':' + session.credentials.origin : undefined;
 const placeApproval = bindDesignationApproval(document, async (target, {source, ...command}) => {
   if ((source !== 'place' && source !== 'home') || target !== pairedPlaceTarget() || exited || !pageActive || document.hidden || navigator.onLine === false) throw new Error('Connection changed');
@@ -413,7 +410,7 @@ el<HTMLInputElement>('mobility-share').onchange = () => locationSharing.setMobil
 const connectionTransitions = new ConnectionTransitions({
   session,
   stopUpdates: () => {
-    updates.stop(); places.receive(undefined); placeApproval.receive();
+    updates.stop(); placeApproval.receive();
     placeConversationSupported = false; draftReplyTo = transcript.value.trim() ? null : undefined;
     recordedReplyTo = null; pendingReplyTo = undefined;
     conversationDeleteSupported = false; deletingConversation = false; deletionNotice = undefined;
@@ -603,7 +600,6 @@ function receiveUpdate(snapshot: Snapshot, initial = false, resumed = false): vo
   archiveSettings.receive(target, supportedHistory);
   conversationDeleteSupported = snapshot.status.conversationDeleteProtocol === 1 && !!session.credentials;
   const pairedPlaces = snapshot.status.placeAssociationProtocol === 1 ? pairedPlaceTarget() : undefined;
-  places.receive(pairedPlaces, snapshot.status.placeConversationProtocol === 1);
   const pendingPlace = pairedPlaces ? placeApprovalCard(snapshot.placeApproval) : undefined;
   const pendingHome = snapshot.status.homeConversationProtocol === 1 ? homeApprovalCard(snapshot.homeApproval) : undefined;
   // Both sources start the same five-minute window at the owner's turn.
@@ -672,7 +668,7 @@ const updates = new LiveUpdates<Snapshot>(async (revision, signal) => {
   }
 }, receiveUpdate, error => {
   progress.connectionFailure = connectionFailure(error, navigator.onLine);
-  places.receive(undefined); placeApproval.receive();
+  placeApproval.receive();
   progress.connection = 'offline'; updateRuntime();
 });
 
@@ -1110,7 +1106,7 @@ function applyLanguage(): void {
   setLanguage(next); document.documentElement.lang = next;
   renderLanguageOptions();
   renderStaticAccessibility();
-  renderLocationStatus(); renderHistoryStatus(); renderWeatherStatus(); renderHealthStatus(); renderSwitchBotStatus(); renderArchiveSettings(); places.render(); placeApproval.render();
+  renderLocationStatus(); renderHistoryStatus(); renderWeatherStatus(); renderHealthStatus(); renderSwitchBotStatus(); renderArchiveSettings(); placeApproval.render();
   for (const { element, key } of staticLabels) {
     // Runtime status/controls may have replaced the initial label.
     if (supportedLanguages.some(locale => element.textContent === message(key, locale))) element.textContent = t(key);
@@ -1368,7 +1364,7 @@ function stopSession(): void {
   exitDiagnostics.record('stop-session');
   stopAvailabilityEvents?.(); glassesAvailability.invalidate();
   void locationSharing.stop();
-  places.receive(undefined); placeApproval.receive();
+  placeApproval.receive();
   exited = true; pageActive = false; session.stop(); clearPhotos(); pendingText = undefined;
   renderConnectionHeader();
   disconnectRetry.stop(); clearTimeout(disconnectRestoreTimer);
@@ -1383,7 +1379,7 @@ function retireSupersededRuntime(): void {
   stopAvailabilityEvents?.(); glassesAvailability.invalidate();
   runtimeNative.retire();
   disconnectRetry.stop(); clearTimeout(disconnectRestoreTimer);
-  places.receive(undefined); placeApproval.receive();
+  placeApproval.receive();
   exited = true; pageActive = false; clearPhotos(); pendingText = undefined;
   session.stop(); updates.stop();
   if (statusTimer) clearInterval(statusTimer); statusTimer = undefined;
@@ -1645,7 +1641,7 @@ window.addEventListener('offline', () => {
     glassesAvailability.cancelReading();
     glassesAvailability.refreshCase(bridge);
   } else glassesAvailability.invalidate();
-  places.receive(undefined); placeApproval.receive();
+  placeApproval.receive();
   progress.connectionFailure = 'phone'; progress.connection = 'offline'; updateRuntime();
 });
 document.addEventListener('visibilitychange', () => { exitDiagnostics.record(document.hidden ? 'hidden' : 'visible'); if (exited) return; if (document.hidden) placeApproval.receive(); standby?.check(); updateRuntime(); if (!document.hidden) { if (!disconnectRestoreReady && bridge) void restoreRelay(bridge); else if (disconnectJournal.pending.length) void disconnectRetry.run(); if (session.token && relayRestored) updates.start(); } });
