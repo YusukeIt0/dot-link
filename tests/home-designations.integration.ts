@@ -558,6 +558,130 @@ test('deleting an intervening question cannot make an old instruction or a reply
 });
 
 
+function instructionPart(clause:string,purpose_words:string,target_words:string) {
+  return {clause,purpose_words,target_words};
+}
+
+test('one paired instruction saves two named meters for their respective rooms exactly once',async t=>{
+  const f=await household(t);
+  const tools=(await f.rpc('tools/list',{})).result.tools;
+  for(const name of ['propose_home_designation','propose_place_association']) {
+    const def=tools.find((tool:{name:string})=>tool.name===name);
+    assert.deepEqual([...def.inputSchema.properties.instruction_part.required].sort(),['clause','purpose_words','target_words']);
+  }
+  const [blue,red]=(await f.tool('get_switchbot_context')).devices;
+  const studio=instructionPart('the Blue tag for the Studio','Studio','Blue tag');
+  const bedroom=instructionPart('the Red tag for the Bedroom','Bedroom','Red tag');
+  const question=await f.ask('From now on, use '+studio.clause+' and '+bedroom.clause+'.');
+  const save=(part:typeof studio,device_ref:string)=>f.tool('propose_home_designation',{...question,
+    action:'save',intent:'explicit_instruction',room:part.purpose_words,description:'Temperature for this room.',
+    device_ref,instruction_part:part});
+  const pair=await Promise.all([save(studio,blue.device_ref),save(bedroom,red.device_ref)]);
+  assert.deepEqual(pair.map(result=>result.status),['saved','saved']);
+  const expected=[studio.clause,bedroom.clause].sort();
+  const retries=await Promise.all([save(bedroom,red.device_ref),save(studio,blue.device_ref)]);
+  for(const retry of retries) {
+    assert.deepEqual(retry.applied.map((p:{clause:string})=>p.clause).sort(),expected);
+    assert.ok(retry.applied.every((p:{source:string})=>p.source==='home'));
+  }
+  for(const [room,name] of [['Studio','Blue tag'],['Bedroom','Red tag']]) {
+    const lookup=await f.tool('get_saved_home_devices',{query:room,utterance_id:question.utterance_id});
+    assert.equal(lookup.matches.length,1);
+    assert.equal(lookup.matches[0].device_name_at_confirmation,name);
+  }
+  assert.equal((await f.phone('/api/updates')).value.homeApproval,undefined);
+  assert.deepEqual(f.reads,[]);assert.deepEqual(f.commands,[]);
+  await f.ask('What is the time?');
+  const outdated=await save(studio,blue.device_ref);
+  assert.ok(outdated.data?.reason);
+  assert.equal(outdated.applied,undefined);
+});
+
+test('an earlier ordinary save permits a second instruction only when the two targets can still be distinguished',async t=>{
+  for(const firstName of ['Blue tag','meter we discussed yesterday']) {
+    const f=await household(t);
+    const [blue,red]=(await f.tool('get_switchbot_context')).devices;
+    const second=instructionPart('the Red tag for the Bedroom','Bedroom','Red tag');
+    const q=await f.ask('From now on, use the '+firstName+' for the Studio and '+second.clause+'.');
+    const command={...q,action:'save',intent:'explicit_instruction',description:'Temperature for this room.'};
+    const original=await f.tool('propose_home_designation',{...command,room:'Studio',device_ref:blue.device_ref});
+    assert.equal(original.status,'saved');
+    const result=await f.tool('propose_home_designation',{...command,room:'Bedroom',device_ref:red.device_ref,instruction_part:second});
+    const known=firstName==='Blue tag';
+    assert.equal(result.status,known?'saved':'needs_clarification');
+    assert.equal(result.applied.length,known?2:1);
+    const studio=await f.tool('get_saved_home_devices',{query:'Studio',utterance_id:q.utterance_id});
+    const bedroom=await f.tool('get_saved_home_devices',{query:'Bedroom',utterance_id:q.utterance_id});
+    assert.deepEqual(studio.matches.map((m:{device_name_at_confirmation:string})=>m.device_name_at_confirmation),['Blue tag']);
+    assert.deepEqual(bedroom.matches.map((m:{device_name_at_confirmation:string})=>m.device_name_at_confirmation),known?['Red tag']:[]);
+    assert.equal((await f.phone('/api/updates')).value.homeApproval,undefined);
+  }
+});
+
+test('an explicit Home and meeting-place instruction reports both confirmed clauses in either order',async t=>{
+  for(const first of ['home','place']) {
+    const f=await household(t);
+    const [meter]=(await f.tool('get_switchbot_context')).devices;
+    const namedEntrance=first==='home';
+    if(namedEntrance) {
+      for(const [index,name] of ['North entrance','South entrance'].entries()) {
+        const seed=await f.ask('Remember '+name+' as an Exhibition door.');
+        const result=await f.tool('propose_place_association',{utterance_id:seed.utterance_id,label:name,description:'Exhibition door',
+          target:{kind:'point',latitude:10+index,longitude:20},intent:{kind:'instruction',text:seed.instruction_text}});
+        assert.equal(result.status,'saved');
+      }
+    }
+    const home=instructionPart('the Blue tag for the Studio','Studio','Blue tag');
+    const place=namedEntrance? instructionPart('the North entrance for the Meeting','Meeting','North entrance'):
+      instructionPart('the North entrance (10, 20) for the Meeting','Meeting','10, 20');
+    const q=await f.ask('Remember '+home.clause+' and '+place.clause+' for next time.');
+    const entranceRef=async(query:string)=>(await f.tool('get_saved_places',{query,utterance_id:q.utterance_id})).matches[0].place_ref;
+    const target=namedEntrance?{kind:'place',place_ref:await entranceRef('North entrance')}:{kind:'point',latitude:10,longitude:20};
+    const saveHome=()=>f.tool('propose_home_designation',{...q,action:'save',intent:'explicit_instruction',room:'Studio',
+      description:'Temperature for this room.',device_ref:meter.device_ref,instruction_part:home});
+    const savePlace=(selected=target)=>f.tool('propose_place_association',{utterance_id:q.utterance_id,label:'Meeting',description:'North entrance',
+      target:selected,intent:{kind:'instruction',text:q.instruction_text},instruction_part:place});
+    const [one,two]=first==='home'?[saveHome,savePlace]:[savePlace,saveHome];
+    const firstResult=await one();
+    assert.equal(firstResult.status,'saved');assert.equal(firstResult.applied.length,1);
+    if(namedEntrance) {
+      const wrong=await savePlace({kind:'place',place_ref:await entranceRef('South entrance')});
+      assert.equal(wrong.status,'needs_clarification');assert.equal(wrong.reason,'designation_part_unverified');
+      assert.deepEqual(wrong.applied.map((p:{clause:string})=>p.clause),[home.clause]);
+      assert.deepEqual((await f.tool('get_saved_places',{query:'Meeting',utterance_id:q.utterance_id})).matches,[]);
+    }
+    const second=await two();
+    assert.equal(second.status,'saved');
+    assert.deepEqual(second.applied.map((p:{source:string;clause:string})=>[p.source,p.clause]).sort(),
+      [['home',home.clause],['place',place.clause]]);
+    assert.equal((await f.tool('get_saved_home_devices',{query:'Studio',utterance_id:q.utterance_id})).matches.length,1);
+    const venues=(await f.tool('get_saved_places',{query:'Meeting',utterance_id:q.utterance_id})).matches;
+    assert.equal(venues.length,1);
+    assert.equal(venues[0].grounds.length,1);
+    assert.deepEqual(venues[0].grounds[0].requested_point,{latitude:10,longitude:20});
+    const ui=(await f.phone('/api/updates')).value;
+    assert.equal(ui.homeApproval,undefined);assert.equal(ui.placeApproval,undefined);
+  }
+});
+
+test('an unresolved second meter leaves only the explicit room assignment in the response and storage',async t=>{
+  const f=await household(t);
+  const [blue,red]=(await f.tool('get_switchbot_context')).devices;
+  const first=instructionPart('the Blue tag for the Studio','Studio','Blue tag');
+  const unclear=instructionPart('the other one for the Bedroom','Bedroom','the other one');
+  const q=await f.ask('Remember '+first.clause+' and maybe '+unclear.clause+'.');
+  const save=(part:typeof first,device_ref:string)=>f.tool('propose_home_designation',{...q,action:'save',
+    intent:'explicit_instruction',room:part.purpose_words,description:'Temperature.',device_ref,instruction_part:part});
+  assert.equal((await save(first,blue.device_ref)).status,'saved');
+  const result=await save(unclear,red.device_ref);
+  assert.equal(result.status,'needs_clarification');
+  assert.equal(result.reason,'designation_part_unverified');
+  assert.deepEqual(result.applied.map((p:{source:string;clause:string})=>[p.source,p.clause]),[['home',first.clause]]);
+  assert.deepEqual((await f.tool('get_saved_home_devices',{query:'Bedroom',utterance_id:q.utterance_id})).matches,[]);
+  assert.equal((await f.tool('get_saved_home_devices',{query:'Studio',utterance_id:q.utterance_id})).matches.length,1);
+  assert.equal((await f.phone('/api/updates')).value.homeApproval,undefined);
+});
+
 test('a displayed question can confirm a place or a Home device, never a second draft from the other source',async t=>{
   for(const first of ['place','home']) {
     const f=await household(t), [meter]=(await f.tool('get_switchbot_context')).devices;
@@ -582,6 +706,12 @@ test('a displayed question can confirm a place or a Home device, never a second 
       ?await f.tool('propose_home_designation',{...yes,...homeDraft,intent:'explicit_instruction'})
       :await f.tool('propose_place_association',{...placeDraft,utterance_id:yes.utterance_id,intent:{kind:'instruction',text:reply}});
     assert.ok(competing.data?.reason);
+    const part=instructionPart(reply,'meeting',first==='home'?'entrance':'the entrance');
+    const competingPart=first==='place'
+      ?await f.tool('propose_home_designation',{...yes,...homeDraft,intent:'explicit_instruction',instruction_part:part})
+      :await f.tool('propose_place_association',{...placeDraft,utterance_id:yes.utterance_id,intent:{kind:'instruction',text:reply},instruction_part:part});
+    assert.equal(competingPart.status,'needs_clarification');
+    assert.deepEqual(competingPart.applied,[]);
     const result=first==='place'
       ?await f.tool('resolve_place_reply',{proposal:original.proposal,utterance_id:yes.utterance_id,reply,choice:'accept'})
       :await f.tool('respond_to_home_designation',{proposal:original.proposal,answer_id:yes.utterance_id,answer_text:reply,decision:'accept'});
