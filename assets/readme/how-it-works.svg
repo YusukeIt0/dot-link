@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" width="960" height="400" role="img" aria-label="Even G2 connects by Bluetooth to the iPhone companion, which reaches your Mac over Tailscale. The Mac relays to your Dot in ChatGPT through an OpenAI Secure MCP Tunnel, querying the optional services you turn on. No developer server is in the path.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" width="960" height="400" role="img" aria-label="Even G2 connects by Bluetooth to the iPhone companion, which reaches your Mac over Tailscale. The Mac relays to your Dot in ChatGPT through an OpenAI Secure MCP Tunnel, exchanging requests with the optional services you turn on, including external speech recognition, and reading Mac notifications if shared. No developer server is in the path.">
   <defs>
     <marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#aebdaf"/></marker>
     <marker id="ag" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#59665c"/></marker>
@@ -35,18 +35,15 @@
       <text x="741" y="144" fill="#aebdaf" font-size="12">via OpenAI</text>
     </g>
     <g stroke="#59665c" stroke-width="1.5" fill="none" marker-start="url(#ag)" marker-end="url(#ag)">
-      <path d="M120 296C120 240 560 236 596 192"/><path d="M264 296C264 246 580 240 604 192"/><path d="M408 296C408 252 600 246 609 192"/>
-      <path d="M552 296C552 256 614 250 614 192"/><path d="M696 296C696 252 624 246 620 192"/>
+      <path d="M90 296C90 244 596 240 596 192"/><path d="M220 296C220 244 601 240 601 192"/><path d="M350 296C350 244 606 240 606 192"/><path d="M480 296C480 244 611 240 611 192"/><path d="M610 296C610 244 616 240 616 192"/><path d="M740 296C740 244 621 240 621 192"/>
     </g>
-    <path d="M840 296C840 240 650 236 628 192" stroke="#59665c" stroke-width="1.5" fill="none" marker-end="url(#ag)"/>
+    <path d="M870 296C870 244 626 240 626 192" stroke="#59665c" stroke-width="1.5" fill="none" marker-end="url(#ag)"/>
     <g fill="#1b221d" stroke="#344637" stroke-width="1.5">
-      <rect x="54" y="298" width="132" height="38" rx="19"/><rect x="198" y="298" width="132" height="38" rx="19"/><rect x="342" y="298" width="132" height="38" rx="19"/>
-      <rect x="486" y="298" width="132" height="38" rx="19"/><rect x="630" y="298" width="132" height="38" rx="19"/><rect x="774" y="298" width="132" height="38" rx="19"/>
+      <rect x="30" y="298" width="120" height="38" rx="19"/><rect x="160" y="298" width="120" height="38" rx="19"/><rect x="290" y="298" width="120" height="38" rx="19"/><rect x="420" y="298" width="120" height="38" rx="19"/><rect x="550" y="298" width="120" height="38" rx="19"/><rect x="680" y="298" width="120" height="38" rx="19"/><rect x="810" y="298" width="120" height="38" rx="19"/>
     </g>
-    <g font-size="13.5" fill="#ebeee9">
-      <text x="120" y="322">Maps, routes</text><text x="264" y="322">Terrain</text><text x="408" y="322">Weather</text>
-      <text x="552" y="322">Polar health</text><text x="696" y="322">SwitchBot</text><text x="840" y="322">Notifications</text>
+    <g font-size="13" fill="#ebeee9">
+      <text x="90" y="322">Maps, routes</text><text x="220" y="322">Terrain</text><text x="350" y="322">Weather</text><text x="480" y="322">Speech-to-text</text><text x="610" y="322">Polar health</text><text x="740" y="322">SwitchBot</text><text x="870" y="322">Notifications</text>
     </g>
-    <text x="480" y="372" font-size="13" fill="#aebdaf">Optional services your Mac queries, each only when you turn it on</text>
+    <text x="480" y="372" font-size="13" fill="#aebdaf">Optional services and sources, each used only when you turn it on</text>
   </g>
 </svg>

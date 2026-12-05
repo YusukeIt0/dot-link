@@ -21,7 +21,7 @@
 ## How it works
 
 <p align="center">
-  <img src="assets/readme/how-it-works.svg" alt="Even G2 connects by Bluetooth to the iPhone companion, which reaches your Mac over Tailscale. The Mac relays to your Dot in ChatGPT through an OpenAI Secure MCP Tunnel, querying the optional services you turn on: maps and routes, terrain, weather, Polar health and SwitchBot, plus Mac notifications. No developer server is in the path." width="880">
+  <img src="assets/readme/how-it-works.svg" alt="Even G2 connects by Bluetooth to the iPhone companion, which reaches your Mac over Tailscale. The Mac relays to your Dot in ChatGPT through an OpenAI Secure MCP Tunnel, exchanging requests with the optional services you turn on: maps and routes, terrain, weather, external speech recognition, Polar health and SwitchBot. It can also read Mac notifications if you share them. No developer server is in the path." width="880">
 </p>
 
 ## Milestones
