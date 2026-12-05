@@ -25,7 +25,7 @@ import { homeApprovalCard } from '../src/home-approval.ts';
 const appOrigin = 'http://127.0.0.1:56101', relayOrigin = 'https://home.example.ts.net';
 const confirmPath = '/api/home-designations/confirm';
 
-async function household(t:TestContext, includeBlind=false) {
+async function household(t:TestContext, includeBlind:boolean|'two blinds'=false) {
   let now = Date.now();
   const dir=mkdtempSync(join(tmpdir(),'home-designation-'));
   const servers:Server[]=[];
@@ -51,6 +51,7 @@ async function household(t:TestContext, includeBlind=false) {
   const bridge=new Bridge(join(dir,'bridge'),sender,['callback.example.test'],undefined,{routing,now:()=>now});
   const sensors=[{id:'meter-a',name:'Blue tag',temperature:30},{id:'meter-b',name:'Red tag',temperature:21}];
   const reads:string[]=[], commands:string[]=[];
+  const commandRequests:{id:string;command:string}[]=[];
   let waitForInventory: (()=>Promise<void>) | undefined;
   const home=new SwitchBotContext(join(dir,'switchbot-consent.json'),{now:()=>now,ownerAuthorized:id=>pairing.authorizedSubject(id),
     generation:()=>generation, credentials:async()=>({token:'synthetic',secret:'synthetic',generation}),
@@ -62,11 +63,15 @@ async function household(t:TestContext, includeBlind=false) {
         const meter=sensors.find(item=>item.id===id);assert(meter);
         return Response.json({statusCode:100,body:{temperature:meter.temperature}});
       }
-      if(init?.method==='POST'){commands.push(id);return Response.json({statusCode:100,body:{}});}
+      if(init?.method==='POST'){
+        commands.push(id);commandRequests.push({id,command:JSON.parse(String(init.body)).command});
+        return Response.json({statusCode:100,body:{}});
+      }
       const barrier=waitForInventory;waitForInventory=undefined;
       await barrier?.();
       const deviceList=sensors.map(item=>({deviceId:item.id,deviceName:item.name,deviceType:'Meter'}));
       if(includeBlind) deviceList.push({deviceId:'blind',deviceName:'Window blind',deviceType:'Curtain'});
+      if(includeBlind==='two blinds') deviceList.push({deviceId:'bedroom-blind',deviceName:'Bedroom blind',deviceType:'Curtain'});
       return Response.json({statusCode:100,body:{deviceList,infraredRemoteList:[]}});
     })});
   const keys={async create(){return {wrapped:'test',key:Buffer.from(secret)};},
@@ -139,7 +144,7 @@ async function household(t:TestContext, includeBlind=false) {
     waitForInventory=async()=>{notify();await done;};
     return {entered,release};
   };
-  return {sensors,reads,commands,rpc,tool,phone,ask,reply,share,pair,legacy:device,holdInventory,advance:(ms:number)=>{now+=ms;}};
+  return {sensors,reads,commands,commandRequests,rpc,tool,phone,ask,reply,share,pair,legacy:device,holdInventory,advance:(ms:number)=>{now+=ms;}};
 }
 
 test('oppositely assigned households select different meters with identical current names using real public MCP',async t=>{
@@ -517,6 +522,100 @@ test('a retained one-time instruction can use a fresh reference after five minut
   assert.deepEqual(await operate(fresh,'turnOn',intent),accepted);
   assert.ok((await operate(await lookup(),'turnOn',intent)).data?.reason);
   assert.deepEqual(f.commands,['blind']);
+});
+
+async function pairedBlinds(t:TestContext) {
+  const f=await household(t,'two blinds');
+  const devices=(await f.tool('get_switchbot_context')).devices as {name:string;device_ref:string}[];
+  for(const [room,name] of [['Office','Window blind'],['Bedroom','Bedroom blind']]) {
+    const device=devices.find(d=>d.name===name)!;
+    const turn=await f.ask('Remember the '+name+' for the '+room+'.');
+    const result=await f.tool('propose_home_designation',{...turn,action:'save',intent:'explicit_instruction',room,
+      description:name+' in this room.',device_ref:device.device_ref});
+    assert.equal(result.status,'saved');
+  }
+  const ref=async(room:string)=>(await f.tool('get_saved_home_devices',{query:room})).matches[0].device.device_ref as string;
+  return {f,ref};
+}
+
+test('one paired turn can open a blind now and retain a separate instruction for later in either call order',async t=>{
+  for(const first of ['operate','retain']) await t.test(first,async t=>{
+    const {f,ref}=await pairedBlinds(t);
+    const now={clause:'Open the Window blind now',target_words:'Window blind',action_words:'Open'};
+    const later={clause:'close the Bedroom blind at sunset',target_words:'Bedroom blind',action_words:'close'};
+    const turn=await f.ask(now.clause+', then '+later.clause+'.');
+    const origin={utterance_id:turn.utterance_id,owner_text:turn.instruction_text};
+    const today=await ref('Office'),evening=await ref('Bedroom');
+    const open=()=>f.tool('operate_switchbot_device',{device_ref:today,command:'turnOn',
+      operation_intent:{...origin,kind:'current_request',operation_part:now}});
+    const retain=()=>f.tool('retain_home_operation_instruction',{...origin,purpose:'at sunset',repeat:'once',
+      device_ref:evening,command:'turnOff',operation_part:later});
+    let saved,opened;
+    if(first==='operate'){opened=await open();saved=await retain();}
+    else {saved=await retain();assert.deepEqual(f.commandRequests,[]);opened=await open();}
+    assert.equal(opened.status,'accepted');assert.equal(saved.status,'retained_in_this_conversation');
+    assert.equal((await retain()).instruction_ref,saved.instruction_ref);
+    assert.deepEqual(await open(),opened);
+    assert.deepEqual(f.commandRequests,[{id:'blind',command:'turnOn'}]);
+    f.advance(360_000);
+    assert.equal(f.commandRequests.length,1);
+    const atSunset=await ref('Bedroom');
+    const close=(device_ref:string)=>f.tool('operate_switchbot_device',{device_ref,command:'turnOff',
+      operation_intent:{...origin,kind:'standing_instruction',instruction_ref:saved.instruction_ref,purpose:'at sunset'}});
+    assert.equal((await close(atSunset)).status,'accepted');
+    assert.notEqual((await close(await ref('Bedroom'))).status,'accepted');
+    assert.deepEqual(f.commandRequests,[{id:'blind',command:'turnOn'},{id:'bedroom-blind',command:'turnOff'}]);
+  });
+});
+
+test('two future actions on the same blind retain separate references without sending any command early',async t=>{
+  const {f,ref}=await pairedBlinds(t);
+  const instructions=[
+    {room:'Office',command:'turnOn',purpose:'at sunrise',part:{clause:'Open the Window blind at sunrise',target_words:'Window blind',action_words:'Open'}},
+    {room:'Office',command:'turnOff',purpose:'at sunset',part:{clause:'close the Window blind at sunset',target_words:'Window blind',action_words:'close'}},
+  ];
+  const turn=await f.ask(instructions.map(i=>i.part.clause).join(', then ')+'.');
+  const origin={utterance_id:turn.utterance_id,owner_text:turn.instruction_text};
+  const retain=async(i:typeof instructions[number])=>f.tool('retain_home_operation_instruction',{...origin,repeat:'once',
+    command:i.command,purpose:i.purpose,device_ref:await ref(i.room),operation_part:i.part});
+  const saved=await Promise.all(instructions.map(retain));
+  assert.deepEqual(saved.map(r=>r.status),['retained_in_this_conversation','retained_in_this_conversation']);
+  assert.notEqual(saved[0].instruction_ref,saved[1].instruction_ref);
+  assert.deepEqual((await Promise.all(instructions.map(retain))).map(r=>r.instruction_ref),saved.map(r=>r.instruction_ref));
+  f.advance(360_000);
+  assert.deepEqual(f.commandRequests,[]);
+  for(const [index,i] of instructions.entries()) {
+    const operate=async(instruction_ref:string)=>f.tool('operate_switchbot_device',{device_ref:await ref(i.room),command:i.command,
+      operation_intent:{...origin,kind:'standing_instruction',instruction_ref,purpose:i.purpose}});
+    assert.notEqual((await operate(saved[1-index].instruction_ref)).status,'accepted');
+    assert.equal((await operate(saved[index].instruction_ref)).status,'accepted');
+  }
+  assert.deepEqual(f.commandRequests,[{id:'blind',command:'turnOn'},{id:'blind',command:'turnOff'}]);
+});
+
+test('an unidentified blind or reusing a future clause for an immediate operation cannot add a dispatch',async t=>{
+  const {f,ref}=await pairedBlinds(t);
+  const vague={clause:'Open that one now',target_words:'that one',action_words:'Open'};
+  const later={clause:'close the Bedroom blind at sunset',target_words:'Bedroom blind',action_words:'close'};
+  const turn=await f.ask(vague.clause+', then '+later.clause+'.');
+  const origin={utterance_id:turn.utterance_id,owner_text:turn.instruction_text};
+  const operate=async(room:string,command:string,operation_part:typeof vague)=>f.tool('operate_switchbot_device',{
+    device_ref:await ref(room),command,operation_intent:{...origin,kind:'current_request',operation_part}});
+  const ambiguity=await operate('Office','turnOn',vague);
+  assert.equal(ambiguity.data?.reason,'switchbot_operation_part_unverified');
+  const retain=async(command:string,purpose:string)=>f.tool('retain_home_operation_instruction',{...origin,
+    device_ref:await ref('Bedroom'),command,repeat:'once',purpose,operation_part:later});
+  assert.equal((await retain('turnOff','now')).data?.reason,'switchbot_operation_part_unverified');
+  const retained=await retain('turnOff','at sunset');
+  assert.equal(retained.status,'retained_in_this_conversation');
+  assert.equal((await retain('turnOn','at sunset')).data?.reason,'switchbot_operation_part_conflict');
+  assert.equal((await operate('Bedroom','turnOff',later)).data?.reason,'switchbot_operation_lifetime_conflict');
+  assert.deepEqual(f.commandRequests,[]);
+  f.advance(360_000);
+  const accepted=await f.tool('operate_switchbot_device',{device_ref:await ref('Bedroom'),command:'turnOff',
+    operation_intent:{...origin,kind:'standing_instruction',instruction_ref:retained.instruction_ref,purpose:'at sunset'}});
+  assert.equal(accepted.status,'accepted');
+  assert.deepEqual(f.commandRequests,[{id:'bedroom-blind',command:'turnOff'}]);
 });
 
 test('deleting a subsequent owner turn cannot revive a formerly retained recurring instruction',async t=>{
