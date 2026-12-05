@@ -138,6 +138,8 @@ No dedicated AI integration is required. You remain in control of your agent, pe
   <img src="assets/readme/quickstart.svg" alt="Four steps: install on your Mac, connect your Dot on the Mac and in ChatGPT, pair Even on your iPhone and Mac, then start a conversation on G2 or iPhone." width="880">
 </p>
 
+<a id="1-install-on-your-mac"></a>
+
 ### 1. Install on your Mac <img src="https://img.shields.io/badge/Mac-2c3530?style=flat-square" alt="Mac" align="top">
 
 ```sh
@@ -150,17 +152,23 @@ From Mac 0.5.4, the app is signed with a Developer ID and notarized by Apple, an
 
 For a rehearsal on a second Mac, stop after **Prepare this Mac** and leave the tunnel fields empty. Check your existing Dot connection on the Mac you normally use.
 
+<a id="2-connect-your-dot"></a>
+
 ### 2. Connect your Dot <img src="https://img.shields.io/badge/Mac-2c3530?style=flat-square" alt="Mac" align="top"> <img src="https://img.shields.io/badge/ChatGPT-2c3530?style=flat-square" alt="ChatGPT" align="top">
 
 1. In the Mac app, follow **Connect your existing Dot**: create a tunnel, enter its **Tunnel ID** and **API key**, then start the relay.
 2. In ChatGPT **Plugins → Add → Add custom MCP server**, enter a name, choose **Tunnel** and this Mac’s tunnel, and set **Authentication** to **No authentication**. Review the notice, create the plugin, and connect it.
 3. Open **Home → Your dot**, select the plugin with **+**, and send the message from **Copy setup message** in the Mac app. Return to the Mac app and choose **Check connection to Dot** on the Mac. [Connection details](docs/setup.md#dot-connection).
 
+<a id="3-pair-even"></a>
+
 ### 3. Pair Even <img src="https://img.shields.io/badge/iPhone-2c3530?style=flat-square" alt="iPhone" align="top"> <img src="https://img.shields.io/badge/Mac-2c3530?style=flat-square" alt="Mac" align="top">
 
 1. On your iPhone, install **Tailscale** and connect using the same account as your Mac.
 2. Install and open [Dot Link in Even Hub](https://hub.evenrealities.com/landing?package_id=app.tripsurf.dotlink).
 3. On the Mac, choose **Connect Even → Create pairing code**. Paste the entire code into the Even companion and connect within two minutes. Each code works once.
+
+<a id="4-start-a-conversation"></a>
 
 ### 4. Start a conversation <img src="https://img.shields.io/badge/G2-2c3530?style=flat-square" alt="G2" align="top"> <img src="https://img.shields.io/badge/iPhone-2c3530?style=flat-square" alt="iPhone" align="top">
 
