@@ -5,7 +5,7 @@ import {latestReceipt, assertReviewRun} from './review-receipt.mjs';
 import {collectPriorReviews} from './review-provenance.mjs';
 import {publicReviewDecision} from './review-quota.mjs';
 import {marker as watchMarker} from './check-pinned-runtimes.mjs';
-import {hash, reviewInput, acceptanceMarker, trustedUser, dependencyBot, gatherContext, validateAssessment, acceptanceBlockers, scopeRevision, reviewDiscussion, authenticateComments, commentRevisionQuery} from './review-evidence.mjs';
+import {hash, reviewInput, acceptanceMarker, acceptanceFromComments, trustedUser, dependencyBot, gatherContext, validateAssessment, acceptanceBlockers, scopeRevision, reviewDiscussion, authenticateComments, commentRevisionQuery} from './review-evidence.mjs';
 
 import {integrationInputs, integrationReceipt, verifyIntegrationCoverage, wantsIntegration, reviewContextLimit, integrationContext} from './integration-review.mjs';
 import {readIntegrationReceipt} from './integration-review-receipt.mjs';
@@ -300,6 +300,14 @@ if (mode === 'intake') {
     // No comment is claimed or edited: an existing completed review stays intact,
     // and a burst cannot turn into a burst of bot comments.
     summary(`Review paused before model execution: ${quota.reason} A maintainer can still request it with \`/dotlink review\` or a manual dispatch; the author can request it by comment within their own daily limit.`);
+    process.exit(0);
+  }
+  const automaticPush = s.pr && process.env.GITHUB_EVENT_NAME === 'pull_request_target' &&
+    event.action === 'synchronize' && Number(process.env.GITHUB_RUN_ATTEMPT || 1) === 1;
+  if (automaticPush && acceptanceFromComments(s.rows, s.pr.head.sha).status === 'stale') {
+    const body = `## dotsweeper review · Waiting for acceptance\n\nThe latest acceptance record belongs to another commit. Publish an acceptance record for PR head \`${s.pr.head.sha.slice(0,12)}\` to start its review.\n\n${help}`;
+    publish(s.rows, body);
+    summary(body);
     process.exit(0);
   }
   output('number', number);

@@ -421,6 +421,82 @@ test('trusted synchronize starts a review but another contributor cannot trigger
   }
 });
 
+function pushAcceptance(t, {action = 'synchronize', state = 'previous'} = {}) {
+  const actor = {...policy.trustedMaintainers[0], type: 'User'};
+  const scopeIssue = {number: 73, title: 'Agreed change', body: 'Preserve history', state: 'open'};
+  const record = {version: 1, head: state === 'current' ? head : 'c'.repeat(40),
+    scope: {approved: true, issue: 73, digest: scopeDigest(scopeIssue, [])},
+    requirements: [{id: 'R1', expected: 'History persists'}], evidence: [], product_decisions: []};
+  const comment = {id: 40, user: actor, body: [acceptanceMarker, '```json', JSON.stringify(record), '```'].join('\n'),
+    issue_url: 'https://api.github.com/repos/YusukeIt0/dot-link/issues/12'};
+  if (state === 'malformed') comment.body = acceptanceMarker + '\n{}';
+  if (state === 'untrusted-author') comment.user = user;
+  if (state === 'untrusted-editor') comment.editor = user;
+  const event = {action, pull_request: pr, sender: actor};
+  const f = use(t, {issue: {...issue, user: actor, pull_request: {}}, eventName: 'pull_request_target',
+    event, scopeIssue, comments: state === 'missing' ? [] : [comment], permission: 'write'});
+  return {f, actor, comment, event, record};
+}
+
+test('a push awaiting the next acceptance emits one waiting status and admits only the current assessment', t => {
+  const {f, actor, comment, event, record} = pushAcceptance(t);
+  f.update({failDiff: true});
+  const waiting = f.run('intake', {GITHUB_RUN_ID: '5678'}); success(waiting);
+  assert.equal(waiting.outputs.accepted, 'false');
+  assert.equal(waiting.outputs.owner, undefined);
+  assert.equal(f.writes().length, 1);
+  assert.match(f.writes()[0].body.body, /Waiting for acceptance/);
+  assert.ok(f.writes()[0].body.body.includes(head.slice(0, 12)));
+  assert.match(readFileSync(join(f.dir, 'summary'), 'utf8'), /Waiting for acceptance/);
+  assert.throws(() => latestReceipt(f.read().comments, 98765), /incomplete/);
+  assert.match(workflow, /review:\n    needs: intake\n    if: needs.intake.outputs.accepted == 'true'/);
+
+  const current = {...f.read().comments.find(c => c.id === comment.id),
+    body: [acceptanceMarker, '```json', JSON.stringify({...record, head}), '```'].join('\n')};
+  f.update({failDiff: false, command: current, comments: f.read().comments.map(c => c.id === current.id ? current : c)});
+  writeFileSync(join(f.dir, 'event.json'), JSON.stringify({action: 'edited', issue, sender: actor, comment: current}));
+  const fresh = f.run('intake', {GITHUB_EVENT_NAME: 'issue_comment'}); success(fresh);
+  assert.equal(fresh.outputs.accepted, 'true');
+  const prepared = f.run('prepare', {REVIEW_CONTEXT: '1'}); success(prepared);
+  assert.equal(prepared.outputs.ready, 'true');
+  const context = JSON.parse(Buffer.from(prepared.outputs.context, 'base64url').toString());
+  assert.equal(context.acceptance.status, 'ready');
+  assert.equal(context.acceptance.record.head, head);
+  const assessment = {scope: 'aligned', device: 'not-required', requirements: [
+    {id: 'R1', status: 'covered', reason: 'The current fixture preserves history.'}], gaps: [], architecture: [], related: []};
+  success(f.run('report', {REVIEW_CONTEXT_JSON: prepared.outputs.context, REVIEW_JSON: JSON.stringify({...result, findings: [], assessment})}));
+  const reviewed = f.read().comments, writes = f.writes().length;
+  const receipt = latestReceipt(reviewed, 98765);
+  assert.equal(receipt.runId, '1234');
+  assert.equal(receipt.quality.acceptance.status, 'ready');
+  assert.equal(receipt.quality.acceptance.scope_digest, record.scope.digest);
+  assert.equal(reviewed.filter(c => c.user.type === 'Bot').length, 1);
+  writeFileSync(join(f.dir, 'event.json'), JSON.stringify(event));
+  const later = f.run('intake', {GITHUB_RUN_ID: '6789'}); success(later);
+  assert.equal(later.outputs.accepted, 'false');
+  assert.equal(f.writes().length, writes);
+  assert.deepEqual(f.read().comments, reviewed);
+});
+
+test('only an authenticated previous-head record defers a first-attempt automatic synchronize', t => {
+  for (const state of ['missing', 'current', 'malformed', 'untrusted-author', 'untrusted-editor']) {
+    const {f} = pushAcceptance(t, {state}); const r = f.run('intake'); success(r);
+    assert.equal(r.outputs.accepted, 'true', state);
+  }
+  for (const action of ['opened', 'ready_for_review']) {
+    const {f} = pushAcceptance(t, {action}); const r = f.run('intake'); success(r);
+    assert.equal(r.outputs.accepted, 'true', action);
+  }
+  const {f, actor} = pushAcceptance(t);
+  const retry = f.run('intake', {GITHUB_RUN_ATTEMPT: '2'}); success(retry);
+  assert.equal(retry.outputs.accepted, 'true');
+  const command = {id: 41, user: actor, body: '/dotlink review', issue_url: 'https://api.github.com/repos/YusukeIt0/dot-link/issues/12'};
+  f.update({command});
+  writeFileSync(join(f.dir, 'event.json'), JSON.stringify({action: 'created', issue, sender: actor, comment: command}));
+  const explicit = f.run('intake', {GITHUB_EVENT_NAME: 'issue_comment'}); success(explicit);
+  assert.equal(explicit.outputs.accepted, 'true');
+});
+
 test('Dependabot PR events start review automatically; other bot events and bot comments do not', t => {
   const bot = {...policy.dependencyBots[0], type: 'Bot'};
   const owner = {...policy.trustedMaintainers[0], type: 'User'};
