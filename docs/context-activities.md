@@ -230,8 +230,10 @@ An unavailable device can still have a confirmed assignment. Its current
 reading is unknown. If several match, identify which one the owner means.
 For an available device, use its current `device_ref` with
 `get_switchbot_context` to retrieve measurements only from the selected
-device. Include the assignment and observation receipts that informed the
-answer. A sensor reading cannot establish who is in the room.
+device. When the owner asks in official chat, answer there unless they
+explicitly request delivery elsewhere. For guarded delivery, include the
+assignment and observation receipts that informed the response. A sensor
+reading cannot establish who is in the room.
 
 For a clear ongoing assignment, correction or forget request in the current
 authenticated typed or spoken turn, use `propose_home_designation` with the

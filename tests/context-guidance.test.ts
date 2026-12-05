@@ -102,6 +102,19 @@ test('MCP exposes registered decision factors and rejects an unwrapped or unclas
   assert.equal((await f.call(unwrapped.name)).error.data.reason, 'unknown_tool');
 });
 
+test('both Home readers scope their receipt instructions to guarded delivery in the public catalog', async () => {
+  const f = fixture(() => assert.fail('catalog lookup must not read a device'));
+  const catalog: CatalogTool[] = (await f.invoke('tools/list')).result.tools;
+  for (const name of ['get_saved_home_devices', 'get_switchbot_context']) {
+    const tool = catalog.find(entry => entry.name === name);
+    assert.ok(tool, name);
+    const [readerAdvice] = tool.description.split(conversationGuidance.presentation);
+    const receipts = readerAdvice.split('. ').filter(sentence => sentence.includes('response_context'));
+    assert.ok(receipts.length, name);
+    for (const sentence of receipts) assert.match(sentence, /for guarded delivery/i, name);
+  }
+});
+
 test('all registered factors preserve selected evidence and deliver the shared conversation policy', async () => {
   for (const status of ['available', 'partial', 'empty', 'unavailable']) {
     const reads: {route: string; args: unknown; value: ReturnType<typeof sample>}[] = [];
