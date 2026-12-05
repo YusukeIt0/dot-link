@@ -594,3 +594,114 @@ test('only the current owner sees a requested fallback and one choice completes 
     assert.equal((await f.current()).entries.length,action==='approve'?1:0);
   }
 });
+
+
+async function askAboutFutureEntrance(f:Awaited<ReturnType<typeof fixture>>,reply:string,token=f.owner) {
+  const question=await f.question('今日は南口から行くよ'), offer='次も南口で集合する？';
+  const proposal=await f.tool('propose_place_association',{utterance_id:question,label:'展示会の集合口',description:'南口',target,
+    intent:{kind:'offer',text:offer}});
+  assert.ok(proposal.proposal);
+  await f.whileAvailable(()=>f.tool('reply_to_g2',{utterance_id:question,text:offer}));
+  const answer=randomUUID();
+  assert.equal((await f.phone('/api/utterances',{id:answer,text:reply,reply_to:question},token)).code,200);
+  return {proposal:proposal.proposal,utterance_id:answer,reply};
+}
+const northEntrance={target:{...target,latitude:17},target_words:'北口',instruction_words:'次から'};
+
+test('the owner can decline the offered place and designate another for the same purpose in that reply',async t=>{
+  for(const route of ['redirect','decline then resolve','decline then propose'] as const) await t.test(route,async t=>{
+    const f=await fixture(t),answer=await askAboutFutureEntrance(f,'いいえ、次から北口にして');
+    const resolve=(choice:string,extra:object={})=>f.tool('resolve_place_reply',{...answer,choice,...extra});
+    if(route!=='redirect'){
+      assert.equal((await resolve('decline')).status,'conversation_only');
+      assert.deepEqual((await f.current()).entries,[]);
+      assert.equal((await resolve('accept')).status,'conversation_only');
+    }
+    assert.equal((await resolve('redirect',{replacement:{...northEntrance,instruction_words:'毎週'}})).status,'conversation_only');
+    assert.ok((await resolve('redirect',{replacement:{...northEntrance,target:{kind:'place',place_ref:randomUUID()}}})).data?.reason);
+    assert.ok((await resolve('redirect',{replacement:{...northEntrance,target}})).data?.reason);
+    const commit=()=>route==='decline then propose'
+      ?f.tool('propose_place_association',{utterance_id:answer.utterance_id,target:northEntrance.target,
+        intent:{kind:'instruction',text:answer.reply,target_words:'北口',instruction_words:'次から'}})
+      :resolve('redirect',{replacement:northEntrance});
+    const pair=await Promise.all([commit(),commit()]);
+    assert(pair.every(result=>result.status==='saved'),JSON.stringify(pair));
+    assert.equal((await commit()).status,'saved');
+    const replay=await f.tool('propose_place_association',{utterance_id:answer.utterance_id,label:'展示会の集合口',
+      description:'北口',target:northEntrance.target,intent:{kind:'instruction',text:answer.reply,target_words:'北口',instruction_words:'次から'}});
+    assert(replay.status==='saved' || replay.data?.reason==='designation_changed');
+    const lookup=(await f.tool('get_saved_places',{query:'展示会の集合口'})).matches;
+    assert.equal(lookup.length,1);
+    assert.equal(lookup[0].grounds.length,1);
+    assert.equal(lookup[0].grounds[0].description,'北口');
+    assert.deepEqual(lookup[0].grounds[0].requested_point,{latitude:17,longitude:20});
+    assert.equal((await f.phone('/api/updates')).value.placeApproval,undefined);
+  });
+});
+
+test('a refusal, one-time choice, another owner, and a retired offer never confer a different ongoing place',async t=>{
+  for(const scenario of ['refused','today','other owner','outdated'] as const) await t.test(scenario,async t=>{
+    const f=await fixture(t),text=scenario==='refused'?'いいえ':scenario==='today'?'いや今日は北口':'いいえ、次から北口にして';
+    const answer=await askAboutFutureEntrance(f,text,scenario==='other owner'?f.other:f.owner);
+    await f.tool('resolve_place_reply',{...answer,choice:'decline'});
+    if(scenario==='outdated') await f.question('別の展示について教えて');
+    const result=await f.tool('resolve_place_reply',{...answer,choice:'redirect',replacement:northEntrance});
+    assert.equal(result.status,'conversation_only');
+    if(scenario==='today') {
+      const oneOff=await f.tool('resolve_place_reply',{...answer,choice:'redirect',replacement:{...northEntrance,instruction_words:'今日は'}});
+      assert.equal(oneOff.status,'conversation_only');
+    }
+    assert.deepEqual((await f.current()).entries,[]);
+    assert.equal((await f.phone('/api/updates')).value.placeApproval,undefined);
+  });
+});
+
+test('a corrected retry after a rejected or ungrounded standalone call can save exactly once',async t=>{
+  const f=await fixture(t),text='展示会の集合口は次から北口にして',id=await f.question(text);
+  const valid={utterance_id:id,label:'展示会の集合口',description:'北口',target:northEntrance.target,intent:{kind:'instruction',text}};
+  assert.ok((await f.tool('propose_place_association',{...valid,intent:{...valid.intent,operation:'correct',designation_ref:randomUUID()}})).data?.reason);
+  assert.equal((await f.tool('propose_place_association',{...valid,description:'西口'})).status,'conversation_only');
+  const results=await Promise.all([f.tool('propose_place_association',valid),f.tool('propose_place_association',valid)]);
+  assert(results.every(r=>r.status==='saved'));
+  assert.equal((await f.current()).entries.length,1);
+});
+
+test('assent cannot be reused, but a separate explicit forget instruction in the same reply can be completed',async t=>{
+  const f=await fixture(t),prior='旧案内所';
+  await f.propose(await f.question('Remember a different meeting point.'),12,prior);
+  await f.confirm('save');
+  const text='はい。あと、旧案内所を忘れて';
+  const answer=await askAboutFutureEntrance(f,text);
+  const saved=await f.tool('resolve_place_reply',{...answer,choice:'accept'});
+  assert.equal(saved.status,'saved');
+  const old=(await f.tool('get_saved_places',{query:prior})).matches[0].grounds[0];
+  const instruction={kind:'instruction',text,operation:'forget',purpose_words:prior,designation_ref:old.designation_ref};
+  const forget=(extra:object)=>f.tool('propose_place_association',{utterance_id:answer.utterance_id,intent:{...instruction,...extra}});
+  assert.equal((await forget({})).status,'conversation_only');
+  assert.equal((await forget({instruction_words:'忘れて'})).status,'forgotten');
+  assert.equal((await f.tool('get_saved_places',{query:prior})).matches.length,0);
+  assert.equal((await f.tool('get_saved_places',{query:'展示会の集合口'})).matches.length,1);
+});
+
+test('withdrawing the original source also withdraws the authority to redirect its offer',async t=>{
+  const f=await fixture(t);
+  await f.propose(await f.question('Remember the source of this temporary suggestion.'));
+  await f.confirm('save');
+  const original=(await f.current()).entries[0];
+  const place=(await f.tool('get_saved_places',{query:label})).matches[0];
+  const origin=await f.question('今日は南口から行くよ'),offer='次もここにする？';
+  const suggestion=await f.tool('propose_place_association',{utterance_id:origin,label:'集合口',description:'南口',
+    target:{kind:'place',place_ref:place.place_ref},intent:{kind:'offer',text:offer}});
+  await f.whileAvailable(()=>f.tool('reply_to_g2',{utterance_id:origin,text:offer}));
+  const text='いいえ、次から北口にして',id=randomUUID();
+  assert.equal((await f.phone('/api/utterances',{id,text,reply_to:origin})).code,200);
+  const answer={proposal:suggestion.proposal,utterance_id:id,reply:text};
+  await f.tool('resolve_place_reply',{...answer,choice:'decline'});
+  const samePoint=await f.tool('resolve_place_reply',{...answer,choice:'redirect',replacement:{...northEntrance,target}});
+  assert.notEqual(samePoint.status,'saved');
+  assert.equal((await f.current()).entries.length,1);
+  await f.forget(original);
+  const redirected=await f.tool('resolve_place_reply',{...answer,choice:'redirect',replacement:northEntrance});
+  assert.notEqual(redirected.status,'saved');
+  assert.deepEqual((await f.current()).entries,[]);
+});

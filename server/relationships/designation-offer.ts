@@ -24,3 +24,29 @@ export function composeDesignationOffer(question:string,answerText?:string) {
   const text=answerText+'\n'+question;
   if(text.length<=8000) return text;
 }
+
+// Common one-time excerpts that can be checked without interpreting a sentence.
+const oneTimeExcerpts=new Set([
+  "aujourd'hui","juste aujourd'hui","uniquement aujourd'hui","seulement aujourd'hui","cette fois seulement",
+  'heute','nur heute','nur dieses mal','hoy','solo hoy','sólo hoy','solo esta vez',
+  'oggi','solo oggi','solo questa volta','오늘','오늘은','오늘만','이번만','이번 한 번만',
+  '今天','只在今天','仅限今天','僅限今天','只限今天','就这一次','就這一次','仅限这次','僅限這次',
+]);
+
+/** Dot interprets the requested change. Require separate verbatim grounds for
+ * the new target and the instruction, so an assent cannot stand in for both. */
+export function hasDesignationRedirectEvidence(answer:string,targetWords:string,instructionWords:string) {
+  if(!targetWords.trim() || !instructionWords.trim() ||
+      targetWords.includes(instructionWords) || instructionWords.includes(targetWords)) return false;
+  // A quoted one-time qualifier alone cannot evidence an ongoing instruction.
+  // Dot interprets the full utterance and can cite a separate explicit ongoing clause.
+  const qualifier=instructionWords.normalize('NFKC').trim().replace(/^[\s\p{P}]+|[\s\p{P}]+$/gu,'')
+    .toLowerCase().replace(/’/gu,"'").replace(/\s+/gu,' ');
+  const japanese=/^(?:今日|今回|本日|今夜|今晩|今朝|今|この一回)(?:だけ|のみ|限り|のところ)?は?$/u;
+  const english=/^(?:(?:just|only) )?(?:for )?(?:today|tonight|this (?:time|once|morning|afternoon|evening)|once)(?: only)?$/u;
+  if(japanese.test(qualifier) || english.test(qualifier) || oneTimeExcerpts.has(qualifier)) return false;
+  const targetAt=answer.indexOf(targetWords),instructionAt=answer.indexOf(instructionWords);
+  if(targetAt<0 || instructionAt<0) return false;
+  return answer.indexOf(targetWords,instructionAt+instructionWords.length)>=0 ||
+    answer.indexOf(instructionWords,targetAt+targetWords.length)>=0;
+}
