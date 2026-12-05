@@ -55,7 +55,7 @@ const readOnly={readOnlyHint:true,destructiveHint:false,idempotentHint:true,open
 
 export const savedHomeDevicesTool=decisionFactorTool({
   name:'get_saved_home_devices',
-  description:'Find the paired owner’s confirmed Home device assignments by room or purpose. Include the current utterance_id when available. Distinguish separate matches and device names when confirmed from names reported now. Use get_switchbot_context with the selected fresh device_ref to read its sensor and include the returned response_context when replying. A room assignment is not evidence of anyone’s current location. If the device is missing or the meter has been moved without a reported correction, the current conditions at that place are unknown. An assignment grants no authority to operate the device.',
+  description:'Find the paired owner’s confirmed Home device assignments by room or purpose. Include the current utterance_id when available. Distinguish separate matches and device names when confirmed from names reported now. Use get_switchbot_context with the selected fresh device_ref to read its sensor. For guarded delivery, include the response_context from the assignment and any sensor reading that informed the response. A room assignment is not evidence of anyone’s current location. If the device is missing or the meter has been moved without a reported correction, the current conditions at that place are unknown. An assignment grants no authority to operate the device.',
   inputSchema:{type:'object',properties:{query:string,utterance_id:reference},required:['query'],additionalProperties:false},
   annotations:readOnly,
 });
