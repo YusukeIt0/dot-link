@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes"?><!-- sparkle-sign-warning:
 IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
---><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Dot Link for Mac</title><item><title>Dot Link 0.5.19</title><sparkle:version>143</sparkle:version><sparkle:shortVersionString>0.5.19</sparkle:shortVersionString><sparkle:minimumSystemVersion>13.5</sparkle:minimumSystemVersion><description sparkle:format="plain-text">Fixed an issue that could cause Dot Link to miss a short reply when you started speaking as soon as recording began.
-</description><enclosure url="https://github.com/YusukeIt0/dot-link-app/releases/download/mac-v0.5.19-143/Dot-Link-0.5.19-143-arm64.zip" sparkle:installationType="application" sparkle:edSignature="qA5J+Z0DHgJT1zVexqo0hmMOxkSLqjiQVR19QSPzBLDDvb1dJ2HwwnKbmXWd5MNC6pIB/hSirrQbOxYve+cRAw==" length="70121019" type="application/octet-stream"></enclosure></item></channel></rss><!-- sparkle-signatures:
-edSignature: 3Og58FW6fq69trM8jddjBeDH6IcywmIPHzoopB1uW13n9C4nsz04xsTmiVC79GBs4fYTzcxjBQFssv2s5pf1CA==
-length: 1150
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Dot Link for Mac</title><item><title>Dot Link 0.6.0</title><sparkle:version>146</sparkle:version><sparkle:shortVersionString>0.6.0</sparkle:shortVersionString><sparkle:minimumSystemVersion>13.5</sparkle:minimumSystemVersion><description sparkle:format="plain-text">- Tell Dot which entrance or Home device to use next time. Change or forget your choice in the paired conversation.
+- Ask what was forecast for a meeting place when you made a plan, or ask for today's forecast at a previously recorded location. Dot uses the history and sources you share.
+- With Even 0.5.3, you can delete an individual conversation from your Mac. Forgetting a place or device keeps earlier replies available in your history.
+</description><enclosure url="https://github.com/YusukeIt0/dot-link-app/releases/download/mac-v0.6.0-146/Dot-Link-0.6.0-146-arm64.zip" sparkle:installationType="application" sparkle:edSignature="es6zWLa+9gA+wGNpJwjLgLq12oqe8LEMmE+3Hw26WNJFPKxwGOcRQSh89bqzUhlwgFHtqmRNEqb5iZT58RNUAw==" length="70242026" type="application/octet-stream"></enclosure></item></channel></rss><!-- sparkle-signatures:
+edSignature: qGoL/UYB4UfVDyGZEbe9HkyDgAL4SUuS7nXEpGbTZK0wsCHc5PrLz+lz1iCWdDrtJOpYx2n1aG61B5AmDzwyCw==
+length: 1472
 -->
