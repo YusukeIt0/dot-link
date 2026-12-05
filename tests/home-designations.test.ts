@@ -429,3 +429,24 @@ test('a shared target names exactly one current device or confirmed room across 
   assert.equal(retain(renamed,ownerRoom,second,'Study').status,'retained_in_this_conversation');
   assert.deepEqual(f.commands,[]);
 });
+
+
+test('a recorded current request outlives its owner turn only while the original device reference stays valid',async t=>{
+  const f=await fixture(t,true);
+  await f.chat.propose({...f.utter('Remember the blind in the study.'),...f.save(0,'Study'),intent:'explicit_instruction'});
+  const turn=f.utter('Open the study blind now.');
+  f.advance(120_000);
+  const device_ref=(await f.lookup('Study')).matches[0].device!.device_ref;
+  const intent={kind:'current_request',utterance_id:turn.utterance_id,owner_text:turn.instruction_text};
+  const args={device_ref,command:'turnOn',operation_intent:intent};
+  const operate=(request:unknown)=>f.source.operate(request,f.chat.operationGuard.bind(f.chat));
+  const original=await operate(args);
+  f.advance(190_000);
+  const lists=f.sample().lists;
+  assert.deepEqual(await operate(args),original);
+  assert.equal(f.sample().lists,lists);
+  await assert.rejects(operate({...args,operation_intent:{...intent,owner_text:'Different words.'}}),{reason:'switchbot_operation_conflict'});
+  f.advance(120_000);
+  await assert.rejects(operate(args),{reason:'switchbot_reference_expired'});
+  assert.deepEqual(f.commands,['fixture-north turnOn']);
+});

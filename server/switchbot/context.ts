@@ -413,6 +413,22 @@ export class SwitchBotContext {
     const {device_ref, command, parameter,operation_intent} = p.data;
     const lease = this.lease();
     const read = this.deviceRef(device_ref, lease);
+    // A repeat of the complete original request only reads its outcome. Keep
+    // the source lease and designation current, even if the original is pending.
+    const intentId = operation_intent && createHash('sha256').update(JSON.stringify(operation_intent)).digest('base64url');
+    if (read.attempt) {
+      if (read.attempt.command !== command || read.attempt.parameter !== parameter || read.attempt.intent !== intentId) {
+        throw new ToolRejection('switchbot_operation_conflict', 'This reference already identifies a different operation.');
+      }
+      if (operation_intent && !authority) throw new ToolRejection('switchbot_operation_intent_unavailable','Home operation evidence is unavailable.');
+      try {
+        return await read.attempt.result;
+      } finally {
+        await this.client(lease);
+        this.check(lease);
+        this.deviceRef(device_ref, lease);
+      }
+    }
     const retained = operation_intent && 'instruction_ref' in operation_intent ? operation_intent.instruction_ref : undefined;
     const scope = operation_intent && read.designationVersion ? this.operationScope(device_ref,command,parameter) : undefined;
     const acceptIntent = operation_intent && authority ? authority(lease.owner,operation_intent,scope) : undefined;
@@ -421,16 +437,6 @@ export class SwitchBotContext {
         throw new ToolRejection('switchbot_operation_intent_unavailable','This Home operation needs a current applicable owner request or standing instruction.');
     };
     checkIntent();
-    const intentId = operation_intent && JSON.stringify([operation_intent.kind,operation_intent.utterance_id,retained]);
-    if (read.attempt) {
-      if (read.attempt.command !== command || read.attempt.parameter !== parameter || read.attempt.intent !== intentId) {
-        throw new ToolRejection('switchbot_operation_conflict', 'This reference already identifies a different operation.');
-      }
-      await this.client(lease);
-      this.check(lease);
-      this.deviceRef(device_ref, lease); checkIntent();
-      return read.attempt.result;
-    }
     if (!read.device.operations.some(item => item.command === command)) {
       throw new ToolRejection('switchbot_unsupported', messages.SWITCHBOT_UNSUPPORTED);
     }
