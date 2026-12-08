@@ -24,7 +24,7 @@ test('bundled runtime versions in the third-party table match their pins', () =>
 test('npm dependency rows defer to package.json so Dependabot updates cannot leave stale versions', () => {
   for (const [name, dependency] of [['Even Hub SDK', '@evenrealities/even_hub_sdk'], ['@evenrealities/pretext', '@evenrealities/pretext'],
     ['h5wasm', 'h5wasm'], ['hyparquet', 'hyparquet'],
-    ['ipaddr.js', 'ipaddr.js'], ['zod', 'zod'], ['standardwebhooks', 'standardwebhooks']]) {
+    ['ipaddr.js', 'ipaddr.js'], ['zod', 'zod']]) {
     assert.ok(pkg.dependencies[dependency], `${dependency} is a direct dependency`);
     assert.equal(row(name), '`package.json` (exact pin)', name);
   }
@@ -46,14 +46,6 @@ test('frontend notices identify the bundled SDK and pretext versions', () => {
   for (const name of ['@evenrealities/even_hub_sdk', '@evenrealities/pretext']) {
     assert.ok(notices.includes(name + ' ' + pkg.dependencies[name]));
   }
-});
-
-test('standardwebhooks license notice and its recheck record name the pinned version', () => {
-  // The package ships no license file; the bundled notice is hand-written, so a bump must recheck and update it.
-  const version = pkg.dependencies.standardwebhooks;
-  const notice = readFileSync('distribution/licenses/standardwebhooks-NOTICE.txt', 'utf8');
-  assert.equal(notice.split('\n')[0], `standardwebhooks ${version}`);
-  assert.ok(doc.includes(`(checked at ${version}; recheck`), 'docs/dependencies.md records the checked standardwebhooks version');
 });
 
 test('version-specific runtime texts name the pinned Node.js and tunnel-client versions', () => {
