@@ -101,6 +101,11 @@ node scripts/build-mac-app.mjs
 Output: `.runtime/mac-app/Dot Link.app`. Runtime downloads and Sparkle are pinned by version and SHA-256. No speech model, account credential, pairing, or conversation data is included. The speech model downloads during initial setup.
 
 On clean merged `main`, use `npm run build:release` in place of `npm run build`.
+A Beta previews the next Mac version. When `CFBundleShortVersionString` in
+`native/DotLinkSetup/Info.plist` is already in the signed feed
+(`updates/mac/appcast.xml`), the Beta shows the next patch (0.6.0 released:
+0.6.1 Beta). A version raised ahead of release is shown as is. `CFBundleVersion`
+is unchanged, so the following formal release still updates a Beta.
 The native Beta label follows that validated build channel. Rebuild after any
 source change; stale or dirty web artifacts are rejected. Both app packagers
 reject fictional-history test controls and fixture assets.
@@ -250,7 +255,7 @@ The release helper refuses an app that is not Developer ID signed for the config
 npm run package:beta
 ```
 
-Work-branch validation builds show `Beta` beside the numeric app version. Use `npm run build` and `node scripts/package-beta.mjs` for those builds; the packager requires clean matching source and records its commit. Keep package ID and pairing identity stable, and increment the numeric version when a new upload requires it.
+Work-branch validation builds show `Beta` beside the upcoming app version. The upcoming version is the next patch when the `package.json` version already has a heading in `docs/even-release-notes.md` (0.5.3 released: 0.5.4 Beta), and the source version otherwise. Only the displayed label changes. The numeric package version Even Hub receives is the `app.json` version. Use `npm run build` and `node scripts/package-beta.mjs` for those builds; the packager requires clean matching source and records its commit. Keep package ID and pairing identity stable, and increment the numeric version when a new upload requires it.
 
 Complete the [required documentation check](#required-documentation-check-for-every-change-and-distribution) before distributing either build type. Package code merged into main with `npm run package:release` (which runs `build:release` and the shared asset/secret/SDK checks), without the Beta marker and without opt-in diagnostics. The version update must also be merged before packaging the main release. Private storage in Even Hub before review does not make a main release a Beta. Upload authorization does not authorize review submission or publication.
 
