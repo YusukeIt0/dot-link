@@ -47,3 +47,11 @@ test('frontend notices identify the bundled SDK and pretext versions', () => {
     assert.ok(notices.includes(name + ' ' + pkg.dependencies[name]));
   }
 });
+
+test('standardwebhooks license notice and its recheck record name the pinned version', () => {
+  // The package ships no license file; the bundled notice is hand-written, so a bump must recheck and update it.
+  const version = pkg.dependencies.standardwebhooks;
+  const notice = readFileSync('distribution/licenses/standardwebhooks-NOTICE.txt', 'utf8');
+  assert.equal(notice.split('\n')[0], `standardwebhooks ${version}`);
+  assert.ok(doc.includes(`(checked at ${version}; recheck`), 'docs/dependencies.md records the checked standardwebhooks version');
+});
