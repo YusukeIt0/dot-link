@@ -21,8 +21,21 @@ export function upcomingVersion(version, released = []) {
   const [major, minor, patch] = numeric(version);
   return `${major}.${minor}.${patch + 1}`;
 }
-/** Released Even versions are the headings of docs/even-release-notes.md. */
-export const evenReleasedVersions = notes => [...notes.matchAll(/^## (\d+\.\d+\.\d+)[ \t]*$/gm)].map(match => match[1]);
+/**
+ * Released Even version: package.json where this branch left main. Release notes
+ * cannot tell, because a raised version gets its heading before it is released.
+ * Without Git history (a source archive) nothing is known and the version shows as is.
+ */
+export function evenReleasedVersions() {
+  const options = {encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore']};
+  for (const main of ['origin/main', 'main']) {
+    try {
+      const base = execFileSync('git', ['merge-base', 'HEAD', main], options).trim();
+      return [JSON.parse(execFileSync('git', ['show', `${base}:package.json`], options)).version];
+    } catch { /* try the next reference */ }
+  }
+  return [];
+}
 /** Released Mac versions are the items of the signed update feed, updates/mac/appcast.xml. */
 export const macReleasedVersions = feed => [...feed.matchAll(/<sparkle:shortVersionString>(\d+\.\d+\.\d+)<\/sparkle:shortVersionString>/g)].map(match => match[1]);
 

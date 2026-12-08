@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { evenBuild, evenReleasedVersions, sourceIdentity } from './scripts/lib/even-build.mjs';
 
 const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
-const released = evenReleasedVersions(readFileSync(new URL('./docs/even-release-notes.md', import.meta.url), 'utf8'));
+const released = evenReleasedVersions();
 
 // Development and ordinary builds stay visibly Beta. Release mode is explicit.
 export default defineConfig(({mode}) => {

@@ -12,7 +12,7 @@ const minimumOSResult=spawnSync('/usr/bin/plutil',['-extract','LSMinimumSystemVe
 const minimumOS=minimumOSResult.stdout.trim();
 if(minimumOSResult.status!==0||!/^\d+\.\d+(?:\.\d+)?$/.test(minimumOS))throw new Error('Invalid minimum macOS version');
 if(source.branch==='main')assertReleaseBuild(build,sourceVersion,source);
-else assertBetaBuild(build,sourceVersion,source,evenReleasedVersions(await readFile(join(root,'docs/even-release-notes.md'),'utf8')));
+else assertBetaBuild(build,sourceVersion,source,evenReleasedVersions());
 const run=(cmd,args)=>{const r=spawnSync(cmd,args,{stdio:'inherit'});if(r.status!==0)throw new Error('Build step failed: '+cmd);};
 run(process.execPath,['scripts/localization.mjs']);
 run(process.execPath,['scripts/prepare-sparkle.mjs']);
