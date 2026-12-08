@@ -1,7 +1,7 @@
 import { cp, mkdir, readFile, writeFile, rm, readdir, lstat } from 'node:fs/promises';
 import { resolve, join, dirname, relative } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { assertBetaBuild, assertReleaseBuild, sourceIdentity } from './lib/even-build.mjs';
+import { assertBetaBuild, assertReleaseBuild, evenReleasedVersions, macReleasedVersions, sourceIdentity, upcomingVersion } from './lib/even-build.mjs';
 import { assertProductionHistoryAsset } from './lib/production-history.mjs';
 import { codesignSteps, developerIDProblems, developerTeam, findMachO, forbiddenEntitlements, signedExecutables, signingMode } from './lib/mac-signing.mjs';
 const root=resolve('.'), output=resolve(process.argv[2] ?? '.runtime/mac-app/Dot Link.app'), contents=join(output,'Contents'), payload=join(contents,'Resources/payload');
@@ -11,7 +11,8 @@ const sourceVersion=JSON.parse(await readFile(join(root,'package.json'),'utf8'))
 const minimumOSResult=spawnSync('/usr/bin/plutil',['-extract','LSMinimumSystemVersion','raw','-o','-','native/DotLinkSetup/Info.plist'],{encoding:'utf8'});
 const minimumOS=minimumOSResult.stdout.trim();
 if(minimumOSResult.status!==0||!/^\d+\.\d+(?:\.\d+)?$/.test(minimumOS))throw new Error('Invalid minimum macOS version');
-(source.branch==='main'?assertReleaseBuild:assertBetaBuild)(build,sourceVersion,source);
+if(source.branch==='main')assertReleaseBuild(build,sourceVersion,source);
+else assertBetaBuild(build,sourceVersion,source,evenReleasedVersions());
 const run=(cmd,args)=>{const r=spawnSync(cmd,args,{stdio:'inherit'});if(r.status!==0)throw new Error('Build step failed: '+cmd);};
 run(process.execPath,['scripts/localization.mjs']);
 run(process.execPath,['scripts/prepare-sparkle.mjs']);
@@ -70,6 +71,11 @@ await cp(join(sdk,'LICENSE'),join(contents,'Resources/licenses/Sparkle.txt'));
 const info=join(contents,'Info.plist');
 await cp('native/DotLinkSetup/Info.plist',info);
 run('/usr/libexec/PlistBuddy',['-c',`Set :DotLinkBeta ${build.channel==='beta'?'true':'false'}`,info]);
+// A Beta previews the next Mac version; CFBundleVersion stays, so the following formal release still updates it.
+if(build.channel==='beta'){
+ const current=spawnSync('/usr/bin/plutil',['-extract','CFBundleShortVersionString','raw','-o','-',info],{encoding:'utf8'}).stdout.trim();
+ run('/usr/libexec/PlistBuddy',['-c',`Set :CFBundleShortVersionString ${upcomingVersion(current,macReleasedVersions(await readFile(join(root,'updates/mac/appcast.xml'),'utf8')))}`,info]);
+}
 for(const [key,type,value] of [
  ['SUFeedURL','string',`https://raw.githubusercontent.com/${update.repository}/${update.branch}/${update.feedPath}`],
  ['SUPublicEDKey','string',update.publicKey],['SURequireSignedFeed','bool','YES'],['SUVerifyUpdateBeforeExtraction','bool','YES'],
