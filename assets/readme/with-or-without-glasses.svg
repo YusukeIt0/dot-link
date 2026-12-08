@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 300" width="960" height="300" role="img" aria-label="Your iPhone, with Dot Link running in the Even app, shares location-based context, and your Mac shares recent places, health, home and notifications with the same Dot. When you wear Even G2, replies appear on the glasses. When the glasses are in their case, replies continue in your Dot chat in ChatGPT.">
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="#aebdaf"/></marker>
+  </defs>
+  <rect width="960" height="300" rx="16" fill="#141817"/>
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+    <rect x="300" y="16" width="360" height="28" rx="14" fill="#1f2b23" stroke="#344637"/>
+    <circle cx="322" cy="30" r="5" fill="#9de591"/>
+    <text x="490" y="35" font-size="13.5" fill="#d1edc8" text-anchor="middle">Same Dot, whether you wear G2 or not</text>
+
+    <g fill="#1b221d" stroke="#344637" stroke-width="1.5">
+      <rect x="16" y="64" width="270" height="76" rx="12"/>
+      <rect x="16" y="156" width="270" height="76" rx="12"/>
+      <rect x="674" y="64" width="270" height="76" rx="12"/>
+      <rect x="674" y="156" width="270" height="76" rx="12"/>
+    </g>
+    <rect x="386" y="92" width="188" height="112" rx="12" fill="#1f2b23" stroke="#9de591" stroke-width="2"/>
+
+    <g fill="none" stroke="#ebeee9" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="36" y="78" width="22" height="36" rx="5"/><path d="M44 109h6"/>
+      <rect x="32" y="176" width="34" height="22" rx="3"/><path d="M26 203h46l-4 4h-38z"/>
+      <circle cx="700" cy="100" r="10"/><circle cx="726" cy="100" r="10"/><path d="M710 98q3-4 6 0M690 97l-8-5M736 97l8-5"/>
+      <path d="M696 180h30a6 6 0 0 1 6 6v14a6 6 0 0 1-6 6h-16l-9 7v-7h-5a6 6 0 0 1-6-6v-14a6 6 0 0 1 6-6z"/>
+    </g>
+    <g transform="translate(456 104) scale(.19)"><path d="M 173.5 49.2 A 91 91 0 1 0 215.9 151.6" fill="none" stroke="#d1edc8" stroke-width="20" stroke-linecap="round"/><circle cx="128" cy="128" r="31" fill="#d1edc8"/></g>
+
+    <g font-size="16" font-weight="600" fill="#ebeee9">
+      <text x="84" y="92">iPhone</text>
+      <text x="84" y="184">Your Mac</text>
+      <text x="480" y="174" text-anchor="middle">Your Dot</text>
+      <text x="756" y="92">Wearing G2</text>
+      <text x="756" y="184">Glasses in their case</text>
+    </g>
+    <g font-size="13" fill="#aebdaf">
+      <text x="84" y="111">Location, nearby places, routes</text>
+      <text x="84" y="128">while Dot Link runs in the Even app</text>
+      <text x="84" y="203">Recent places, health, home</text>
+      <text x="84" y="220">and Mac notifications</text>
+      <text x="480" y="193" text-anchor="middle" fill="#9de591">Same context, same chat</text>
+      <text x="756" y="111">Replies and messages</text>
+      <text x="756" y="128">on the glasses</text>
+      <text x="756" y="203">Replies continue in your</text>
+      <text x="756" y="220">Dot chat in ChatGPT</text>
+    </g>
+
+    <g stroke="#aebdaf" stroke-width="2" fill="none" marker-end="url(#ah)">
+      <path d="M292 102C340 102 340 132 380 132"/>
+      <path d="M292 194C340 194 340 164 380 164"/>
+      <path d="M580 132C620 132 620 102 668 102"/>
+      <path d="M580 164C620 164 620 194 668 194"/>
+    </g>
+
+    <text x="480" y="270" font-size="13" fill="#aebdaf" text-anchor="middle">Setup still needs Even G2 and the Even app on your iPhone. Pair once; the connection stays when you take the glasses off.</text>
+  </g>
+</svg>

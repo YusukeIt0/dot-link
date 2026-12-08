@@ -1,7 +1,7 @@
 # <img src="assets/brand/orbit/mac-1024.png" alt="" width="40" align="top"> Dot Link
 
 <p><strong>Your Dot, aware of the world around you.</strong></p>
-<p>Dot is smart, but it doesn't automatically know where you are or what's around you. Dot Link connects your existing ChatGPT Dot to Even G2, letting it understand more about your surroundings using the context you choose to share: your location, walking routes, terrain, recent places, and weather. Dot can reach out through your glasses when something matters, or stay quiet when it doesn't.</p>
+<p>Dot is smart, but it doesn't automatically know where you are or what's around you. Dot Link gives your existing ChatGPT Dot the real-world context you choose to share: your location, walking routes, terrain, recent places, and weather. Even G2 is how you talk with it, and the context keeps flowing when the glasses are in their case. Dot can reach out when something matters, on your glasses or in your Dot chat, or stay quiet when it doesn't.</p>
 <p align="center">
   <a href="https://yusukeit0.github.io/dot-link/"><img src="https://img.shields.io/badge/Website-2c3530?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZmZmIiBzdHJva2Utd2lkdGg9IjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCI%2BPGNpcmNsZSBjeD0iMTIiIGN5PSIxMiIgcj0iOSIvPjxwYXRoIGQ9Ik0zIDEyaDE4Ii8%2BPHBhdGggZD0iTTEyIDNhMTQgMTQgMCAwIDEgMCAxOGExNCAxNCAwIDAgMSAwLTE4eiIvPjwvc3ZnPg%3D%3D" alt="Website"></a>
   <a href="#quickstart"><img src="https://img.shields.io/badge/Quickstart-2c3530?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZmZmIiBzdHJva2Utd2lkdGg9IjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCI%2BPHBhdGggZD0iTTUgN2w1IDUtNSA1Ii8%2BPHBhdGggZD0iTTEyIDE4aDciLz48L3N2Zz4%3D" alt="Quickstart"></a>
@@ -23,6 +23,19 @@
 <p align="center">
   <img src="assets/readme/how-it-works.svg" alt="Even G2 connects by Bluetooth to the iPhone companion, which reaches your Mac over Tailscale. The Mac relays to your Dot in ChatGPT through an OpenAI Secure MCP Tunnel, exchanging requests with the optional services you turn on: maps and routes, terrain, weather, external speech recognition, Polar health and SwitchBot. It can also read Mac notifications if you share them. No developer server is in the path." width="880">
 </p>
+
+## With or without your glasses
+
+Once paired, Dot Link provides real-world context to your existing ChatGPT Dot even when you are not wearing your G2. With the glasses in their case, replies can continue in your regular Dot chat. Dot Link must remain running within the Even app on your iPhone; if it is closed or terminated, new context updates will not be sent to Dot.
+
+<p align="center">
+  <img src="assets/readme/with-or-without-glasses.svg" alt="Your iPhone, with Dot Link running in the Even app, shares location-based context, and your Mac shares recent places, health, home and notifications with the same Dot. When you wear Even G2, replies appear on the glasses. When the glasses are in their case, replies continue in your Dot chat in ChatGPT." width="880">
+</p>
+
+- **From your iPhone:** your location, nearby places, walking routes and weather where you are. These update while Dot Link keeps running in the Even app.
+- **From your Mac:** recent places, Polar health, SwitchBot home readings and Mac notifications. These stay available while your Mac is awake and the relay is running.
+
+You still need Even G2, the Even app and pairing to set up Dot Link. Not wearing the glasses changes only where replies appear. See [Requirements](#requirements).
 
 ## Milestones
 
@@ -101,7 +114,7 @@ With Mac 0.5.0 and an Even companion that includes **Sharing settings → Histor
 - **Read or listen:** read replies on G2 or enable read-aloud through your iPhone.
 - **Speak, type or send photos:** transcribe speech with local Whisper or your own external speech-recognition service; type messages or attach photos from your iPhone camera or library. [Speech settings](docs/setup.md#speech) · [Photos](docs/setup.md#photos).
 - **Hear from Dot:** receive proactive messages without asking first. Dot decides what merits an interruption.
-- **Continue in chat:** with Mac 0.5.5 and Even 0.4.4, Dot checks your G2 when a reply is ready. If the glasses are in their case, it can continue in your existing Dot chat. [Delivery details](docs/setup.md#conversation-and-display).
+- **Continue in chat:** with Mac 0.5.5 and Even 0.4.4, Dot checks your G2 when a reply is ready. If the glasses are in their case, it can continue in your existing Dot chat. [With or without your glasses](#with-or-without-your-glasses) · [Delivery details](docs/setup.md#conversation-and-display).
 - **Share Mac notifications:** optionally let Dot use readable new notifications and decide what to announce. Sharing starts off. [Notification setup](docs/setup.md#mac-notifications).
 
 <a id="make-it-yours"></a>
@@ -176,7 +189,7 @@ Hold to speak on G2 and release to stop, or type a message in the iPhone compani
 
 For voice activation, enable **Talk with Hey XX** in **Operation settings** (off by default). Say “Hey dot”, wait for the recording prompt, then speak; a short silence ends recording. Repeat the cue for each turn. See [custom wake names and limitations](docs/wake-word.md).
 
-Keep Dot Link open on G2, the Mac awake, and both devices connected to Tailscale. See the [user guide](docs/setup.md) for display settings, sharing controls and troubleshooting.
+Keep Dot Link running in the Even app on your iPhone, the Mac awake, and both devices connected to Tailscale. See the [user guide](docs/setup.md) for display settings, sharing controls and troubleshooting.
 
 <a id="security-and-updates"></a>
 
