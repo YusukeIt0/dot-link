@@ -55,3 +55,11 @@ test('standardwebhooks license notice and its recheck record name the pinned ver
   assert.equal(notice.split('\n')[0], `standardwebhooks ${version}`);
   assert.ok(doc.includes(`(checked at ${version}; recheck`), 'docs/dependencies.md records the checked standardwebhooks version');
 });
+
+test('version-specific runtime texts name the pinned Node.js and tunnel-client versions', () => {
+  // Plain-text copies that the table test above does not cover; each pin change must update them too.
+  const development = readFileSync('docs/development.md', 'utf8');
+  assert.ok(development.includes(`and CI use ${manifest.node.version.replace(/^v/, '')}, pinned in`), 'docs/development.md names the pinned Node.js version');
+  const notices = readFileSync('distribution/licenses/tunnel-client-Go-NOTICES.txt', 'utf8');
+  assert.equal(notices.split('\n')[0], `OpenAI tunnel-client ${manifest.tunnel.version} (darwin/arm64)`, 'regenerate with python3 scripts/tunnel-go-notices.py');
+});
