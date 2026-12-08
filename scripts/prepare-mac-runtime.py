@@ -24,14 +24,16 @@ for archive, dest in [(node,cache/'node-source'),(whisper,cache/'whisper-source'
         for item in tf.getmembers():
             if item.name.startswith('/') or '..' in Path(item.name).parts: raise RuntimeError('Unexpected archive path')
     subprocess.run(['/usr/bin/tar','xf',str(archive),'-C',str(dest),'--strip-components=1'],check=True)
-tunnelDir=cache/'tunnel-source'; tunnelDir.mkdir(exist_ok=True)
+# Start from empty directories: files from an earlier pinned version (such as its
+# versioned license report) must not be bundled with the current one.
+tunnelDir=cache/'tunnel-source'; shutil.rmtree(tunnelDir,ignore_errors=True); tunnelDir.mkdir()
 with zipfile.ZipFile(tunnel) as z:
     if any(x.startswith('/') or '..' in Path(x).parts for x in z.namelist()): raise RuntimeError('Unexpected archive path')
     z.extractall(tunnelDir)
 source=cache/'whisper-source'; build=cache/'whisper-build'
 subprocess.run(['cmake','-S',str(source),'-B',str(build),'-DCMAKE_BUILD_TYPE=Release',f'-DCMAKE_C_FLAGS=-ffile-prefix-map={root}=/src/dot-link',f'-DCMAKE_CXX_FLAGS=-ffile-prefix-map={root}=/src/dot-link','-DBUILD_SHARED_LIBS=OFF','-DGGML_METAL=ON','-DGGML_METAL_EMBED_LIBRARY=ON','-DGGML_BLAS=OFF','-DGGML_NATIVE=OFF','-DGGML_CPU_ARM_ARCH=armv8.2-a','-DWHISPER_CURL=OFF','-DWHISPER_BUILD_TESTS=OFF','-DWHISPER_BUILD_EXAMPLES=ON','-DCMAKE_OSX_DEPLOYMENT_TARGET=13.0'],check=True,stdout=subprocess.DEVNULL)
 subprocess.run(['cmake','--build',str(build),'--config','Release','--target','whisper-cli','-j','4'],check=True,stdout=subprocess.DEVNULL)
-runtime=cache/'runtime'; (runtime/'bin').mkdir(parents=True,exist_ok=True); (runtime/'licenses').mkdir(exist_ok=True)
+runtime=cache/'runtime'; shutil.rmtree(runtime,ignore_errors=True); (runtime/'bin').mkdir(parents=True); (runtime/'licenses').mkdir()
 for name, path in [('node',cache/'node-source/bin/node'),('tunnel-client',next(tunnelDir.rglob('tunnel-client'))),('whisper-cli',build/'bin/whisper-cli')]:
     shutil.copy2(path,runtime/'bin'/name); (runtime/'bin'/name).chmod(0o755)
     links=subprocess.check_output(['/usr/bin/otool','-L',str(runtime/'bin'/name)],text=True)
