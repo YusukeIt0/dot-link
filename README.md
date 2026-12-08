@@ -26,7 +26,7 @@
 
 ## With or without your glasses
 
-Once paired, Dot Link provides real-world context to your existing ChatGPT Dot even when you are not wearing your G2. With the glasses in their case, replies can continue in your regular Dot chat. Dot Link must remain running within the Even app on your iPhone; if it is closed or terminated, new context updates will not be sent to Dot.
+Once paired, Dot Link provides real-world context to your existing ChatGPT Dot even when you are not wearing your G2. With the glasses in their case, replies can continue in your regular Dot chat. Dot Link must remain running within the Even app on your iPhone; if it is closed or terminated, new updates from your iPhone will not be sent to Dot.
 
 <p align="center">
   <img src="assets/readme/with-or-without-glasses.svg" alt="Your iPhone, with Dot Link running in the Even app, shares location-based context, and your Mac shares recent places, health, home and notifications with the same Dot. When you wear Even G2, replies appear on the glasses. When the glasses are in their case, replies continue in your Dot chat in ChatGPT." width="880">
@@ -35,7 +35,7 @@ Once paired, Dot Link provides real-world context to your existing ChatGPT Dot e
 - **From your iPhone:** your location, nearby places, walking routes and weather where you are. These update while Dot Link is running in the Even app. If iOS suspends or closes it, updates pause until Dot Link runs again.
 - **From your Mac:** recent places, Polar health, SwitchBot home readings and Mac notifications. These stay available while your Mac is awake and the relay is running.
 
-You still need Even G2, the Even app and pairing to set up Dot Link. Not wearing the glasses changes only where replies appear. See [Requirements](#requirements).
+You still need Even G2, the Even app and pairing to set up Dot Link. Putting the glasses in their case changes only where replies appear. Glasses that are off but out of their case, for example on a desk, still receive replies. See [Requirements](#requirements).
 
 ## Milestones
 
