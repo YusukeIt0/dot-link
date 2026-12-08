@@ -1,7 +1,7 @@
 # <img src="assets/brand/orbit/mac-1024.png" alt="" width="40" align="top"> Dot Link
 
 <p><strong>Your Dot, aware of the world around you.</strong></p>
-<p>Dot is smart, but it doesn't automatically know where you are or what's around you. Dot Link gives your existing ChatGPT Dot the real-world context you choose to share: your location, walking routes, terrain, recent places, and weather. Even G2 is how you talk with it, and the context keeps flowing when the glasses are in their case. Dot can reach out when something matters, on your glasses or in your Dot chat, or stay quiet when it doesn't.</p>
+<p>Dot is smart, but it doesn't automatically know where you are or what's around you. Dot Link gives your existing ChatGPT Dot the real-world context you choose to share: your location, walking routes, terrain, recent places, and weather. Even G2 is how you talk with it, and Dot keeps receiving that context with the glasses in their case, as long as Dot Link is running in the Even app on your iPhone. Dot can reach out when something matters, on your glasses or in your Dot chat, or stay quiet when it doesn't.</p>
 <p align="center">
   <a href="https://yusukeit0.github.io/dot-link/"><img src="https://img.shields.io/badge/Website-2c3530?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZmZmIiBzdHJva2Utd2lkdGg9IjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCI%2BPGNpcmNsZSBjeD0iMTIiIGN5PSIxMiIgcj0iOSIvPjxwYXRoIGQ9Ik0zIDEyaDE4Ii8%2BPHBhdGggZD0iTTEyIDNhMTQgMTQgMCAwIDEgMCAxOGExNCAxNCAwIDAgMSAwLTE4eiIvPjwvc3ZnPg%3D%3D" alt="Website"></a>
   <a href="#quickstart"><img src="https://img.shields.io/badge/Quickstart-2c3530?style=for-the-badge&logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSIjZmZmIiBzdHJva2Utd2lkdGg9IjIiIHN0cm9rZS1saW5lY2FwPSJyb3VuZCIgc3Ryb2tlLWxpbmVqb2luPSJyb3VuZCI%2BPHBhdGggZD0iTTUgN2w1IDUtNSA1Ii8%2BPHBhdGggZD0iTTEyIDE4aDciLz48L3N2Zz4%3D" alt="Quickstart"></a>
@@ -32,7 +32,7 @@ Once paired, Dot Link provides real-world context to your existing ChatGPT Dot e
   <img src="assets/readme/with-or-without-glasses.svg" alt="Your iPhone, with Dot Link running in the Even app, shares location-based context, and your Mac shares recent places, health, home and notifications with the same Dot. When you wear Even G2, replies appear on the glasses. When the glasses are in their case, replies continue in your Dot chat in ChatGPT." width="880">
 </p>
 
-- **From your iPhone:** your location, nearby places, walking routes and weather where you are. These update while Dot Link keeps running in the Even app.
+- **From your iPhone:** your location, nearby places, walking routes and weather where you are. These update while Dot Link is running in the Even app. If iOS suspends or closes it, updates pause until Dot Link runs again.
 - **From your Mac:** recent places, Polar health, SwitchBot home readings and Mac notifications. These stay available while your Mac is awake and the relay is running.
 
 You still need Even G2, the Even app and pairing to set up Dot Link. Not wearing the glasses changes only where replies appear. See [Requirements](#requirements).
