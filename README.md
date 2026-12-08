@@ -201,6 +201,8 @@ Recovery after sleep, network loss and extended use is still being validated. Re
 
 Bug reports, ideas and pull requests are welcome—you do not need to be a developer to contribute. See [Contributing](CONTRIBUTING.md), [building and testing](docs/development.md), or [how CI selects checks for your change](docs/development.md#verification-by-change-impact). [Even release notes](docs/even-release-notes.md) · [Mac releases](https://github.com/YusukeIt0/dot-link/releases).
 
+Dot Link is a free, independently maintained open-source project. If you find it useful, you can support its ongoing development through [GitHub Sponsors](https://github.com/sponsors/YusukeIt0).
+
 ## License
 
 Dot Link’s own source code and documentation are available under the [Apache License 2.0](LICENSE). See the [project attribution](NOTICE), [third-party licenses and source information](docs/dependencies.md), and [names and artwork policy](TRADEMARKS.md).
