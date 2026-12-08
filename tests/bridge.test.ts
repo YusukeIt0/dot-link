@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { Webhook } from 'standardwebhooks';
+import { verifyWebhook } from './webhook-verifier.ts';
 import { PHOTO_RETENTION, photoDigest } from '../server/photo-attachments.ts';
 import { photoFixture } from './photo-fixture.ts';
 import { Bridge } from '../server/bridge.ts';
@@ -24,7 +24,7 @@ function setup(post?: Post, options?: ConstructorParameters<typeof Bridge>[4]) {
   const events: Record<string, unknown>[] = [];
   const sender = new WebhookSender(post ?? (async (_url, body, headers) => {
     // Validate the wire signature, not just the returned status.
-    const decoded = new Webhook(secret).verify(body, headers) as Record<string, unknown>;
+    const decoded = verifyWebhook(secret, body, headers) as Record<string, unknown>;
     if (decoded.type === 'verification') return { status: 200, body: JSON.stringify({ challenge: decoded.challenge }) };
     events.push(decoded); return { status: 202, body: '{}' };
   }));

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { once } from 'node:events';
-import { mkdtemp, mkdir, rm, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, rm, symlink } from 'node:fs/promises';
 import { request, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -50,7 +50,12 @@ test('existing pairings can send a question, receive its reply and reopen it in 
   const archive = join(root, 'released.tar');
   execFileSync('git', ['archive', '-o', archive, release, 'src', 'server', 'localization', 'package.json']);
   execFileSync('tar', ['-xf', archive, '-C', previous]);
-  await symlink(resolve('node_modules'), join(previous, 'node_modules'));
+  // Share the current packages. The released code also imports standardwebhooks,
+  // which Dot Link no longer ships (#581); a byte-compatible stand-in replaces it.
+  const modules = join(previous, 'node_modules');
+  await mkdir(modules);
+  for (const entry of await readdir(resolve('node_modules'))) await symlink(resolve('node_modules', entry), join(modules, entry));
+  await symlink(resolve('tests/fixtures/released-standardwebhooks'), join(modules, 'standardwebhooks'));
   const current = resolve('.');
   const load = (root: string, file: string) => import(pathToFileURL(join(root,file)).href);
   const [{Bridge:ReleasedBridge},{PairingAuthority:ReleasedPairing},{RelaySettings:ReleasedSettings}] = await Promise.all([
