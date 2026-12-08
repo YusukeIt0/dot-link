@@ -2,9 +2,8 @@ import { lookup } from 'node:dns/promises';
 import type { LookupAddress } from 'node:dns';
 import type { ClientRequest, IncomingMessage } from 'node:http';
 import { request, type RequestOptions } from 'node:https';
-import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import ipaddr from 'ipaddr.js';
-import { Webhook } from 'standardwebhooks';
 
 export type Destination = { id: string; url: string; secret: string };
 export type Delivery = { status: number; body: string };
@@ -108,6 +107,16 @@ export function safePost(allowedHosts: readonly string[], network: CallbackNetwo
   };
 }
 
+/**
+ * Standard Webhooks symmetric (v1) signature: HMAC-SHA256 with the decoded
+ * `whsec_` key over `id.timestamp.body`, base64-encoded.
+ * https://github.com/standard-webhooks/standard-webhooks/blob/main/spec/standard-webhooks.md#signature-scheme
+ */
+export function signWebhook(secret: string, id: string, at: Date, body: string): string {
+  const key = Buffer.from(signingSecret(secret).slice(6), 'base64');
+  return 'v1,' + createHmac('sha256', key).update(`${id}.${Math.floor(at.getTime() / 1000)}.${body}`).digest('base64');
+}
+
 export function signingSecret(value: string): string {
   if (!/^whsec_[A-Za-z0-9+/]+={0,2}$/.test(value)) throw new Error('Invalid signing secret');
   const bytes = Buffer.from(value.slice(6), 'base64');
@@ -127,7 +136,7 @@ export class WebhookSender {
       body = JSON.stringify(payload);
       if (Buffer.byteLength(body) > 262_144) throw new Error('Event payload too large');
       const now = new Date();
-      const signature = new Webhook(signingSecret(destination.secret)).sign(id, now, body);
+      const signature = signWebhook(signingSecret(destination.secret), id, now, body);
       headers = {
         'Content-Type': 'application/json',
         'webhook-id': id, 'webhook-timestamp': String(Math.floor(now.getTime() / 1000)),

@@ -7,7 +7,7 @@ import { createServer, request } from 'node:https';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { Webhook } from 'standardwebhooks';
+import { verifyWebhook } from './webhook-verifier.ts';
 import { Bridge } from '../server/bridge.ts';
 import { safePost, WebhookSender } from '../server/webhook.ts';
 
@@ -19,7 +19,6 @@ test('a signed conversation reaches an IPv4-only receiver after an IPv6 connecti
     '-addext', 'subjectAltName=DNS:' + host, '-keyout', 'key.pem', '-out', 'cert.pem'], {cwd: dir, stdio: 'ignore'});
   const cert = readFileSync(join(dir, 'cert.pem'));
   const secret = 'whsec_' + randomBytes(32).toString('base64');
-  const verifier = new Webhook(secret);
   const input = {id: randomUUID(), text: 'One question'};
   const posts: string[] = [];
   let answerReceived!: () => void, receiverFailed!: (error: unknown) => void;
@@ -31,7 +30,7 @@ test('a signed conversation reaches an IPv4-only receiver after an IPv6 connecti
       const chunks = [];
       for await (const chunk of req) chunks.push(chunk);
       const headers = Object.fromEntries(Object.entries(req.headersDistinct).map(([k, v]) => [k, v!.join(',')]));
-      const event = verifier.verify(Buffer.concat(chunks), headers) as {type?: string; challenge?: string; name?: string; data?: {utterance_id: string}};
+      const event = verifyWebhook(secret, Buffer.concat(chunks), headers) as {type?: string; challenge?: string; name?: string; data?: {utterance_id: string}};
       posts.push(headers['webhook-id']);
       if (event.type === 'verification') {
         res.end(JSON.stringify({challenge: event.challenge}));
