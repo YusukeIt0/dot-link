@@ -111,6 +111,18 @@ and `issues: write`. Version pins and integrity checks stay; floating versions a
 not a substitute for maintenance. Run `node scripts/check-pinned-runtimes.mjs`
 locally to print the report without touching issues.
 
+To update a pin:
+- Change the version, URL and SHA-256 together in `scripts/mac-runtime-manifest.json`. Take the SHA-256 from the upstream checksum list or release digest, and verify the downloaded archive against it.
+- For Node.js, also change `node-version` in the workflows, and update `docs/dependencies.md` and `docs/development.md`.
+- For tunnel-client, regenerate `distribution/licenses/tunnel-client-Go-NOTICES.txt` with `python3 scripts/tunnel-go-notices.py`. The script reads the linked modules from the pinned executable and accepts each module archive only when its checksum matches. It needs GitHub, proxy.golang.org and raw.githubusercontent.com. `tests/dependency-docs.test.mjs` fails when the notice header or the documented versions don't match the pins.
+- `scripts/prepare-mac-runtime.py` rebuilds its tunnel and runtime folders from scratch, so licenses from an earlier pin aren't bundled.
+- Before the merge decision:
+  - compare the old and new binaries under Dot Link's profile
+  - build the Mac app
+  - install a PR Beta on the configured Mac ([procedure](development.md#installing-a-pr-beta-on-the-configured-mac))
+
+#578 records an example of these steps.
+
 ## Operational limits
 
 - Dependabot-triggered `pull_request_target` runs must receive the review
