@@ -101,6 +101,11 @@ node scripts/build-mac-app.mjs
 Output: `.runtime/mac-app/Dot Link.app`. Runtime downloads and Sparkle are pinned by version and SHA-256. No speech model, account credential, pairing, or conversation data is included. The speech model downloads during initial setup.
 
 On clean merged `main`, use `npm run build:release` in place of `npm run build`.
+A Beta previews the next Mac version. When `CFBundleShortVersionString` in
+`native/DotLinkSetup/Info.plist` is already in the signed feed
+(`updates/mac/appcast.xml`), the Beta shows the next patch (0.6.0 released:
+0.6.1 Beta). A version raised ahead of release is shown as is. `CFBundleVersion`
+is unchanged, so the following formal release still updates a Beta.
 The native Beta label follows that validated build channel. Rebuild after any
 source change; stale or dirty web artifacts are rejected. Both app packagers
 reject fictional-history test controls and fixture assets.
@@ -196,6 +201,26 @@ For changes to this path, run `node --test tests/app-update.test.mjs tests/app-l
 
 Record the source commit, starting/target build identities, pairing/settings comparison, and outcomes for: connected idle, interrupted speech/transcription/reply, initially paused, preparation failure and retained-download retry, install failure and recovery, and quit while a verified installer is retained. Keep physical observations separate from injected failures and fixture results.
 
+### Installing a PR Beta on the configured Mac
+
+Use this for acceptance of a PR that changes the Mac app without testing the updater itself. For example, a runtime update. Installing on the configured Mac needs the maintainer's authorization.
+
+1. Build the Beta from the clean PR head with Developer ID signing ([Developer ID signing and notarization](#developer-id-signing-and-notarization)). macOS keys Accessibility and notification access to the app and team identity, so an ad-hoc build drops them. Notarization is optional for a test build.
+2. Copy the ZIP to a staging folder outside `~/Applications` on the configured Mac. Verify its SHA-256, run `codesign --verify --deep --strict` and check `DotLinkBeta`. Run the bundled `node -v` and `tunnel-client --version` from `Contents/Resources/payload/.runtime/bin`.
+3. Keep an independent owner-only copy of the installed `~/Applications/Dot Link.app` and of `~/Library/Application Support/Dot Link/.runtime/bridge-state.json` (with its `.photos` folder). Compare the copies' manifests with the originals.
+4. Prepare with a Node outside the bundle being replaced. Use the staged app's Node with the installed app's helper:
+   `echo '{}' | <staged app>/Contents/Resources/payload/.runtime/bin/node "<installed app>/Contents/Resources/payload/scripts/mac-setup.mjs" update-prepare-manual`.
+   Expect `{"prepared":true}`. The services stop, the managed backup is created, and `.runtime/app-update.json` holds the recovery journal.
+5. Stop the host app. A Quit Apple Event sent over SSH may not reach it. Send TERM to the verified host PID (`Contents/MacOS/DotLink` of the installed app), as the update helper does. The `setup-ui` login item may relaunch an abnormally exited host, so move the old bundle aside and the staged bundle into place right after the host exits.
+6. Start the new app with `launchctl kickstart gui/$(id -u)/local.even-g2-dot.setup-ui` if launchd has not already relaunched it. Startup recovery removes the journal and restores the prior running or paused state.
+7. Verify:
+   - `scripts/setup-status.mjs` reports bridge, device, tunnel and the subscription
+   - `/readyz` on 127.0.0.1:3461 returns 200
+   - the service processes run from the new bundle
+   - `pause` and `resume` stop and restore all services
+   Then have the maintainer check a G2 conversation and the notification and health links.
+8. To roll back, repeat steps 4–6 with the retained copy of the previous app. Keep the copy until a formal release replaces the Beta.
+
 ## Required documentation check for every change and distribution
 
 Every implementation PR must check whether its changes affect user-facing release
@@ -250,7 +275,7 @@ The release helper refuses an app that is not Developer ID signed for the config
 npm run package:beta
 ```
 
-Work-branch validation builds show `Beta` beside the numeric app version. Use `npm run build` and `node scripts/package-beta.mjs` for those builds; the packager requires clean matching source and records its commit. Keep package ID and pairing identity stable, and increment the numeric version when a new upload requires it.
+Work-branch validation builds show `Beta` beside the upcoming app version. The upcoming version is the next patch when the branch still has the `package.json` version of `main` where it branched (0.5.3 on main: 0.5.4 Beta), and the branch's own version when it was raised (0.5.4: 0.5.4 Beta). Release-notes headings are not used, because a raised version needs its heading before release. Without Git history, the version is shown as is. Only the displayed label changes. The numeric package version Even Hub receives is the `app.json` version. Use `npm run build` and `node scripts/package-beta.mjs` for those builds; the packager requires clean matching source and records its commit. Keep package ID and pairing identity stable, and increment the numeric version when a new upload requires it.
 
 Complete the [required documentation check](#required-documentation-check-for-every-change-and-distribution) before distributing either build type. Package code merged into main with `npm run package:release` (which runs `build:release` and the shared asset/secret/SDK checks), without the Beta marker and without opt-in diagnostics. The version update must also be merged before packaging the main release. Private storage in Even Hub before review does not make a main release a Beta. Upload authorization does not authorize review submission or publication.
 

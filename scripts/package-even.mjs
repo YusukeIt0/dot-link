@@ -2,7 +2,7 @@ import { readFile, readdir, lstat, mkdir, writeFile, rename, rm } from 'node:fs/
 import { resolve, relative, join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { assertBetaBuild, assertReleaseBuild, sourceIdentity } from './lib/even-build.mjs';
+import { assertBetaBuild, assertReleaseBuild, evenReleasedVersions, sourceIdentity } from './lib/even-build.mjs';
 import { verifyWakeAssets, wakeManifest } from './lib/wake-assets.mjs';
 import { assertProductionHistoryAsset } from './lib/production-history.mjs';
 
@@ -12,7 +12,8 @@ const manifest = JSON.parse(await readFile('app.json', 'utf8'));
 const pkg = JSON.parse(await readFile('package.json', 'utf8'));
 if (manifest.version !== pkg.version || manifest.min_sdk_version !== pkg.dependencies['@evenrealities/even_hub_sdk']) throw new Error('Manifest and dependency versions differ');
 const build = JSON.parse(await readFile(join(root, 'build-info.txt'), 'utf8'));
-(release ? assertReleaseBuild : assertBetaBuild)(build, manifest.version, sourceIdentity());
+if (release) assertReleaseBuild(build, manifest.version, sourceIdentity());
+else assertBetaBuild(build, manifest.version, sourceIdentity(), evenReleasedVersions());
 const secrets = [];
 for (const name of ['device-key', 'mcp-key', 'notification-key']) {
   try { const value = (await readFile(join('.runtime', name), 'utf8')).trim(); if (value.length >= 32) secrets.push(value); } catch (error) { if (error.code !== 'ENOENT') throw error; }
