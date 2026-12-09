@@ -15,6 +15,7 @@ import { BridgeResponseError } from './bridge-response-error.ts';
 import type { LocationDelivery } from './bridge.ts';
 import type { GeographyLoader, GeographyState, GeographyUpdate } from './geography/loader.ts';
 import type { GeographicEvidence } from './geography/types.ts';
+import { sameForecastAtLeadTimes, weatherSignature } from './weather/decision.ts';
 import { weatherQueryPoint, type WeatherEvidence } from './weather/types.ts';
 import type { WebhookSender } from './webhook.ts';
 import { LocationMovement, type MovementEvidence } from './location-movement.ts';
@@ -35,7 +36,7 @@ const fixSchema = z.object({
 }).strict();
 type Subscription = z.infer<typeof subscriptionSchema>;
 type GeographicContext={status:GeographyState}&Partial<GeographicEvidence>;
-interface FixRecord { id: string; fixId: string; contextSequence:number; movementRevision?: number; fix: LocationFix; receivedAt: number; geography?:GeographicContext; geographyRevision?:string; weather?:WeatherEvidence; weatherRevision?:string; weatherEpoch?:string; weatherRecallAllowed?: () => boolean; }
+interface FixRecord { id: string; fixId: string; contextSequence:number; movementRevision?: number; fix: LocationFix; receivedAt: number; geography?:GeographicContext; geographyRevision?:string; weather?:WeatherEvidence; weatherRevision?:string; weatherSignature?:string; weatherEpoch?:string; weatherRecallAllowed?: () => boolean; }
 interface Pending { id: string; contextSequence:number; anchor: LocationFix; movementRevision?: number; createdAt: number; status: 'sending' | 'accepted' | 'failed'; attempts: number; geographyRevision?:string; weatherRevision?:string; }
 
 /** Stable retry identity shared by the outcome store and outbound bridge. */
@@ -200,7 +201,7 @@ export class LocationContext {
     this.sequence = p.sequence; this.leaseUntil = this.now() + LOCATION_LEASE_MS;
     if (p.fix && (!this.latest || Date.parse(p.fix.measured_at) >= Date.parse(this.latest.fix.measured_at))) {
       const sameCell = this.latest && JSON.stringify(weatherQueryPoint(this.latest.fix)) === JSON.stringify(weatherQueryPoint(p.fix));
-      const previousWeather = sameCell ? {weather:this.latest!.weather,weatherRevision:this.latest!.weatherRevision,
+      const previousWeather = sameCell ? {weather:this.latest!.weather,weatherRevision:this.latest!.weatherRevision,weatherSignature:this.latest!.weatherSignature,
         weatherEpoch:this.latest!.weatherEpoch,weatherRecallAllowed:this.latest!.weatherRecallAllowed} : {};
       if (!sameCell) this.weatherDirty = undefined;
       this.latest = { id: randomUUID(), fixId: randomUUID(), contextSequence:++this.contextSequence, fix: p.fix, receivedAt: this.now(), ...previousWeather }; this.received++;
@@ -261,19 +262,21 @@ export class LocationContext {
   }
   attachWeather(fix: LocationFix, evidence: WeatherEvidence, epoch: string, recallAllowed: () => boolean) {
     if (!this.usable() || !this.latest || JSON.stringify(weatherQueryPoint(fix)) !== JSON.stringify(weatherQueryPoint(this.latest.fix))) return;
-    // Retrieval/check timestamps alone must not cause another decision or event.
-    const signature = createHash('sha256').update(JSON.stringify([evidence.query_point, evidence.status,
-      evidence.updated_at, evidence.current, evidence.forecast, evidence.limitations])).digest('hex');
-    if (this.latest.weatherRevision === signature && this.weatherEpoch === epoch) return;
+    const signature = weatherSignature(evidence);
+    const sameGrant = this.weatherEpoch === epoch;
+    if (sameGrant && this.latest.weatherSignature === signature) return;
+    const clockOnly = sameGrant && sameForecastAtLeadTimes(this.latest.weather, evidence);
     this.weatherEpoch = epoch;
     this.latest = {...this.latest, id: randomUUID(), contextSequence: ++this.contextSequence,
-      weather: evidence, weatherRevision: signature, weatherEpoch: epoch, weatherRecallAllowed: recallAllowed};
-    this.weatherDirty = signature; this.maybeEvent(); this.changes.emit();
+      weather: evidence, weatherSignature: signature, weatherRevision: clockOnly ? this.latest.weatherRevision : signature,
+      weatherEpoch: epoch, weatherRecallAllowed: recallAllowed};
+    if (!clockOnly) this.weatherDirty = signature;
+    this.maybeEvent(); this.changes.emit();
   }
   clearWeather() {
     this.weatherDirty = undefined; this.weatherEpoch = undefined;
     if (!this.latest?.weather) return;
-    const {weather: _weather, weatherRevision: _revision, weatherEpoch: _epoch, weatherRecallAllowed: _recall, ...record} = this.latest;
+    const {weather: _weather, weatherRevision: _revision, weatherSignature: _signature, weatherEpoch: _epoch, weatherRecallAllowed: _recall, ...record} = this.latest;
     this.latest = {...record, id: randomUUID(), contextSequence: ++this.contextSequence};
     this.scheduleContextEvent(); this.changes.emit();
   }
