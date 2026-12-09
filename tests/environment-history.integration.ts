@@ -345,6 +345,12 @@ test('a historical plan selects forecast evidence at its requested point and loc
     environmentFields.weather);
   const traversal = {kind: 'archived_plan', reference: ref, via: ['requested_destination', 'forecast_at'],
     window: {start_at: iso(valid), end_at: iso(valid + 1000), known_at: iso(first)}, fields: ['temperature_c']};
+  const legacyAttempt = await relay.tool('read_related_context', {
+    root: {kind: traversal.kind, ref}, relations: traversal.via, ...traversal.window, fields: ['temperature'],
+  });
+  assert.equal(legacyAttempt.data.reason, 'invalid_arguments');
+  assert.match(legacyAttempt.message, /kind, reference, via: \[relation, .*window: \{start_at, end_at, known_at\}, fields: \[field/);
+  assert.ok(!legacyAttempt.message.includes(ref));
   const rejected = (patch: object) => relay.tool('read_related_context', {...traversal, ...patch});
   const unsupported = await rejected({});
   assert.equal(unsupported.data.reason, 'invalid_arguments');

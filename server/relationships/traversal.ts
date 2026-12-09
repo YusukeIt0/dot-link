@@ -61,6 +61,7 @@ const request = z.object({
 }).strict();
 const string = {type: 'string', pattern: namePattern};
 const dateTime = {type: 'string', format: 'date-time', maxLength: 40};
+const requestLayout = 'Use {kind, reference, via: [relation, ...], window: {start_at, end_at, known_at}, fields: [field, ...]}. Copy reference from the source field for kind. Supply cursor only when continuing a page.';
 const argumentHelp = new Map<PropertyKey, string>([
   ['kind', 'Use the starting kind published for the source field.'],
   ['reference', 'Copy the UUID from the published source field for this starting kind.'],
@@ -72,7 +73,7 @@ const argumentHelp = new Map<PropertyKey, string>([
 
 export const traversalTool = {
   name: 'read_related_context',
-  description: 'Skip traversal when existing evidence or a direct read can answer for the target. Follow named relationships when you need them to establish which evidence applies. Use {} if you need the installed starting fields, directions and selectable fields for the final relation. Supply the ordered relation names that matter, the validity window, what was known by the cutoff, and only the desired fields. A plan records a request, not a journey or an arrival time. A forecast for its requested point does not identify a venue or entrance. Keep forecast revisions distinct. Inspect partial results and continue with the same query and returned cursor before claiming the latest edition or a unique answer. If coverage cannot be completed, explain consequential uncertainty. For guarded delivery, use only the returned response_context for the evidence on this page and retain the receipts for any other pages you used.',
+  description: `Skip traversal when existing evidence or a direct read can answer for the target. Follow named relationships when you need them to establish which evidence applies. Use {} if you need the installed starting fields, directions and selectable fields for the final relation. ${requestLayout} A plan records a request, not a journey or an arrival time. A forecast for its requested point does not identify a venue or entrance. Keep forecast revisions distinct. Inspect partial results and continue with the same query and returned cursor before claiming the latest edition or a unique answer. If coverage cannot be completed, explain consequential uncertainty. For guarded delivery, use only the returned response_context for the evidence on this page and retain the receipts for any other pages you used.`,
   inputSchema: {type: 'object', properties: {
     kind: string, reference: {type: 'string', format: 'uuid'}, via: {type: 'array', items: string, minItems: 1, maxItems: maxDepth},
     window: {type: 'object', properties: {start_at: dateTime, end_at: dateTime, known_at: {...dateTime, description: 'Knowledge cutoff at or before now.'}},
@@ -114,11 +115,13 @@ export function readRelatedContext<S>(raw: unknown, providers: readonly Traversa
   }
   const parsed = request.safeParse(raw);
   if (!parsed.success) {
-    const [field, nested] = parsed.error.issues[0].path;
+    const issues = parsed.error.issues;
+    if (issues.length > 1 || issues[0].code === 'unrecognized_keys') throw invalid(requestLayout);
+    const [field, nested] = issues[0].path;
     if (field === 'window' && nested === 'known_at') {
       throw invalid('Supply window.known_at with a UTC offset at or before now.');
     }
-    throw invalid(argumentHelp.get(field) ?? 'Supply only kind, reference, via, window and fields, with an optional cursor. Use {} for the catalog.');
+    throw invalid(argumentHelp.get(field) ?? requestLayout);
   }
   const input = parsed.data;
   // Only public declarations participate here. An invalid selection receives
