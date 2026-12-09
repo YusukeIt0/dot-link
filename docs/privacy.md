@@ -1,12 +1,53 @@
 # Data handling
 
-Implementation baseline: Mac 0.4.14 and Even 0.3.29 source, reviewed October 24, 2026. Photo attachments additionally reflect Mac 0.4.18 and Even 0.3.39 source, reviewed October 25, 2026. Geographic reference enrichment additionally reflects Mac 0.4.23 and Even 0.3.42 source, reviewed October 27, 2026. Conversation ordering, linked-record storage, URL presentation and read-aloud handling additionally reflect Mac 0.4.24 and Even 0.3.47 source, reviewed October 28, 2026. The speech-presence check before transcription additionally reflects Mac 0.4.25 source, reviewed October 28, 2026. Automatic update-backup retention additionally reflects Mac 0.4.26 source, reviewed October 28, 2026. Walking/terrain opt-in additionally reflects Mac 0.4.27 and Even 0.3.51 source, reviewed October 30, 2026. Optional recent-location history additionally reflects Mac 0.4.30 and Even 0.3.53 source, reviewed November 2, 2026. Optional weather context and sharing-based context reception additionally reflect Mac 0.4.34 and Even 0.3.57 source, reviewed November 10, 2026. Sharing-based Mac notification reception and stop controls additionally reflect Mac 0.4.35 source, reviewed November 10, 2026. Optional Polar health context and combined guarded responses additionally reflect Mac 0.4.40 and Even 0.3.63 source, reviewed November 15, 2026. Mac 0.5.0 source, reviewed November 21, 2026, covers conversation and Polar sharing recovery after restart, selective local history and optional NOAA satellite rain estimates. Even 0.4.0 adds controls for setting retention, deleting history by source and opting in to NOAA estimates. Even 0.4.1 offers existing forecast users a one-time choice about nearby rain during ordinary use. Even 0.4.2 clarifies temporary Polar update failures and shows long messages with links faster; it adds no data collection, storage or permissions. Mac 0.5.1 source, reviewed November 21, 2026, stops Polar health access as soon as a local reset starts; it adds no new data collection, storage or permissions. Implementation and device observations are tracked in the associated development records. This baseline describes implementation, not Even Hub publication status. Location sharing requires compatible versions on both devices; legacy-version differences are noted below.
-
-With Mac 0.6.0 and Even 0.5.3, the paired owner can choose to save a place or the intended use of a Home device and can delete an individual conversation from the Mac. Each source keeps its sharing controls. Local changes leave information already sent to Dot subject to the host’s retention settings.
-
 [Quickstart](https://github.com/YusukeIt0/dot-link#quickstart) · [User guide](setup.md)
 
 Dot Link connects Even G2 to your existing ChatGPT Dot through a relay on a Mac you control. There is no shared conversation server operated by the developer. Your Mac and iPhone need your own Tailscale connection.
+
+This page describes the versions listed in the [implementation baseline](#implementation-baseline).
+
+## At a glance
+
+This summary links to the sections below, which give the full details.
+
+```mermaid
+flowchart LR
+  G2["Even G2"] <-->|Bluetooth| Phone["iPhone<br/>Dot Link in the Even app"]
+  Phone <-->|Tailscale| Mac["Your Mac<br/>Dot Link relay"]
+  Mac <-->|"OpenAI tunnel"| Dot["Your Dot<br/>in ChatGPT"]
+  Mac -.->|"Only for features that need them"| Ext["Other services<br/>speech, maps, weather,<br/>SwitchBot, Polar, downloads"]
+```
+
+### What goes where
+
+| Information | Who receives it | When | Details |
+| --- | --- | --- | --- |
+| Speech | Stays on your Mac with local Whisper, the default. If you select an external speech service, recordings go from your Mac to that service. | Each recording | [What is collected and sent](#what-is-collected-and-sent) |
+| Messages and photos | Your Dot, through your Mac | When you send them | [What is collected and sent](#what-is-collected-and-sent) · [Photos](#photos) |
+| Mac notifications | Your Dot | Only with **Share all Mac notifications with Dot** on. Off by default. | [What is collected and sent](#what-is-collected-and-sent) |
+| Location | Your Mac and your Dot. The Mac also downloads nearby map data from Overture Maps, which can infer the area. | Only with **Share my location** on. Off by default. | [Location sharing](#location-sharing) |
+| Walking and terrain | FOSSGIS OSRM receives exact start and end coordinates. Terrain requests to AWS S3 reveal the area. | Only with **Walking and terrain information** on, when Dot needs it. Off by default. | [Walking and terrain](#walking-and-terrain) |
+| Weather | MET Norway receives coordinates rounded to 0.01 degrees. With nearby rain, the Mac downloads a global NOAA file from Amazon S3. | Only with **Weather context** on. Off by default. | [Weather context](#weather-context) |
+| SwitchBot | SwitchBot receives your credentials, device identifiers and commands. Your Dot receives device names and states. | After you save credentials on the Mac. Dot has access only with **SwitchBot** sharing on, which is off by default. | [SwitchBot](#optional-switchbot-context) |
+| Polar health | Your Mac reads from your Polar account. Your Dot receives the shared health context. | Only with **Health context** on. Off by default. | [Polar health](#optional-polar-health-context) |
+| Downloads | Hugging Face (speech model) and GitHub (updates) receive ordinary connection information such as your IP address | First setup and updates | [Diagnostics and external services](#diagnostics-and-external-services) |
+
+Dot Link has no app analytics. Diagnostic files are not sent to the developer automatically.
+
+### What your Mac keeps
+
+| Information | How long | How to remove it |
+| --- | --- | --- |
+| Conversations and shared notifications | The latest 100 of each. They are not deleted by age. | Delete a conversation from the paired phone. Uninstalling moves all history to Trash. |
+| Photos | Until Dot replies, 24 hours pass, or the conversation leaves the latest 100 | Removed automatically |
+| Recent places | Up to seven days | **Delete history** |
+| Polar health | Measurements for up to seven days, encrypted. The latest profile stays until deleted. | **Delete health data** |
+| History you choose to keep | Seven days, one month, six months or one year | **Sharing settings → History**, then **Delete** for that source |
+| Map data cache | Removed after 30 days without use. At most 256 MiB. | Uninstall |
+| Saved places and Home devices | Until you change or forget them | Ask Dot to forget them |
+| Keys and connection settings | Until you uninstall. Speech service keys are in macOS Keychain; other credentials are in owner-only files. | **Uninstall Dot Link…** |
+
+Deleting information on your Mac cannot remove what was already sent to Dot or other services. Their own settings and policies apply.
 
 ## What is collected and sent
 
@@ -563,3 +604,28 @@ Saving is optional. A suggestion and its current-turn evidence live for at most 
 Independent designations have no periodic renewal. Source-dependent ones require the original owner's current grant and valid, unexpired evidence. A correction or deletion retires the affected version before old encrypted files are collected. Startup and maintenance retry interrupted cleanup. Restoring an old snapshot alone cannot restore its key or revive a forgotten association. A backup that restores both the earlier authoritative key state and the corresponding data on the same Mac is a separate recovery boundary. Confirmed pairing removal clears the previous owner's saved places. Temporary failure to check pairing or unlock an archive blocks use.
 
 A previously delivered reply remains readable in the paired owner's local conversation history. A reply whose relationship has been withdrawn remains available for manual browsing. The companion suppresses new alerts and read-aloud for it. Existing stored replies with unknown source permissions are also shown as history when upgrading. Reading a transcript does not send a new question, recreate a relationship or authorize its use in a new answer. Registering a forgotten designation again requires a new owner request and confirmation. An independent suggestion remains valid only while its own question and evidence are current. Each source continues to use its existing sharing control. Local deletion cannot withdraw content already delivered to the external Dot or control the host's memory.
+
+## Implementation baseline
+
+| Source reviewed | Review date | What it covers |
+| --- | --- | --- |
+| Mac 0.4.14, Even 0.3.29 | October 24, 2026 | Baseline |
+| Mac 0.4.18, Even 0.3.39 | October 25, 2026 | Photo attachments |
+| Mac 0.4.23, Even 0.3.42 | October 27, 2026 | Geographic reference enrichment |
+| Mac 0.4.24, Even 0.3.47 | October 28, 2026 | Conversation ordering, linked-record storage, URL presentation and read-aloud handling |
+| Mac 0.4.25 | October 28, 2026 | The speech-presence check before transcription |
+| Mac 0.4.26 | October 28, 2026 | Automatic update-backup retention |
+| Mac 0.4.27, Even 0.3.51 | October 30, 2026 | Walking/terrain opt-in |
+| Mac 0.4.30, Even 0.3.53 | November 2, 2026 | Optional recent-location history |
+| Mac 0.4.34, Even 0.3.57 | November 10, 2026 | Optional weather context and sharing-based context reception |
+| Mac 0.4.35 | November 10, 2026 | Sharing-based Mac notification reception and stop controls |
+| Mac 0.4.40, Even 0.3.63 | November 15, 2026 | Optional Polar health context and combined guarded responses |
+| Mac 0.5.0 | November 21, 2026 | Conversation and Polar sharing recovery after restart, selective local history and optional NOAA satellite rain estimates |
+| Even 0.4.0 | — | Controls for setting retention, deleting history by source and opting in to NOAA estimates |
+| Even 0.4.1 | — | Offers existing forecast users a one-time choice about nearby rain during ordinary use |
+| Even 0.4.2 | — | Clarifies temporary Polar update failures and shows long messages with links faster; adds no data collection, storage or permissions |
+| Mac 0.5.1 | November 21, 2026 | Stops Polar health access as soon as a local reset starts; adds no new data collection, storage or permissions |
+
+Implementation and device observations are tracked in the associated development records. This baseline describes implementation, not Even Hub publication status. Location sharing requires compatible versions on both devices; legacy-version differences are noted in the sections above.
+
+With Mac 0.6.0 and Even 0.5.3, the paired owner can choose to save a place or the intended use of a Home device and can delete an individual conversation from the Mac. Each source keeps its sharing controls. Local changes leave information already sent to Dot subject to the host’s retention settings.
