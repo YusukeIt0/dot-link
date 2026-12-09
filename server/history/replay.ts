@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
+import { STAY_DURATION_MS, STAY_RADIUS_M, withinStayRadius } from '../location-movement.ts';
 import { distanceMeters } from '../../src/location-fix.ts';
 import type { GeographicEvidence } from '../geography/types.ts';
 import { ToolRejection } from '../tool-response.ts';
@@ -116,8 +117,8 @@ export class LocationHistoryIndex implements HistoryReader {
     gapMs?: number; stayMs?: number; stayRadiusM?: number; source?: HistoryObservation['source']; maximum?: number }) {
     this.source = options.source ?? 'synthetic_fixture'; this.maximum = options.maximum ?? HISTORY_REPLAY_LIMIT;
     this.now = options.now; this.geography = options.geography;
-    this.gapMs = options.gapMs ?? 120_000; this.stayMs = options.stayMs ?? 180_000;
-    this.stayRadiusM = options.stayRadiusM ?? 35;
+    this.gapMs = options.gapMs ?? 120_000; this.stayMs = options.stayMs ?? STAY_DURATION_MS;
+    this.stayRadiusM = options.stayRadiusM ?? STAY_RADIUS_M;
     if (![this.gapMs, this.stayMs, this.stayRadiusM].every(n => Number.isFinite(n) && n > 0)) throw new Error('Invalid replay thresholds');
   }
 
@@ -220,7 +221,7 @@ export class LocationHistoryIndex implements HistoryReader {
     for (const p of points) {
       const previous = cluster.at(-1) ?? moving.at(-1);
       if (previous && this.disconnected(previous, p)) { flushCluster(); flushMoving(); }
-      else if (cluster.length && (distanceMeters(cluster[0], p) > this.stayRadiusM || p.accuracy > this.stayRadiusM)) flushCluster();
+      else if (cluster.length && !withinStayRadius(cluster[0], p, this.stayRadiusM)) flushCluster();
       cluster.push(p);
     }
     flushCluster(); flushMoving();

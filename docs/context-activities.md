@@ -11,6 +11,18 @@ cached tool descriptions are older. Fresh location results additionally retain
 This is distinct from untrusted map labels and provider data. Host behavior still
 requires validation; returning guidance does not prove that Dot followed it.
 
+A fresh `get_location_context` result includes `context.movement`. Its
+observations describe the recent measurement span, accuracy, displacement, time clustered
+near one point, and recent movement and heading consistency when available.
+Its inference gives a movement state and, when supported, a walking or vehicle
+pace. Two successive displacements beyond the measurements' combined accuracy
+can support motion. A candidate stay needs at least three minutes of clustered,
+precise fixes. A short stop during travel can be a traffic light or station.
+Use these clues alongside the conversation and the map evidence already returned.
+Road and rail can produce the same observations. The position event can give
+Dot another opportunity to consider a sustained stay or departure. Dot decides
+whether anything merits interrupting the owner.
+
 Use the included geography and weather first. For an outdoor plan, consult
 additional forecasts only when useful. For a walk toward a known destination,
 walking/terrain evidence can help assess distance or slopes. Do not invent a

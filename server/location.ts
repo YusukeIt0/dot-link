@@ -17,8 +17,10 @@ import type { GeographyLoader, GeographyState, GeographyUpdate } from './geograp
 import type { GeographicEvidence } from './geography/types.ts';
 import { weatherQueryPoint, type WeatherEvidence } from './weather/types.ts';
 import type { WebhookSender } from './webhook.ts';
+import { LocationMovement, type MovementEvidence } from './location-movement.ts';
 import { distanceMeters, freshLocation, LOCATION_LEASE_MS, LOCATION_FRESH_MS, type LocationFix } from '../src/location-fix.ts';
 
+const movementGuidance = 'Use recent phone movement evidence to decide whether timing or detail matters. A brief pause can be traffic or a station stop. Pace and nearby map references cannot establish a vehicle, rail line, visit or arrival. Use conversation and available references when they support an inference. Keep numerical speed and uncertainty in your reasoning unless useful to the owner.';
 const SESSION = 'personal-g2';
 const EVENT = 'location.updated';
 const eventArgs = z.object({ session_id: z.literal(SESSION) }).strict();
@@ -33,8 +35,8 @@ const fixSchema = z.object({
 }).strict();
 type Subscription = z.infer<typeof subscriptionSchema>;
 type GeographicContext={status:GeographyState}&Partial<GeographicEvidence>;
-interface FixRecord { id: string; fixId: string; contextSequence:number; fix: LocationFix; receivedAt: number; geography?:GeographicContext; geographyRevision?:string; weather?:WeatherEvidence; weatherRevision?:string; weatherEpoch?:string; weatherRecallAllowed?: () => boolean; }
-interface Pending { id: string; contextSequence:number; anchor: LocationFix; createdAt: number; status: 'sending' | 'accepted' | 'failed'; attempts: number; geographyRevision?:string; weatherRevision?:string; }
+interface FixRecord { id: string; fixId: string; contextSequence:number; movementRevision?: number; fix: LocationFix; receivedAt: number; geography?:GeographicContext; geographyRevision?:string; weather?:WeatherEvidence; weatherRevision?:string; weatherEpoch?:string; weatherRecallAllowed?: () => boolean; }
+interface Pending { id: string; contextSequence:number; anchor: LocationFix; movementRevision?: number; createdAt: number; status: 'sending' | 'accepted' | 'failed'; attempts: number; geographyRevision?:string; weatherRevision?:string; }
 
 /** Stable retry identity shared by the outcome store and outbound bridge. */
 function responseId(contextId: string, utteranceId?: string) {
@@ -48,7 +50,7 @@ function responseId(contextId: string, utteranceId?: string) {
 
 export const locationEvent = {
   name: EVENT,
-  description: 'The owner has enabled phone location sharing and their fresh location, geographic references or optional weather evidence has changed meaningfully. Coordinates are context, not a request to speak on every update. Read get_location_context and its activity_guidance to select useful permitted weather, walking/terrain or history within this activity, decide what is worth mentioning in this situation, drawing on conversation preferences when useful, and remain silent when it is not. No continuous camera view or visit is implied.',
+  description: 'The owner has enabled phone location sharing and their fresh location, sustained movement or stay evidence, geographic references or optional weather evidence has changed meaningfully. Coordinates are context, not a request to speak on every update. Read get_location_context and its activity_guidance to select useful permitted weather, walking/terrain or history within this activity, decide what is worth mentioning in this situation, drawing on conversation preferences when useful, and remain silent when it is not. No continuous camera view or visit is implied.',
   delivery: ['webhook'],
   inputSchema: { type: 'object', properties: { session_id: { type: 'string', const: SESSION } }, required: ['session_id'], additionalProperties: false },
   payloadSchema: { type: 'object', properties: { session_id: { type: 'string', const: SESSION }, update_id: { type: 'string' } }, required: ['session_id', 'update_id'], additionalProperties: false },
@@ -77,6 +79,11 @@ export class LocationContext {
   private leaseUntil = 0;
   private sequence = -1;
   private latest?: FixRecord;
+  private readonly movement = new LocationMovement();
+  private movementEvidence?: MovementEvidence;
+  private movementExpiry?: ReturnType<typeof setTimeout>;
+  private stableMovement?: 'moving' | 'candidate_stay';
+  private movementDirty?: number;
   private reads = new Map<string, FixRecord>();
   private mobilityReads = new Map<string, {contextId: string; fixId: string; guard: () => boolean; evidence: object; walking: boolean; terrain: boolean; expires: number}>();
   private outcomes = new Map<string, { disposition: 'silent' | 'announce'; text?: string; utterance_id?: string; receiptKey?: string; result: unknown }>();
@@ -174,6 +181,7 @@ export class LocationContext {
       this.clear(sameGrant); this.sharingId = p.sharing_id; this.owner = owner;
     }
     this.mobilityAllowed=p.mobility_enabled;
+    if (this.leaseUntil <= this.now()) this.clearMovement();
     this.leaseUntil = this.now() + LOCATION_LEASE_MS; this.syncGeography(true);this.changes.emit();
     return { enabled: true, lease_ms: LOCATION_LEASE_MS };
   }
@@ -188,6 +196,7 @@ export class LocationContext {
     if (this.disk.revoked.includes(p.sharing_id) || p.sharing_id !== this.sharingId || owner !== this.owner) throw new Error('Sharing not enabled');
     if (p.sequence <= this.sequence) return { accepted: false, ...this.status() };
     if (p.fix && !freshLocation(p.fix, this.now())) throw new Error('Location is stale');
+    if (this.leaseUntil <= this.now() || !freshLocation(this.latest?.fix, this.now())) this.clearMovement();
     this.sequence = p.sequence; this.leaseUntil = this.now() + LOCATION_LEASE_MS;
     if (p.fix && (!this.latest || Date.parse(p.fix.measured_at) >= Date.parse(this.latest.fix.measured_at))) {
       const sameCell = this.latest && JSON.stringify(weatherQueryPoint(this.latest.fix)) === JSON.stringify(weatherQueryPoint(p.fix));
@@ -195,6 +204,7 @@ export class LocationContext {
         weatherEpoch:this.latest!.weatherEpoch,weatherRecallAllowed:this.latest!.weatherRecallAllowed} : {};
       if (!sameCell) this.weatherDirty = undefined;
       this.latest = { id: randomUUID(), fixId: randomUUID(), contextSequence:++this.contextSequence, fix: p.fix, receivedAt: this.now(), ...previousWeather }; this.received++;
+      this.updateMovement(this.latest);
     }
     this.syncGeography(true);this.maybeEvent(); this.changes.emit();
     return { accepted: true, ...this.status() };
@@ -207,9 +217,33 @@ export class LocationContext {
     this.reads.set(current.id, current);
     while (this.reads.size > 20) this.reads.delete(this.reads.keys().next().value!);
     this.lastReadAt = new Date(this.now()).toISOString(); this.changes.emit();
-    return { ...status, response_context: {tool: 'respond_to_context', arguments: {context_id: current.id}, expires_no_later_than: new Date(Math.min(this.leaseUntil, Date.parse(current.fix.measured_at) + LOCATION_FRESH_MS)).toISOString()}, activity_guidance: contextActivityGuidance, context: { context_id: current.id, fix_id: current.fixId, ...current.fix, received_at: new Date(current.receivedAt).toISOString(),
-      source: 'phone_location', update_id: this.pending?.id ?? null, ...(current.geography?{geography:current.geography}:{}), ...(current.weather?{weather:current.weather}:{}) },
+    return { ...status, response_context: {tool: 'respond_to_context', arguments: {context_id: current.id}, expires_no_later_than: new Date(Math.min(this.leaseUntil, Date.parse(current.fix.measured_at) + LOCATION_FRESH_MS)).toISOString()}, activity_guidance: {...contextActivityGuidance, movement: movementGuidance}, context: { context_id: current.id, fix_id: current.fixId, ...current.fix, received_at: new Date(current.receivedAt).toISOString(),
+      source: 'phone_location', ...(this.movementEvidence ? {movement: this.movementEvidence} : {}), update_id: this.pending?.id ?? null, ...(current.geography?{geography:current.geography}:{}), ...(current.weather?{weather:current.weather}:{}) },
       recent_announcements: recentAnnouncements?.() ?? [...this.outcomes.values()].filter(o => o.disposition === 'announce' && !ownerChatDelivery(o.result)).slice(-5).map(o => o.text) };
+  }
+  private clearMovement() {
+    this.movement.clear(); this.movementEvidence = undefined;
+    this.stableMovement = undefined; this.movementDirty = undefined;
+    clearTimeout(this.movementExpiry); this.movementExpiry = undefined;
+  }
+  private updateMovement(record: FixRecord) {
+    this.movementEvidence = this.movement.observe(record.fix);
+    const state = this.movementEvidence.inference.state;
+    if (state === 'candidate_stay' || state === 'moving') {
+      const changed = this.stableMovement !== state;
+      if (changed && (state === 'candidate_stay' || this.stableMovement === 'candidate_stay'))
+        this.movementDirty = record.contextSequence;
+      this.stableMovement = state;
+    } else {
+      // Do not deliver a deferred transition while its evidence is uncertain.
+      if (this.movementDirty !== undefined) this.stableMovement = undefined;
+      this.movementDirty = undefined;
+    }
+    record.movementRevision = this.movementDirty;
+    clearTimeout(this.movementExpiry);
+    const expires = Math.min(this.leaseUntil, Date.parse(record.fix.measured_at) + LOCATION_FRESH_MS);
+    this.movementExpiry = setTimeout(() => this.clearMovement(), Math.max(1, expires - this.now()));
+    this.movementExpiry.unref();
   }
   /** Snapshot authorization without depending on geography downloads or mutating a fix. */
   weatherAccess(owner: string, subscribed = false) {
@@ -338,6 +372,7 @@ export class LocationContext {
       this.lastAnchor = read.fix;
       if (this.geographyDirty === read.geographyRevision) this.geographyDirty = undefined;
       if (this.weatherDirty === read.weatherRevision) this.weatherDirty = undefined;
+      if (this.movementDirty === read.movementRevision) this.movementDirty = undefined;
       if (!this.pending || read.contextSequence >= this.pending.contextSequence) {
         this.pending = undefined; if (this.retry) clearTimeout(this.retry);
       }
@@ -408,20 +443,20 @@ export class LocationContext {
   private clear(preserveRecall = false) {
     if (!preserveRecall) this.recallGeneration++;
     this.mobility?.clear();this.mobilityAllowed=false;this.weatherDirty=undefined;this.weatherEpoch=undefined;
-    this.stopGeography();this.generation++; this.sharingId = undefined; this.owner = undefined; this.leaseUntil = 0; this.sequence = -1;
+    this.clearMovement(); this.stopGeography();this.generation++; this.sharingId = undefined; this.owner = undefined; this.leaseUntil = 0; this.sequence = -1;
     this.latest = undefined; this.reads.clear(); this.mobilityReads.clear(); this.outcomes.clear(); this.pending = undefined; this.lastAnchor = undefined; this.lastEventAt = -Infinity;
     if (this.retry) clearTimeout(this.retry); this.retry = undefined;
     this.changes.emit();
   }
   private maybeEvent() {
     if (!this.usable() || !this.active() || !this.latest) return;
-    const enriched=(!!this.geographyDirty&&this.latest.geographyRevision===this.geographyDirty)||(!!this.weatherDirty&&this.latest.weatherRevision===this.weatherDirty);
+    const enriched = this.hasPendingContextChange();
     if (this.pending && this.now() - this.pending.createdAt < 120_000) {if(enriched)this.scheduleContextEvent();return;}
     const fix = this.latest.fix;
     const moved = !this.lastAnchor || distanceMeters(fix, this.lastAnchor) >= Math.max(50, fix.accuracy + this.lastAnchor.accuracy);
     if ((!moved&&!enriched) || this.now() - this.lastEventAt < 30_000) {if(enriched)this.scheduleContextEvent();return;}
     this.lastEventAt = this.now();
-    this.pending = { id: randomUUID(), contextSequence:this.latest.contextSequence, anchor: fix, createdAt: this.now(), status: 'sending', attempts: 0, geographyRevision:this.latest.geographyRevision, weatherRevision:this.latest.weatherRevision };
+    this.pending = { id: randomUUID(), contextSequence:this.latest.contextSequence, anchor: fix, createdAt: this.now(), status: 'sending', attempts: 0, movementRevision: this.latest.movementRevision, geographyRevision:this.latest.geographyRevision, weatherRevision:this.latest.weatherRevision };
     void this.deliver(this.pending, this.generation);if(enriched)this.scheduleContextEvent();
   }
   private async deliver(pending: Pending, generation: number) {
@@ -440,6 +475,7 @@ export class LocationContext {
     if (pending.status === 'accepted') { this.delivered++; this.lastAnchor = pending.anchor;
       if(this.geographyDirty===pending.geographyRevision)this.geographyDirty=undefined;
       if(this.weatherDirty===pending.weatherRevision)this.weatherDirty=undefined;
+      if(this.movementDirty===pending.movementRevision)this.movementDirty=undefined;
     }
     if (status === 410 && this.disk.subscription?.id === sub.id) { delete this.disk.subscription; this.save();this.syncGeography(); }
     if ((status === 0 || status === 429 || status >= 500) && pending.attempts < 3) {
@@ -510,9 +546,14 @@ export class LocationContext {
     }
     this.maybeEvent();this.changes.emit();
   }
+  private hasPendingContextChange() {
+    return (this.movementDirty !== undefined && this.latest?.movementRevision === this.movementDirty) ||
+      (!!this.geographyDirty && this.latest?.geographyRevision === this.geographyDirty) ||
+      (!!this.weatherDirty && this.latest?.weatherRevision === this.weatherDirty);
+  }
   private scheduleContextEvent() {
     if(this.contextEvent)clearTimeout(this.contextEvent);this.contextEvent=undefined;
-    if(!((this.geographyDirty&&this.latest?.geographyRevision===this.geographyDirty)||(this.weatherDirty&&this.latest?.weatherRevision===this.weatherDirty))||!this.usable()||!this.active())return;
+    if(!this.hasPendingContextChange()||!this.usable()||!this.active())return;
     const deadline=Math.max(this.lastEventAt+30_000,this.pending?this.pending.createdAt+120_000:this.now());
     this.contextEvent=setTimeout(()=>{this.contextEvent=undefined;this.syncGeography();this.maybeEvent();},Math.max(1,deadline-this.now()));this.contextEvent.unref();
   }
