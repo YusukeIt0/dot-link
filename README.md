@@ -220,4 +220,4 @@ Dot Link is a free, independently maintained open-source project. If you find it
 
 Dot Link’s own source code and documentation are available under the [Apache License 2.0](LICENSE). See the [project attribution](NOTICE), [third-party licenses and source information](docs/dependencies.md), and [names and artwork policy](TRADEMARKS.md).
 
-On the main branch, the transition starts with the commit that merges [the license migration, PR #538](https://github.com/YusukeIt0/dot-link/pull/538). The first Mac and Even releases built from that change are pending. Earlier copies, commits, releases and forks retain their [original MIT permissions](distribution/licenses/Dot-Link-legacy-MIT.txt). Dot Link is independent of OpenAI, Even Realities and Tailscale.
+On the main branch, the transition starts with the commit that merges [the license migration, PR #538](https://github.com/YusukeIt0/dot-link/pull/538). Mac 0.6.0 and Even 0.5.3 are the first versions built from it. Earlier copies, commits, releases and forks retain their [original MIT permissions](distribution/licenses/Dot-Link-legacy-MIT.txt). Dot Link is independent of OpenAI, Even Realities and Tailscale.
