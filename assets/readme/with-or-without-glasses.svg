@@ -25,7 +25,7 @@
     <g transform="translate(456 104) scale(.19)"><path d="M 173.5 49.2 A 91 91 0 1 0 215.9 151.6" fill="none" stroke="#d1edc8" stroke-width="20" stroke-linecap="round"/><circle cx="128" cy="128" r="31" fill="#d1edc8"/></g>
 
     <g font-size="16" font-weight="600" fill="#ebeee9">
-      <text x="84" y="92">iPhone</text>
+      <text x="84" y="92">iPhone · Even app</text>
       <text x="84" y="184">Your Mac</text>
       <text x="480" y="174" text-anchor="middle">Your Dot</text>
       <text x="756" y="92">Wearing G2</text>
@@ -33,7 +33,7 @@
     </g>
     <g font-size="13" fill="#aebdaf">
       <text x="84" y="111">Location, nearby places, routes</text>
-      <text x="84" y="128">while Dot Link runs in the Even app</text>
+      <text x="84" y="128">while Dot Link is running</text>
       <text x="84" y="203">Recent places, health, home</text>
       <text x="84" y="220">and Mac notifications</text>
       <text x="480" y="193" text-anchor="middle" fill="#9de591">Same context, same chat</text>

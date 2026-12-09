@@ -2,6 +2,39 @@
 
 [Quickstart](https://github.com/YusukeIt0/dot-link#quickstart) · [Installation](#manual-installation) · [Dot connection](#dot-connection) · [Speech](#speech) · [Notifications](#mac-notifications) · [Location](#location-sharing) · [Updates](#updates) · [Troubleshooting](#troubleshooting)
 
+## At a glance
+
+Dot Link connects four things. Each connection is set up once and reused.
+
+```mermaid
+flowchart LR
+  G2["Even G2"] <-->|Bluetooth| Phone["iPhone<br/>Dot Link in the Even app"]
+  Phone <-->|"Tailscale + pairing code"| Mac["Mac<br/>Dot Link app"]
+  Mac <-->|"OpenAI tunnel + API key"| Dot["Your Dot<br/>in ChatGPT"]
+```
+
+Set them up in this order:
+
+| Step | What you do | Guide |
+| --- | --- | --- |
+| 1. Install | Install Dot Link on the Mac and choose **Prepare this Mac** | [Installation](#manual-installation) |
+| 2. Tailscale | Connect the Mac and iPhone to the same Tailscale network, with HTTPS enabled | [Tailscale HTTPS setup](#tailscale-https-setup) |
+| 3. Dot | Enter a tunnel ID and API key in the Mac app, then add the Dot Link plugin in ChatGPT | [Dot connection](#dot-connection) |
+| 4. Even | Enter a one-time pairing code from the Mac in the Even companion | [Pair Even](https://github.com/YusukeIt0/dot-link#3-pair-even) |
+
+After setup, you choose what Dot can use. Each option can be turned off again at any time.
+
+| Option | What Dot can use | Where to turn it on | Guide |
+| --- | --- | --- | --- |
+| Location | Your current location, with nearby streets, areas and terrain | Even: **Sharing settings → Share my location** | [Location sharing](#location-sharing) |
+| Walking and terrain | Walking routes and terrain to a destination you ask about | Even: **Sharing settings → Walking and terrain information** | [Location sharing](#location-sharing) |
+| Recent places | Up to seven days of places and movement | Even: **Sharing settings → Remember recent places** | [Remember recent places](#remember-recent-places) |
+| History | Saved records to look back on, for the period you choose | Even: **Sharing settings → History** | [Looking back with Dot](#looking-back-with-dot) |
+| Weather | Forecasts and nearby rain estimates | Even: **Sharing settings → Weather context** | [Weather](#optional-weather-context) |
+| Mac notifications | New notifications on your Mac | Mac: **Permissions**, then **Share all Mac notifications with Dot** | [Mac notifications](#mac-notifications) |
+| SwitchBot | Readings from your SwitchBot devices, and control of supported ones | Mac: **Connections → SwitchBot**, then Even: **Sharing settings → SwitchBot** | [SwitchBot](#optional-switchbot-context) |
+| Polar health | Sleep, activity, heart rate and recovery from Polar | Mac: **Healthcare settings → Connect Polar**, then Even: **Sharing settings → Health context** | [Polar health](#polar-health-context) |
+
 ## Setup and recovery with your assistant
 
 Give your assistant the [Dot Link repository](https://github.com/YusukeIt0/dot-link) and describe what you want to do. It can use the terminal, browser and Mac controls already available to it. A browser-only assistant can guide you through the same screens. You choose when to share the status with it. This works with your existing account and requires no assistant plugin registration.
@@ -117,17 +150,39 @@ The first answer is shown with its question. Follow-up answers appear on separat
 
 If **Could not send.** appears, your draft stays in the composer. Tap **Send** when you want to try again. The Mac automatically tries the available network addresses for your Dot.
 
-With Even 0.4.7 and Mac 0.5.11, **Wearing** means the connected G2 reports that it is outside its case. This includes glasses on a desk. Replies go to G2 in this mode, including after reopening Dot Link with the glasses already on. **In case** sends replies to your existing ChatGPT Dot conversation. A question asked in that chat stays there.
+With Even 0.4.7 and Mac 0.5.11 or later, the state that the connected G2 reports decides where a reply goes:
 
-If the case state is **Unknown** or the phone switches networks, the Mac holds the reply for up to ten seconds and checks again. A fresh **Wearing** or **In case** reading selects the destination immediately. At the deadline the reply goes to the existing Dot chat once. Reconnecting later does not repeat that answer on G2.
+| G2 state | Where the reply goes |
+| --- | --- |
+| **Wearing**: the glasses are outside their case, including on a desk | G2, including after reopening Dot Link with the glasses already on |
+| **In case** | Your existing Dot conversation in ChatGPT |
+| **Unknown**, or the phone is switching networks | The Mac holds the reply for up to ten seconds and checks again. A fresh **Wearing** or **In case** reading selects the destination immediately. At the deadline the reply goes to your Dot chat once; reconnecting later does not repeat it on G2. |
 
-The iPhone header shows the Even app version next to the connected Mac version. Below it are the Mac and Dot connections and the G2 state. A check means connected, a cross means disconnected, and a dash means the connection is still unknown. An older Mac may show a dash for its version.
+A question asked in your Dot chat stays there.
+
+The iPhone header shows the Even app version next to the connected Mac version. Below it are the Mac and Dot connections and the G2 state:
+
+| Mark | Meaning |
+| --- | --- |
+| ✓ | Connected |
+| × | Disconnected |
+| — | Still unknown. An older Mac may also show a dash for its version. |
 
 If your Mac updates first and you still have Even 0.4.2, you can keep asking questions from G2. Open your usual Dot chat for the answer. The glasses show a short cue in the question's history and finish waiting. Updating the companion enables G2 delivery when the glasses are available.
 
 Keep Dot Link running in Even Hub to let it answer the Mac while you use another iPhone app. In ChatGPT, open **Plugins → your existing Dot Link plugin → Settings → Update tools**. Return to the same Dot conversation. When any current work has finished, open the Dot's action menu at the top and select **Restart**. The updated tools let Dot read an individual shared Mac notification and continue a G2 reply in your chat. Your existing pairing and sharing choices carry over.
 
-Hold to record on G2 and release to stop, or tap the microphone in the Even companion. Tap the same button again to stop and transcribe; the adjacent trash button discards recording or transcription without sending. Recordings are limited to 30 seconds. **Send after transcription** is on by default; turn it off to edit the text before sending with the up arrow. Use the left/right arrows to browse conversation history and the speaker button to turn read aloud on or off. **Display settings** controls idle timeout, wake gestures and head-raise behavior.
+| To | Do this |
+| --- | --- |
+| Record on G2 | Hold to record and release to stop |
+| Record on the phone | Tap the microphone. Tap it again to stop and transcribe. |
+| Discard a recording or transcription | Tap the trash button next to the microphone. Nothing is sent. |
+| Review text before sending | Turn off **Send after transcription** (on by default), edit the text, then send with the up arrow |
+| Browse conversation history | Use the left and right arrows |
+| Turn read aloud on or off | Tap the speaker button |
+| Change idle timeout, wake gestures and head-raise behavior | Open **Display settings** |
+
+Recordings are limited to 30 seconds.
 
 To delete a local conversation, use the arrows to select its question, answer or a follow-up on the paired phone. Choose **Delete from this Mac** and confirm. Deleting any part of that exchange removes the question, first answer and linked follow-ups. Deleting a standalone message from Dot removes that message. To forget a saved place, ask Dot in the paired conversation. ChatGPT manages its own copy of the conversation.
 
@@ -145,9 +200,14 @@ Selecting or taking a photo adds it to your draft. Tap **Send** when ready, or d
 
 Speech input requires Even 0.2.14 or later. Provider labels and detailed errors require 0.2.19; all six provider/model labels require 0.2.21. If these are missing, update the companion through Even Hub.
 
-**Speech input** on the Mac offers local Whisper small and external services: Soniox, ElevenLabs, Microsoft, OpenAI and AssemblyAI. Enter your own service key in the app. Microsoft also needs an Azure Speech resource endpoint; use **About the endpoint** for instructions.
+Choose the service in **Speech input** on the Mac:
 
-Local Whisper is free and runs on your Mac. External recordings go directly from the Mac to the selected service, under your account's charges and limits. Changes apply to the next recording; there is no automatic fallback. Saving a key does not test provider access—try a recording. Typed messages do not use speech recognition. Your Mac checks recordings for speech before using any recognition service. A recording with no detected speech sends no message, even when automatic sending is enabled. The check uses the same policy for every language; it does not authenticate the speaker.
+| Service | Where recordings go | Cost | What you need |
+| --- | --- | --- | --- |
+| Local Whisper small | Stays on your Mac | Free | Nothing extra |
+| Soniox, ElevenLabs, Microsoft, OpenAI or AssemblyAI | Directly from the Mac to the selected service | Your account's charges and limits | Your own service key, entered in the app. Microsoft also needs an Azure Speech resource endpoint; use **About the endpoint** for instructions. |
+
+Changes apply to the next recording; there is no automatic fallback. Saving a key does not test provider access—try a recording. Typed messages do not use speech recognition. Your Mac checks recordings for speech before using any recognition service. A recording with no detected speech sends no message, even when automatic sending is enabled. The check uses the same policy for every language; it does not authenticate the speaker.
 
 Keys are stored separately in macOS Keychain. Choose **Always Allow** when prompted; an app update may require permission again. To replace a key, delete it and save the new one. Deleting the active service key switches speech input back to Whisper.
 
@@ -252,7 +312,14 @@ Updates preserve connection settings, pairing and history. After recovery succee
 
 If you remove a pairing and create a new one, the Mac keeps the questions, replies and announcements addressed to the former pairing under its usual history limit. The new pairing can see its own messages and older history that predates pairing-specific delivery.
 
-When an update changes Dot's tools, open **Plugins** in ChatGPT, select the installed Dot Link plugin, then choose **Settings → Update tools**. Go back to your usual Dot conversation, finish any work in progress, and select **Restart** in its top action menu. If a new tool is still missing after the restart, ask that Dot to rediscover the tools on its existing Dot Link connection.
+When an update changes Dot's tools:
+
+1. In ChatGPT, open **Plugins** and select the installed Dot Link plugin.
+2. Choose **Settings → Update tools**.
+3. Go back to your usual Dot conversation and finish any work in progress.
+4. Select **Restart** in its top action menu.
+
+If a new tool is still missing after the restart, ask that Dot to rediscover the tools on its existing Dot Link connection.
 
 ## Troubleshooting
 
@@ -284,7 +351,12 @@ Mac 0.4.7 may show only `SETUP_FAILED` and does not provide this diagnostic reco
 
 ## Pause, quit and uninstall
 
-Closing the Mac window keeps Dot Link running. **Pause** stops the relay and notification collection; **Quit** stops the app and its services. Reopen the app to resume with saved settings. Stopping services does not delete history.
+| Action | What stops | What is kept |
+| --- | --- | --- |
+| Close the Mac window | Nothing; Dot Link keeps running | Everything |
+| **Pause** | The relay and notification collection | Settings and history. Reopen the app to resume. |
+| **Quit** | The app and its services | Settings and history. Reopen the app to resume. |
+| **Uninstall Dot Link…** | Everything | Nothing. See below. |
 
 From Mac 0.4.38, if the running app is moved or removed, Quit may be unable to start its stop
 helper. Dot Link stays open and shows the original app location. Restore the

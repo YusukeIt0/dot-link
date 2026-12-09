@@ -1,11 +1,37 @@
 # Optional voice activation
 
-Enable **Talk with Hey XX** in Operation settings, between Location sharing and Display settings. It starts off. Say **Hey dot** (including the Japanese pronunciation ヘイ、ドット), wait for **Go ahead** on G2, then speak. The activation cue is independent of the interface language. A short silence ends the utterance; the existing automatic-send choice still applies. Say the cue again for each new utterance. Hold-to-talk remains available.
+## How to use
 
-To choose another name, enable **Change the name** below the wake switch, enter 1–24 ASCII letters after the fixed **Hey**, and save. Even, Siri and Meta are reserved (case-insensitive). The custom cue replaces Hey dot and uses English pronunciation; recognition depends on the name and speaker. Turning the custom-name option off restores Hey dot. The selected name also appears in conversation speaker labels and reply status; it does not rename your ChatGPT account or Dot Link. Name changes persist separately from the listening switch and never turn listening on. On restore, a valid Even-native record takes precedence over browser storage; an invalid native record restores Dot defaults, while a missing native record keeps the browser choice. A choice saved in the current session wins over a pending restore. A change applies without restarting; an ongoing utterance finishes with its original name before the detector switches.
+1. Open **Operation settings** and turn on **Talk with Hey XX**, between Location sharing and Display settings. It starts off.
+2. Say **Hey dot**. The Japanese pronunciation ヘイ、ドット also works. The cue does not depend on the interface language.
+3. Wait for **Go ahead** on G2, then speak.
+4. A short silence ends the utterance. The existing automatic-send choice still applies.
 
+Say the cue again for each new utterance. Hold-to-talk remains available.
 
-Detection runs locally in the phone's Even WebView worker while Dot Link is active on G2, including app-level display blanking. It does not launch an exited app. iOS suspension, Even background audio delivery, recognition in noise, false activations and battery impact require physical validation; a connected SDK alone is not proof. If audio stops for five seconds, the listener closes and asks for OFF/ON retry instead of accumulating audio.
+## Choose another name
+
+1. Turn on **Change the name** below the wake switch.
+2. Enter 1–24 ASCII letters after the fixed **Hey**, and save.
+
+| | Details |
+| --- | --- |
+| Reserved names | Even, Siri and Meta, in any letter case |
+| Pronunciation | The custom cue replaces Hey dot and uses English pronunciation. Recognition depends on the name and speaker. |
+| Returning to Hey dot | Turn the custom-name option off |
+| Where the name appears | Conversation speaker labels and reply status. It does not rename your ChatGPT account or Dot Link. |
+| Listening | Name changes are saved separately from the listening switch and never turn listening on. A change applies without restarting; an ongoing utterance finishes with its original name before the detector switches. |
+
+On restore, a valid Even-native record takes precedence over browser storage; an invalid native record restores Dot defaults, while a missing native record keeps the browser choice. A choice saved in the current session wins over a pending restore.
+
+## Limits
+
+| | Details |
+| --- | --- |
+| Where detection runs | Locally in the phone's Even WebView worker while Dot Link is active on G2, including app-level display blanking |
+| Closed app | The cue does not launch an exited app |
+| Audio stops | After five seconds without audio, the listener closes and asks you to turn it off and on again, rather than accumulating audio |
+| Not yet validated | iOS suspension, Even background audio delivery, recognition in noise, false activations and battery impact require physical validation; a connected SDK alone is not proof |
 
 ## Audio path
 
