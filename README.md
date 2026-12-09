@@ -45,6 +45,7 @@ You still need Even G2, the Even app and pairing to set up Dot Link. Putting the
 - **2026-10-25** · [Dot Link launched on Product Hunt](https://www.producthunt.com/products/dot-link)
 - **2026-10-28** · [Featured by Ninja AI Tools in “12 Crazy AI Tools You Never Heard Of”](https://www.facebook.com/ninjaaitools/posts/3288243901376851/)
 - **2026-12-05** · [Cross-factor relationship context, a virtual knowledge graph across Dot Link's decision factors](https://github.com/YusukeIt0/dot-link/issues/529)
+- **2026-12-06–08** · [Field-tested in Vietnam without researching the destination, relying on Dot Link's context-aware guidance](https://github.com/YusukeIt0/dot-link/issues/573#issuecomment-7545514303)
 
 ## What changes with Dot Link?
 
