@@ -8,7 +8,7 @@ Dot Link’s own source and documentation use Apache-2.0 from the [migration rev
 | whisper.cpp | 1.9.6 | MIT |
 | OpenAI tunnel-client | 0.0.22 | Apache-2.0, upstream NOTICE and bundled dependency notices |
 | Sparkle | 2.10.1 | Upstream Sparkle license |
-| Even Hub SDK | `package.json` (exact pin) | MIT |
+| Even Hub SDK (`@evenrealities/even_hub_sdk`) | `package.json` (exact pin) | MIT |
 | @evenrealities/pretext | `package.json` (exact pin) | MIT declared in the published package, including embedded font metrics. The tarball supplies no separate copyright line or license file. |
 | h5wasm | `package.json` (exact pin) | NIST notice and attribution, HDF5 and compiled runtime notices in `distribution/licenses/h5wasm-NOTICE.txt` |
 | hyparquet | `package.json` (exact pin) | MIT |
@@ -19,7 +19,7 @@ Dot Link’s own source and documentation use Apache-2.0 from the [migration rev
 | Wake WASM: ONNX Runtime / Emscripten | 1.28.2 / 4.0.23 | Bundled third-party notices in `wake-assets/THIRD-PARTY-NOTICES.txt` |
 | qrcode and transitive npm dependencies | package-lock.json | Individual package license files |
 
-npm dependencies are pinned exactly in `package.json` and `package-lock.json` and updated through reviewed Dependabot pull requests, so this table lists their licenses rather than repeating their versions. Bundled runtime versions above are checked against their pins by `tests/dependency-docs.test.mjs`. See [dependency updates](dependency-updates.md).
+npm dependencies are pinned exactly in `package.json` and `package-lock.json` and updated through reviewed Dependabot pull requests, so this table lists their licenses rather than repeating their versions. `tests/dependency-docs.test.mjs` checks the bundled runtime versions above against their pins. It derives the npm checks from `package.json`, `src/` imports and the Mac payload rules: each runtime dependency needs one row here, frontend imports need versioned entries in `public/THIRD_PARTY_NOTICES.txt`, and every npm package copied into the Mac payload needs a license file. See [dependency updates](dependency-updates.md).
 
 Geographic map data is downloaded separately from Overture Maps and retains its [source-specific attribution and licenses](https://docs.overturemaps.org/attribution/); it is not covered by the project source license.
 
