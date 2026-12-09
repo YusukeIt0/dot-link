@@ -38,14 +38,14 @@ Dot Link has no app analytics. Diagnostic files are not sent to the developer au
 
 | Information | How long | How to remove it |
 | --- | --- | --- |
-| Conversations and shared notifications | The latest 100 of each. They are not deleted by age. | Delete a conversation from the paired phone. Uninstalling moves all history to Trash. |
+| Conversations and shared notifications | The latest 100 conversations and 100 notifications, plus up to 1,000 messages from Dot. They are not deleted by age. | Delete a conversation from the paired phone. Uninstalling moves all history to Trash. |
 | Photos | Until Dot replies, 24 hours pass, or the conversation leaves the latest 100 | Removed automatically |
 | Recent places | Up to seven days | **Delete history** |
 | Polar health | Measurements for up to seven days, encrypted. The latest profile stays until deleted. | **Delete health data** |
 | History you choose to keep | Seven days, one month, six months or one year | **Sharing settings → History**, then **Delete** for that source |
 | Map data cache | Removed after 30 days without use. At most 256 MiB. | Uninstall |
 | Saved places and Home devices | Until you change or forget them | Ask Dot to forget them |
-| Keys and connection settings | Until you uninstall. Speech service keys are in macOS Keychain; other credentials are in owner-only files. | **Uninstall Dot Link…** |
+| Keys and connection settings | Until you uninstall. Speech service keys and SwitchBot credentials are in macOS Keychain. Other credentials, such as the tunnel's, are in owner-only files. | **Uninstall Dot Link…** |
 
 Deleting information on your Mac cannot remove what was already sent to Dot or other services. Their own settings and policies apply.
 
