@@ -12,7 +12,7 @@ import { deviceServer } from '../server/device.ts';
 import { G2DeliveryAvailability } from '../server/g2-availability.ts';
 import { ArchiveAuthority } from '../server/history/archive-authority.ts';
 import { EnvironmentHistory } from '../server/history/environment-history.ts';
-import { mobilityArchiveRecords, weatherArchiveRecords } from '../server/history/environment-fields.ts';
+import { environmentFields, mobilityArchiveRecords, weatherArchiveRecords } from '../server/history/environment-fields.ts';
 import { bridgeServer, decisionFactorReaders, registerDecisionFactor } from '../server/http.ts';
 import { decisionFactorTool } from '../server/context-guidance.ts';
 import { LocationContext } from '../server/location.ts';
@@ -340,6 +340,28 @@ test('a historical plan selects forecast evidence at its requested point and loc
     result.evidence.flatMap(entry => entry.forecast.map(sample => sample.temperature_c));
 
   const ref = await planRef();
+  const catalog = await relay.tool('read_related_context', {});
+  assert.deepEqual(catalog.edges.find((edge: {relation: string}) => edge.relation === 'forecast_at').fields,
+    environmentFields.weather);
+  const traversal = {kind: 'archived_plan', reference: ref, via: ['requested_destination', 'forecast_at'],
+    window: {start_at: iso(valid), end_at: iso(valid + 1000), known_at: iso(first)}, fields: ['temperature_c']};
+  const rejected = (patch: object) => relay.tool('read_related_context', {...traversal, ...patch});
+  const unsupported = await rejected({});
+  assert.equal(unsupported.data.reason, 'invalid_arguments');
+  assert.match(unsupported.message, /temperature, humidity/);
+  assert.deepEqual(await rejected({reference: randomUUID()}), unsupported);
+  assert.match((await rejected({fields: ['temperature', 'temperature']})).message, /distinct field/);
+  assert.match((await rejected({reference: 'private-input'})).message, /UUID/);
+  assert.match((await rejected({window: {...traversal.window, known_at: iso(Date.now() + hour)}})).message, /known_at.*at or before now/);
+  assert.match((await rejected({window: {...traversal.window, end_at: iso(valid + 8 * 24 * hour)}})).message, /positive interval up to seven days/);
+  // Direct history covers both same-label entrances. The original requested
+  // point and cutoff distinguish the selected evidence without another resolver.
+  const direct = await relay.tool('get_factor_history', {...traversal.window, fields: {weather: ['place', 'temperature']}});
+  const weatherPage = direct.sources.weather;
+  assert.equal(weatherPage.next_cursor, null);
+  assert.deepEqual(weatherPage.entries.map((row: {place: {place: typeof north}; forecast: {temperature_c: number}[]}) =>
+    [row.place.place.latitude, row.place.place.longitude, row.forecast[0].temperature_c]).sort(),
+    [[north.latitude, north.longitude, 26], [south.latitude, south.longitude, 33]].sort());
   const sealed = relay.environment.sealPlan(ref);
   assert(sealed);
   assert.deepEqual([sealed.owner, sealed.latitude, sealed.longitude], [owner, north.latitude, north.longitude]);

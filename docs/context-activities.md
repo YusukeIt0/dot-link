@@ -22,7 +22,12 @@ evidence need not interrupt the conversation or prompt another settings request.
 Silence is a valid result.
 
 Use evidence you already have when it answers the question. If a known reader can
-answer for the target, call it directly. When a connection between sources is unclear, `discover_related_context` can
+answer for the target, call it directly. For an earlier forecast at a known
+point, select `place` with the required weather fields in one History request.
+Use the forecast validity window and the applicable `known_at` cutoff. For a
+specified-place forecast, match the original requested coordinates to the
+target. A rounded forecast grid or shared label alone cannot resolve it.
+When a connection between sources is unclear, `discover_related_context` can
 suggest the next reader. An empty request lists the installed mappings. Each
 `from` path names an ordinary reader followed by the field in its result that
 holds the starting identifier. For example, copy the location read's
@@ -76,7 +81,8 @@ alternative unresolved. An empty complete search means no matching retained
 forecast was found. The lookup makes no provider requests.
 
 The empty request to `read_related_context` describes the installed roots and
-directions. A request can follow up to four named relations. The relay bounds
+directions, including the selectable fields declared by a final relation such as
+`forecast_at`. A request can follow up to four named relations. The relay bounds
 candidate and evidence volume and checks each contributing source before
 returning evidence. Use every contributing page's response mapping. After a
 relay restart or reference expiry, obtain a new authorized starting read.
