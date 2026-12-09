@@ -222,10 +222,11 @@ minute; the acquisition cache enforces much longer external-request limits.
 Time advances select the appropriate forecast sample and future intervals. Current
 sample values (including temperature/humidity), model updates and status changes
 produce new decision contexts. Retrieval/check timestamps alone do not. Identical
-weather survives same-cell phone updates. When the same model edition shows identical conditions and
-precipitation intervals at every lead time, advancing by one forecast hour
-updates the valid times without waking Dot again. An approaching change in the
-forecast still gives Dot an opportunity to decide. Moving to another cell removes old
+weather survives same-cell phone updates. A one-hour shift updates the readable
+valid times silently only if the same edition has identical values and interval
+coverage at every lead time across the entire 36-hour outlook. Even a dry
+forecast with hourly variation in temperature or wind still triggers reevaluation.
+Moving to another cell removes old
 weather immediately. Late requests recheck the original lease, owner, consent and
 cell, with the existing 100-metre movement guard too.
 

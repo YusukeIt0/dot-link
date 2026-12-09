@@ -290,10 +290,11 @@ test('an identical hourly window stays readable without another wake, while appr
   const hour = 3_600_000, start = Date.parse('2026-11-10T09:00:00Z');
   const iso = (time: number) => new Date(time).toISOString();
   let rainAt = -1;
+  let varyingTemperature = false;
   f.setLoad(async point => {
     const samples = Array.from({length: 44}, (_, i) => {
       const at = start + i * hour;
-      return {valid_at: iso(at), temperature_c: 20, humidity_percent: 65, wind_m_s: 2,
+      return {valid_at: iso(at), temperature_c: varyingTemperature ? 20 + i / 10 : 20, humidity_percent: 65, wind_m_s: 2,
         wind_from_degrees: 90, pressure_hpa: 1000, cloud_percent: 20,
         precipitation: [{from: iso(at), until: iso(at + hour), hours: 1 as const,
           amount_mm: i === rainAt ? 8 : 0, probability_percent: null, symbol: null}]};
@@ -333,6 +334,18 @@ test('an identical hourly window stays readable without another wake, while appr
   await pass(59);
   assert.equal(f.events.length, steady + 2);
   assert.equal(f.location.read().context!.weather!.current!.precipitation[0].amount_mm, 8);
+  // Dry weather with a diurnal temperature change is still new evidence at the next hour.
+  rainAt = -1;
+  varyingTemperature = true;
+  await pass(1);
+  await f.subscribe();
+  await pass(1);
+  const varied = f.events.length;
+  await pass(58);
+  assert.equal(f.events.length, varied + 1);
+  const dry = f.location.read().context!.weather!.current!;
+  assert.equal(dry.temperature_c, 20.3);
+  assert.equal(dry.precipitation[0].amount_mm, 0);
 });
 
 test('automatic checks require subscription and coalesce concurrent same-cell readers',async t=>{
