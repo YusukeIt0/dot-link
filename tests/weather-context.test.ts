@@ -13,7 +13,7 @@ import type {CaptureEnvironment, EnvironmentWriter} from '../server/history/envi
 import type {ArchiveInput} from '../server/history/archive-store.ts';
 import {ArchiveAuthority} from '../server/history/archive-authority.ts';
 import {EnvironmentHistory} from '../server/history/environment-history.ts';
-import {WeatherService} from '../server/weather/service.ts';
+import {WeatherService, weatherEvidence} from '../server/weather/service.ts';
 import {WeatherCache} from '../server/weather/cache.ts';
 import {Bridge} from '../server/bridge.ts';
 import {rpc} from '../server/http.ts';
@@ -283,6 +283,56 @@ test('clock advancement changes cached temperature and humidity without another 
  const id=f.location.read().context!.context_id;await f.location.respond({context_id:id,disposition:'silent'});
  now+=3_600_000;f.advance(3_600_000);f.enable();f.update();await f.subscribe();await weather.refresh();
  const next=f.location.read().context!;assert.equal(next.weather!.current!.temperature_c,25);assert.equal(next.weather!.current!.humidity_percent,80);assert.equal(calls,1);
+});
+
+test('an identical hourly window stays readable without another wake, while approaching or revised rain wakes Dot', async t => {
+  const f = fixture(t);
+  const hour = 3_600_000, start = Date.parse('2026-11-10T09:00:00Z');
+  const iso = (time: number) => new Date(time).toISOString();
+  let rainAt = -1;
+  f.setLoad(async point => {
+    const samples = Array.from({length: 44}, (_, i) => {
+      const at = start + i * hour;
+      return {valid_at: iso(at), temperature_c: 20, humidity_percent: 65, wind_m_s: 2,
+        wind_from_degrees: 90, pressure_hpa: 1000, cloud_percent: 20,
+        precipitation: [{from: iso(at), until: iso(at + hour), hours: 1 as const,
+          amount_mm: i === rainAt ? 8 : 0, probability_percent: null, symbol: null}]};
+    });
+    const forecast = {provider: 'met-norway-locationforecast-2' as const, point: weatherQueryPoint(point),
+      elevation_m: 0, updated_at: iso(start), samples,
+      edition: createHash('sha256').update(JSON.stringify(samples)).digest('hex')};
+    return weatherEvidence(forecast.point, {key: 'fixture', forecast, deprecated: false, refreshFailed: false, retrievedAt: start, checkedAt: start,
+      nextRequestAt: start + 8 * hour}, f.now());
+  });
+  f.enable(); f.update(); f.consent(); await f.weather.read({mode: 'current'}); await f.subscribe(); await flush();
+  async function acknowledge() {
+    const current = f.location.read().context!;
+    await f.location.respond({context_id: current.context_id, disposition: 'silent'});
+  }
+  await acknowledge();
+  // Keep the fix and subscription continuously fresh. Allow the initial stay transition to settle.
+  async function pass(minutes: number) {
+    for (let i = 0; i < minutes; i++) {
+      f.advance(60_000); f.update(); await f.weather.refresh(); await flush();
+      if (f.location.read().context!.update_id) await acknowledge();
+    }
+  }
+  await pass(5);
+  const steady = f.events.length;
+  await pass(36);
+  assert.equal(f.events.length, steady);
+  assert.equal(f.location.read().context!.weather!.current!.valid_at, iso(start + hour));
+  // The timestamp of this edition stays the same, but a previously dry period is now wet.
+  rainAt = 2;
+  await pass(1);
+  assert.equal(f.events.length, steady + 1);
+  const nextRain = f.location.read().context!.weather!.forecast[0].precipitation[0];
+  assert.equal(nextRain.amount_mm, 8);
+  assert.equal(nextRain.from, iso(start + 2 * hour));
+  await f.subscribe(); // Keep the subscription alive across its one-hour default expiry.
+  await pass(59);
+  assert.equal(f.events.length, steady + 2);
+  assert.equal(f.location.read().context!.weather!.current!.precipitation[0].amount_mm, 8);
 });
 
 test('automatic checks require subscription and coalesce concurrent same-cell readers',async t=>{
