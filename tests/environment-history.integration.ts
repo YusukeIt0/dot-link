@@ -12,7 +12,7 @@ import { deviceServer } from '../server/device.ts';
 import { G2DeliveryAvailability } from '../server/g2-availability.ts';
 import { ArchiveAuthority } from '../server/history/archive-authority.ts';
 import { EnvironmentHistory } from '../server/history/environment-history.ts';
-import { environmentFields, mobilityArchiveRecords, weatherArchiveRecords } from '../server/history/environment-fields.ts';
+import { mobilityArchiveRecords, weatherArchiveRecords } from '../server/history/environment-fields.ts';
 import { bridgeServer, decisionFactorReaders, registerDecisionFactor } from '../server/http.ts';
 import { decisionFactorTool } from '../server/context-guidance.ts';
 import { LocationContext } from '../server/location.ts';
@@ -341,8 +341,8 @@ test('a historical plan selects forecast evidence at its requested point and loc
 
   const ref = await planRef();
   const catalog = await relay.tool('read_related_context', {});
-  assert.deepEqual(catalog.edges.find((edge: {relation: string}) => edge.relation === 'forecast_at').fields,
-    environmentFields.weather);
+  const forecastFields = catalog.edges.find((edge: {relation: string}) => edge.relation === 'forecast_at').fields;
+  assert.deepEqual(forecastFields, ['temperature', 'humidity', 'wind', 'pressure', 'cloud', 'precipitation', 'place', 'status']);
   const traversal = {kind: 'archived_plan', reference: ref, via: ['requested_destination', 'forecast_at'],
     window: {start_at: iso(valid), end_at: iso(valid + 1000), known_at: iso(first)}, fields: ['temperature_c']};
   // Four observed request shapes, using only this test's synthetic reference.
@@ -365,6 +365,7 @@ test('a historical plan selects forecast evidence at its requested point and loc
   assert.equal(unsupported.data.reason, 'invalid_arguments');
   assert.match(unsupported.message, /temperature, humidity/);
   assert.deepEqual(await rejected({reference: randomUUID()}), unsupported);
+  assert.deepEqual(await rejected({fields: ['satellite_precipitation']}), unsupported);
   assert.match((await rejected({fields: ['temperature', 'temperature']})).message, /distinct field/);
   assert.match((await rejected({reference: 'private-input'})).message, /UUID/);
   assert.match((await rejected({window: {...traversal.window, known_at: iso(Date.now() + hour)}})).message, /known_at.*at or before now/);

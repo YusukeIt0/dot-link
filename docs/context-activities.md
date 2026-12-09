@@ -72,8 +72,8 @@ forecast validity window, the latest time by which the forecast had to be
 available on the Mac (`known_at`), and the weather fields that matter. A plan
 records a request. Its creation time cannot establish a journey or arrival time.
 
-This lookup can return archived forecast editions requested for the exact
-destination coordinates. A shared map label or weather cell cannot identify a
+This lookup returns archived model forecast editions requested for the exact
+destination coordinates. Use direct History for saved NOAA satellite estimates. A shared map label or weather cell cannot identify a
 meeting entrance. Compare provider issue time and local availability across
 eligible editions. Keep the same starting reference, path, window and fields
 when following a cursor. Partial coverage can leave a later edition or an
