@@ -345,12 +345,21 @@ test('a historical plan selects forecast evidence at its requested point and loc
     environmentFields.weather);
   const traversal = {kind: 'archived_plan', reference: ref, via: ['requested_destination', 'forecast_at'],
     window: {start_at: iso(valid), end_at: iso(valid + 1000), known_at: iso(first)}, fields: ['temperature_c']};
-  const legacyAttempt = await relay.tool('read_related_context', {
-    root: {kind: traversal.kind, ref}, relations: traversal.via, ...traversal.window, fields: ['temperature'],
-  });
-  assert.equal(legacyAttempt.data.reason, 'invalid_arguments');
-  assert.match(legacyAttempt.message, /kind, reference, via: \[relation, .*window: \{start_at, end_at, known_at\}, fields: \[field/);
-  assert.ok(!legacyAttempt.message.includes(ref));
+  // Four observed request shapes, using only this test's synthetic reference.
+  const root = {kind: traversal.kind, ref};
+  const sourceField = 'get_factor_history.sources.mobility.entries[].plan_ref';
+  const relations = traversal.via;
+  for (const misplaced of [
+    {root, relations},
+    {root: {kind: traversal.kind, plan_ref: ref}, plan_ref: ref, path: relations, relations},
+    {from: {...root, field: sourceField, plan_ref: ref}, root, path: relations, relations},
+    {from: sourceField, reference: ref, root, path: relations, relations},
+  ]) {
+    const attempt = await relay.tool('read_related_context', {...misplaced, ...traversal.window, fields: ['temperature']});
+    assert.equal(attempt.data.reason, 'invalid_arguments');
+    assert.match(attempt.message, /kind, reference, via: \[relation, .*window: \{start_at, end_at, known_at\}, fields: \[field/);
+    assert.ok(!attempt.message.includes(ref));
+  }
   const rejected = (patch: object) => relay.tool('read_related_context', {...traversal, ...patch});
   const unsupported = await rejected({});
   assert.equal(unsupported.data.reason, 'invalid_arguments');
