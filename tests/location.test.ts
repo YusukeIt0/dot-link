@@ -39,7 +39,10 @@ function fixture(t: {after: (fn: () => void) => void}) {
   const update = (latitude = 10, accuracy = 5) => context.update({sharing_id: sharing, sequence: ++sequence, fix: fix(latitude, accuracy)}, owner);
   const enable = () => context.control({sharing_id: sharing, enabled: true}, owner);
   const disable = () => context.control({sharing_id: sharing, enabled: false}, owner);
-  return {context, create, bridge, path, events, fix, update, enable, disable, sharing, advance: (ms: number) => {time += ms;},
+  const observe = (north: number, values: {speed?: number; heading?: number; accuracy?: number} = {}) =>
+    context.update({sharing_id: sharing, sequence: ++sequence,
+      fix: {...fix(10 + north / 111_195), ...values}}, owner);
+  return {context, create, bridge, path, events, fix, update, observe, enable, disable, sharing, advance: (ms: number) => {time += ms;},
     revokeOwner: () => {ownerAllowed = false;}, beforeAnnouncement: (hook: () => Promise<void>) => {beforeAnnouncement = hook;}};
 }
 
@@ -437,4 +440,80 @@ test('SDK coordinates with missing time, missing precision, stale time or invali
   const now = Date.now(), base = {latitude: 10, longitude: 20, accuracy: 5, timestamp: now};
   assert.ok(phoneLocation(base, now));
   for (const change of [{timestamp: undefined}, {accuracy: undefined}, {timestamp: now - 100_000}, {timestamp: now + 60_000}, {latitude: 91}, {longitude: NaN}, {accuracy: 1000}]) assert.equal(phoneLocation({...base, ...change}, now), undefined);
+});
+
+test('one location read distinguishes a sustained stay, departure and a brief pause', async t => {
+  const f = fixture(t);
+  await f.context.subscribe(request);
+  f.enable();
+  for (let i = 0; i <= 6; i++) {
+    if (i) f.advance(30_000);
+    f.observe(i % 2, {speed: 0});
+    await flush();
+    if (i === 0) await f.context.respond({context_id: f.context.read().context!.context_id, disposition: 'silent'});
+  }
+  const stay = f.context.read().context!;
+  assert.equal(stay.movement!.inference.state, 'candidate_stay');
+  assert.equal(stay.movement!.observations.clustered_s, 180);
+  assert.equal(f.events.length, 2, 'initial fix and one stay transition');
+  await f.context.respond({context_id: stay.context_id, disposition: 'silent'});
+  f.advance(30_000); f.observe(1); await flush();
+  assert.equal(f.events.length, 2);
+  f.advance(15_000); f.observe(18, {speed: 1.2, heading: 358}); await flush();
+  assert.equal(f.events.length, 2, 'one displaced observation cannot establish departure');
+  f.advance(15_000); f.observe(36, {speed: 1.2, heading: 1}); await flush();
+  const walk = f.context.read().context!;
+  assert.deepEqual(walk.movement!.inference, {state: 'moving', pace: 'walking_pace'});
+  assert.equal(f.events.length, 3, 'two resolved steps can establish departure before the usual 50 m trigger');
+  for (const event of f.events) assert.deepEqual(Object.keys(event.data).sort(), ['session_id','update_id']);
+  await f.context.respond({context_id: walk.context_id, disposition: 'silent'});
+  f.advance(15_000); f.observe(36, {speed: 0});
+  f.advance(15_000); f.observe(36, {speed: 0});
+  const pause = f.context.read().context!.movement!;
+  assert.equal(pause.inference.state, 'possible_pause');
+  assert.equal(pause.observations.clustered_s, 15);
+  assert.equal(pause.observations.recent_movement_s_ago, 30);
+  await flush();
+  assert.equal(f.events.length, 3);
+});
+
+test('road and rail with identical phone evidence retain the same ambiguous vehicle pace', t => {
+  const f=fixture(t); f.enable();
+  const driveOrTrain = (speed?: number) => {
+    for (const [step, bearing] of [[0, 359], [1, 2], [2, 0]]) {
+      f.advance(15_000); f.observe(300 * step, {speed, heading: bearing});
+    }
+    return f.context.read().context!.movement!;
+  };
+  const road = driveOrTrain(20);
+  f.advance(95_000);
+  const rail = driveOrTrain(); // No reported speed. Travel can still be supported by changing positions.
+  assert.deepEqual(road, rail);
+  assert.deepEqual(rail.inference, {state:'moving',pace:'vehicle_pace'});
+  assert.equal(rail.observations.heading_pattern, 'consistent');
+  f.advance(15_000); f.observe(600, {speed:0});
+  f.advance(30_000); f.observe(600, {speed:0});
+  assert.equal(f.context.read().context!.movement!.inference.state, 'possible_pause');
+});
+
+test('single fixes, repeated measurement timestamps, poor accuracy and interruptions do not build a stay', t => {
+  const f = fixture(t); f.enable();
+  for (let i = 0; i < 20; i++) f.observe(0, {speed:0});
+  assert.equal(f.context.read().context!.movement!.observations.measurements, 1);
+  for (let i = 0; i < 8; i++) {
+    f.advance(30_000); f.observe(i % 2 ? 42 : 0, {accuracy:65, speed:0});
+  }
+  assert.deepEqual(f.context.read().context!.movement!.inference, {state:'undetermined',pace:'undetermined'});
+  f.advance(91_000); assert.equal(f.context.read().context,null);
+  f.enable(); f.observe(0);
+  assert.equal(f.context.read().context!.movement!.observations.measurements,1);
+  const disk = JSON.parse(readFileSync(f.path,'utf8'));
+  assert.deepEqual(Object.keys(disk).sort(), ['revoked','version']);
+  const restarted = f.create(); assert.equal(restarted.read().context,null); restarted.close();
+  f.disable(); assert.equal(f.context.read().context,null);
+  const newSharing = randomUUID(), otherOwner = 'b'.repeat(64);
+  f.context.control({sharing_id:newSharing,enabled:true},otherOwner);
+  f.context.update({sharing_id:newSharing,sequence:1,fix:f.fix()},otherOwner);
+  assert.equal(f.context.read().context!.movement!.observations.measurements,1);
+  f.revokeOwner(); assert.equal(f.context.read().context,null);
 });
