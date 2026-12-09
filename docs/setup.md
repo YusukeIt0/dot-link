@@ -2,6 +2,39 @@
 
 [Quickstart](https://github.com/YusukeIt0/dot-link#quickstart) · [Installation](#manual-installation) · [Dot connection](#dot-connection) · [Speech](#speech) · [Notifications](#mac-notifications) · [Location](#location-sharing) · [Updates](#updates) · [Troubleshooting](#troubleshooting)
 
+## At a glance
+
+Dot Link connects four things. Each connection is set up once and reused.
+
+```mermaid
+flowchart LR
+  G2["Even G2"] <-->|Bluetooth| Phone["iPhone<br/>Dot Link in the Even app"]
+  Phone <-->|"Tailscale + pairing code"| Mac["Mac<br/>Dot Link app"]
+  Mac <-->|"OpenAI tunnel + API key"| Dot["Your Dot<br/>in ChatGPT"]
+```
+
+Set them up in this order:
+
+| Step | What you do | Guide |
+| --- | --- | --- |
+| 1. Install | Install Dot Link on the Mac and choose **Prepare this Mac** | [Installation](#manual-installation) |
+| 2. Tailscale | Connect the Mac and iPhone to the same Tailscale network, with HTTPS enabled | [Tailscale HTTPS setup](#tailscale-https-setup) |
+| 3. Dot | Enter a tunnel ID and API key in the Mac app, then add the Dot Link plugin in ChatGPT | [Dot connection](#dot-connection) |
+| 4. Even | Enter a one-time pairing code from the Mac in the Even companion | [Pair Even](https://github.com/YusukeIt0/dot-link#3-pair-even) |
+
+After setup, you choose what Dot can use. Each option can be turned off again at any time.
+
+| Option | What Dot can use | Where to turn it on | Guide |
+| --- | --- | --- | --- |
+| Location | Your current location, with nearby streets, areas and terrain | Even: **Sharing settings → Share my location** | [Location sharing](#location-sharing) |
+| Walking and terrain | Walking routes and terrain to a destination you ask about | Even: **Sharing settings → Walking and terrain information** | [Location sharing](#location-sharing) |
+| Recent places | Up to seven days of places and movement | Even: **Sharing settings → Remember recent places** | [Remember recent places](#remember-recent-places) |
+| History | Saved records to look back on, for the period you choose | Even: **Sharing settings → History** | [Looking back with Dot](#looking-back-with-dot) |
+| Weather | Forecasts and nearby rain estimates | Even: **Sharing settings → Weather context** | [Weather](#optional-weather-context) |
+| Mac notifications | New notifications on your Mac | Mac: **Permissions**, then **Share all Mac notifications with Dot** | [Mac notifications](#mac-notifications) |
+| SwitchBot | Readings from your SwitchBot devices, and control of supported ones | Mac: **Connections → SwitchBot**, then Even: **Sharing settings → SwitchBot** | [SwitchBot](#optional-switchbot-context) |
+| Polar health | Sleep, activity, heart rate and recovery from Polar | Mac: **Healthcare settings → Connect Polar**, then Even: **Sharing settings → Health context** | [Polar health](#polar-health-context) |
+
 ## Setup and recovery with your assistant
 
 Give your assistant the [Dot Link repository](https://github.com/YusukeIt0/dot-link) and describe what you want to do. It can use the terminal, browser and Mac controls already available to it. A browser-only assistant can guide you through the same screens. You choose when to share the status with it. This works with your existing account and requires no assistant plugin registration.
