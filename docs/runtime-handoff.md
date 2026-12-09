@@ -1,6 +1,6 @@
 # Runtime handoff
 
-Status: implemented and physically accepted on the #124 integration branch; final integrated review and formal release are pending.
+Status: released in Mac 0.4.10 and Even 0.3.21 after physical acceptance on the #124 integration branch.
 
 ## Outcome
 
