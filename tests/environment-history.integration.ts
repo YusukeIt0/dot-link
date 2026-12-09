@@ -340,6 +340,44 @@ test('a historical plan selects forecast evidence at its requested point and loc
     result.evidence.flatMap(entry => entry.forecast.map(sample => sample.temperature_c));
 
   const ref = await planRef();
+  const catalog = await relay.tool('read_related_context', {});
+  const forecastFields = catalog.edges.find((edge: {relation: string}) => edge.relation === 'forecast_at').fields;
+  assert.deepEqual(forecastFields, ['temperature', 'humidity', 'wind', 'pressure', 'cloud', 'precipitation', 'place', 'status']);
+  const traversal = {kind: 'archived_plan', reference: ref, via: ['requested_destination', 'forecast_at'],
+    window: {start_at: iso(valid), end_at: iso(valid + 1000), known_at: iso(first)}, fields: ['temperature_c']};
+  // Four observed request shapes, using only this test's synthetic reference.
+  const root = {kind: traversal.kind, ref};
+  const sourceField = 'get_factor_history.sources.mobility.entries[].plan_ref';
+  const relations = traversal.via;
+  for (const misplaced of [
+    {root, relations},
+    {root: {kind: traversal.kind, plan_ref: ref}, plan_ref: ref, path: relations, relations},
+    {from: {...root, field: sourceField, plan_ref: ref}, root, path: relations, relations},
+    {from: sourceField, reference: ref, root, path: relations, relations},
+  ]) {
+    const attempt = await relay.tool('read_related_context', {...misplaced, ...traversal.window, fields: ['temperature']});
+    assert.equal(attempt.data.reason, 'invalid_arguments');
+    assert.match(attempt.message, /kind, reference, via: \[relation, .*window: \{start_at, end_at, known_at\}, fields: \[field/);
+    assert.ok(!attempt.message.includes(ref));
+  }
+  const rejected = (patch: object) => relay.tool('read_related_context', {...traversal, ...patch});
+  const unsupported = await rejected({});
+  assert.equal(unsupported.data.reason, 'invalid_arguments');
+  assert.match(unsupported.message, /temperature, humidity/);
+  assert.deepEqual(await rejected({reference: randomUUID()}), unsupported);
+  assert.deepEqual(await rejected({fields: ['satellite_precipitation']}), unsupported);
+  assert.match((await rejected({fields: ['temperature', 'temperature']})).message, /distinct field/);
+  assert.match((await rejected({reference: 'private-input'})).message, /UUID/);
+  assert.match((await rejected({window: {...traversal.window, known_at: iso(Date.now() + hour)}})).message, /known_at.*at or before now/);
+  assert.match((await rejected({window: {...traversal.window, end_at: iso(valid + 8 * 24 * hour)}})).message, /positive interval up to seven days/);
+  // Direct history covers both same-label entrances. The original requested
+  // point and cutoff distinguish the selected evidence without another resolver.
+  const direct = await relay.tool('get_factor_history', {...traversal.window, fields: {weather: ['place', 'temperature']}});
+  const weatherPage = direct.sources.weather;
+  assert.equal(weatherPage.next_cursor, null);
+  assert.deepEqual(weatherPage.entries.map((row: {place: {place: typeof north}; forecast: {temperature_c: number}[]}) =>
+    [row.place.place.latitude, row.place.place.longitude, row.forecast[0].temperature_c]).sort(),
+    [[north.latitude, north.longitude, 26], [south.latitude, south.longitude, 33]].sort());
   const sealed = relay.environment.sealPlan(ref);
   assert(sealed);
   assert.deepEqual([sealed.owner, sealed.latitude, sealed.longitude], [owner, north.latitude, north.longitude]);

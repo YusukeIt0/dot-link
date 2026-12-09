@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { modelForecastFields } from '../history/environment-fields.ts';
 import type { FactorSources } from '../http.ts';
 import type { TraversalProvider } from './traversal.ts';
 
@@ -31,7 +32,7 @@ export const archiveTraversal: TraversalProvider<FactorSources> = {
       return {status: 'complete', nodes: [{...plan, kind: 'requested_point', identity, value: destination.data}]};
     },
   }, {
-    from: 'requested_point', relation: 'forecast_at', to: 'archived_forecast',
+    from: 'requested_point', relation: 'forecast_at', to: 'archived_forecast', fields: modelForecastFields,
     follow({archives}, node, query) {
       const destination = taggedPoint.safeParse(node.value);
       if (!archives || !destination.success) return unavailable;

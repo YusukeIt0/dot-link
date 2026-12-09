@@ -4,8 +4,9 @@ import type { SatellitePrecipitation } from '../weather/satellite.ts';
 import type { MobilityArguments } from '../mobility/context.ts';
 import type { ArchiveInput, ArchiveRecord } from './archive-store.ts';
 
+export const modelForecastFields = ['temperature', 'humidity', 'wind', 'pressure', 'cloud', 'precipitation', 'place', 'status'] as const;
 export const environmentFields = {
-  weather: ['temperature', 'humidity', 'wind', 'pressure', 'cloud', 'precipitation', 'place', 'status', 'satellite_precipitation'],
+  weather: [...modelForecastFields, 'satellite_precipitation'],
   mobility: ['plan', 'endpoints', 'steps', 'geometry', 'terrain', 'terrain_details'],
 } as const;
 export type EnvironmentWriter = ((record: ArchiveInput) => void) & {readonly since: number};
