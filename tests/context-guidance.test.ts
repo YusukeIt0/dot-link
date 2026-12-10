@@ -177,6 +177,14 @@ test('every registered reader preserves denial reasons, scrubs internal errors a
   }
 });
 
+test('shared conversation guidance distinguishes observed patterns from preferences', () => {
+  const {version, presentation} = conversationGuidance;
+  assert.equal(version, 8);
+  assert.match(presentation, /current purpose, conversation and known preferences/);
+  assert.match(presentation, /repeated presence near a place establishes neither a visit nor a preference/i);
+  assert.match(presentation, /neutral question or read additional history only when resolving an unknown could change the choice/);
+});
+
 test('shared activity guidance ties selective history to its existing guarded response receipts', () => {
   const selectiveHistory = contextActivityGuidance.selection.split('. ').find(sentence => sentence.includes('get_factor_history'));
   assert.ok(selectiveHistory);
@@ -185,7 +193,6 @@ test('shared activity guidance ties selective history to its existing guarded re
   assert.match(selectiveHistory, /field/);
   assert.match(selectiveHistory, /window|period/);
   assert.match(conversationGuidance.response, /archive_read_ids/);
-  assert.equal(conversationGuidance.version, 7);
   assert.match(conversationGuidance.response, /^For a question asked directly in official chat, .*in that chat without a delivery tool unless the person explicitly requests delivery\./);
   assert.match(conversationGuidance.response, /paired G2 answers, explicit delivery requests and unprompted activities/);
   assert.match(conversationGuidance.response, /Never send rejected content through another route, including official chat/);
