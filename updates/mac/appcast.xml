@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes"?><!-- sparkle-sign-warning:
 IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
---><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Dot Link for Mac</title><item><title>Dot Link 0.6.2</title><sparkle:version>148</sparkle:version><sparkle:shortVersionString>0.6.2</sparkle:shortVersionString><sparkle:minimumSystemVersion>13.5</sparkle:minimumSystemVersion><description sparkle:format="plain-text">- With phone location sharing on, Dot can better distinguish a brief pause from a longer stop and take location accuracy into account.
-- Dot can use an earlier forecast or a saved room or device name to answer a follow-up question with more relevant information.
-</description><enclosure url="https://github.com/YusukeIt0/dot-link-app/releases/download/mac-v0.6.2-148/Dot-Link-0.6.2-148-arm64.zip" sparkle:installationType="application" sparkle:edSignature="+nOQiLXtvTJzE+YkdLKSoi71hDR2sDud+m57eEAlC9XyDH1EMtzIdc6bBo+p4d4dQo+TXm7gchiTeUJEIeBRBA==" length="70156059" type="application/octet-stream"></enclosure></item></channel></rss><!-- sparkle-signatures:
-edSignature: WjOzj7HyKkbbpck/fTEY6NXzye1FMKeFyFOLXeeq+WnSAheHv23vkilBL62pOihF97sB9HQ9rrwqFvBB1mWMDw==
-length: 1292
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Dot Link for Mac</title><item><title>Dot Link 0.6.3</title><sparkle:version>149</sparkle:version><sparkle:shortVersionString>0.6.3</sparkle:shortVersionString><sparkle:minimumSystemVersion>13.5</sparkle:minimumSystemVersion><description sparkle:format="plain-text">Dot uses your stated preferences when suggesting places. When it matters whether you enjoy a place you often pass, Dot asks instead of assuming it is a favorite.
+</description><enclosure url="https://github.com/YusukeIt0/dot-link-app/releases/download/mac-v0.6.3-149/Dot-Link-0.6.3-149-arm64.zip" sparkle:installationType="application" sparkle:edSignature="RqqvsdcdmAI1BtCsEQe52UQmvanZkvjg1r6wyJJgmOrBqKH3Vm6LjMkP19sRLXTTxspsfPbF8bgJHRgV4DLyDQ==" length="70156165" type="application/octet-stream"></enclosure></item></channel></rss><!-- sparkle-signatures:
+edSignature: THi7KtZTSBLM8yHaS8N8nRaHiQzDbJZQdv7D1FBeeDAH3KhXjXNcJO7l0THl6EJR6dq/FbrLWPGQFpVmzZIICw==
+length: 1191
 -->
