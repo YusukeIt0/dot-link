@@ -67,6 +67,8 @@ On a verified conversation subscription or renewal, the relay grants up to 24 ho
 
 The local conversation relay retains its latest 16 subscription changes or failed renewals for restart diagnostics. Each entry contains the change type, time, granted expiry and, when supplied, requested lifetime. The entries omit callback addresses, signing secrets and conversation content.
 
+The Mac separately keeps the latest 16 notification registration outcomes and stops. These contain times, requested lifetimes when supplied, granted deadlines and fixed outcome or failure codes. They exclude notification text, recipient identifiers, callback addresses and secrets. Only the notification diagnostics endpoint exposes this history. Dot can see whether an enabled notification subscription expired.
+
 ## Choosing where Dot replies
 
 When a message is ready, the Mac asks the paired companion whether G2 can receive it. The phone checks the connected glasses’ case state and uses it for both the header and delivery. It compares accessory identifiers locally to distinguish the G2 from other devices. The availability response contains the request ID and a short-lived result. If the state or connection is uncertain, the Mac keeps the reply in memory and rechecks for up to ten seconds before handing it to the existing Dot chat. Dot Link records the availability used for each new routing decision. It does not collect a continuous history of wearing, gestures or case changes.

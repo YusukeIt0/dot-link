@@ -225,6 +225,8 @@ Sharing starts off. When enabled, readable new notifications—including sender 
 
 If Dot acknowledges the request but notification reception still has not started after two minutes, Dot Link asks the same Dot to check the existing subscription once. If reception still fails, the notification status on the Mac tells you to ask Dot to check the setup. Ask it to check the notification subscription for this connection before making any changes. A working conversation alone does not confirm notification reception.
 
+An enabled task can outlast its notification subscription. When that subscription expires, Dot Link asks Dot to renew the existing receiver only if it can identify the correct trigger and connection. The first request also allows setup if Dot can confirm no matching task exists and reception has not been explicitly stopped. A reminder never asks for a new task. Matching names alone are insufficient. Restarting the Mac app keeps the existing deadline and does not reset the retry limit. If Dot cannot identify the receiver, leave the tasks in place until you can confirm which one receives notifications.
+
 ## Location sharing
 
 Requires Mac 0.4.0 or later and Even 0.2.23 or later.
