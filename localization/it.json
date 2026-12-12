@@ -640,6 +640,7 @@
   "even.weather_on": "Informazioni meteo attive.",
   "even.weather_off": "Informazioni meteo disattivate.",
   "mac.notification_reception_stopped": "Ricezione delle notifiche interrotta. Disattiva e riattiva la condivisione per riprenderla.",
+  "mac.notification_reception_failed": "Impossibile ricevere le notifiche. Chiedi a Dot di controllare le impostazioni di ricezione delle notifiche.",
   "mac.app_location_title": "Verifica l’app installata",
   "mac.open_applications_folder": "Apri la cartella Applicazioni",
   "mac.download_dot_link": "Scarica Dot Link",

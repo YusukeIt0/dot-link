@@ -223,6 +223,8 @@ In the Mac app, choose **Permissions**, add the installed Dot Link.app under mac
 
 Sharing starts off. When enabled, readable new notifications—including sender names, headings and text—go to Dot. Some formats are unreadable; delivery and announcements may be delayed. Dot Link does not open the source chat or email, or reply in the source app. Turning sharing off, pausing collection or removing Accessibility access stops new notification sharing. If the app stops unexpectedly, the relay stops accepting new notifications within 30 seconds. Pausing notification collection alone leaves the conversation relay running. Notifications arriving before reception is ready use the existing bounded retries and may be dropped; no offline archive is created. An explicit request to Dot to stop notification reception is preserved until you enable sharing again or explicitly resume reception.
 
+If Dot acknowledges the request but notification reception still has not started after two minutes, Dot Link asks the same Dot to check the existing subscription once. If reception still fails, the notification status on the Mac tells you to ask Dot to check the setup. Ask it to check the notification subscription for this connection before making any changes. A working conversation alone does not confirm notification reception.
+
 ## Location sharing
 
 Requires Mac 0.4.0 or later and Even 0.2.23 or later.

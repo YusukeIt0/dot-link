@@ -13,19 +13,24 @@ import {LocationContext} from '../server/location.ts';
 const settle = () => new Promise<void>(resolve => setImmediate(resolve));
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'notification-sharing-'));
-  let now = Date.now(), response = 202;
+  let now = Date.now(), response = 202, controlResponse = 202;
   const events: any[] = [];
   const hosts = ['callback.example.test'];
   const sender = new WebhookSender(async (_url, raw) => {
     const event = JSON.parse(raw);
     if (event.type === 'verification') return {status: 200, body: JSON.stringify({challenge: event.challenge})};
-    events.push(event); return {status: event.name === 'notification.created' ? response : 202, body: '{}'};
+    events.push(event); return {status: event.name === 'notification.created' ? response : controlResponse, body: '{}'};
   });
   const voice = {name:'utterance.created', arguments:{session_id:'personal-g2'}, delivery:{mode:'webhook',url:'https://callback.example.test/voice',secret:'whsec_'+randomBytes(32).toString('base64')}};
   const notification = {...voice,name:'notification.created',delivery:{...voice.delivery,url:'https://callback.example.test/notifications'}};
-  const bridge = new Bridge(join(root,'bridge.json'),sender,hosts);
+  const bridge = new Bridge(join(root,'bridge.json'),sender,hosts,undefined,{now:()=>now});
   const inbox = new NotificationInbox(join(root,'notifications.json'),sender,hosts,()=>now);
-  const activation = new SharingActivation(join(root,'activation.json'),bridge,inbox,()=>now,'notification');
+  const activate = () => {
+    const item = new SharingActivation(join(root,'activation.json'),bridge,inbox,()=>now,'notification');
+    inbox.activationPhase = () => item.notificationPhase();
+    return item;
+  };
+  const activation = activate();
   let id = randomUUID(), epoch = randomUUID(), wasEnabled = false;
   const control = (enabled = true, fresh = false) => {
     if (fresh) id = randomUUID();
@@ -34,7 +39,8 @@ function fixture() {
     writeFileSync(join(root,'notification-sharing.json'),JSON.stringify({version:1,id,epoch,enabled,updatedAt:now}),{mode:0o600});
   };
   const payload = () => ({id:randomUUID(),source_app:'Fixture',title:'Synthetic notification',body:'Test only',observed_at:new Date(now).toISOString(),source_verification:'synthetic-test-marker',sharing_id:epoch});
-  return {root,voice,notification,bridge,inbox,activation,events,control,payload,sender,hosts,now:()=>now,
+  return {root,voice,notification,bridge,inbox,activation,activate,events,control,payload,sender,hosts,now:()=>now,
+    controlResponse:(status:number)=>{controlResponse=status;},
     advance:(ms:number)=>{now+=ms;}, response:(status:number)=>{response=status;},
     close:()=>{activation.close();inbox.close();bridge.close();rmSync(root,{recursive:true,force:true});}};
 }
@@ -98,6 +104,91 @@ test('expiry and a gone notification callback recover through the unchanged conv
     assert.equal(f.events.filter(e=>e.name==='utterance.created').length,2);assert.equal(f.activation.pending().length,1);
   });
 });
+test('an expired notification subscription can recover after acceptance without replaying content',async t=>{
+  const f=fixture();t.after(f.close);
+  await f.bridge.subscribe(f.voice);await f.inbox.subscribe({...f.notification,ttlMs:1000});
+  f.control();await f.activation.sync();
+  f.advance(1001);await f.activation.sync();
+  const first=f.events[0], request=f.activation.pending()[0];
+  assert.equal(f.inbox.status().notificationReception,'preparing');
+  f.advance(60_000);f.control();await f.activation.sync();assert.equal(f.events.length,1);
+  f.advance(60_000);f.control();await f.activation.sync();
+  assert.equal(f.events.length,2);
+  assert.notEqual(first.eventId,f.events[1].eventId);
+  assert.equal(f.events[1].data.utterance_id,request.utterance_id);
+  assert.equal(f.events[1].name,'utterance.created');
+  assert.match(f.activation.pending()[0].text,/do not create/i);
+  assert.deepEqual(f.bridge.history(),[]);assert.deepEqual(f.bridge.outboundHistory(),[]);
+  await f.inbox.subscribe(f.notification);await settle();
+  f.advance(300_000);f.control();await f.activation.sync();
+  assert.equal(f.inbox.status().notificationReception,'ready');
+  assert.equal(f.events.length,2);
+  assert.deepEqual(f.activation.pending(),[]);
+  await f.inbox.submit(f.payload());assert.equal(f.events[2].name,'notification.created');
+});
+
+test('one reminder for a legacy receipt, then guidance across restarts with no false success',async t=>{
+  const f=fixture();t.after(f.close);await f.bridge.subscribe(f.voice);
+  f.control();await f.activation.sync();f.activation.close();
+  const path=join(f.root,'activation.json');
+  const legacy=JSON.parse(readFileSync(path,'utf8'));
+  writeFileSync(path,JSON.stringify({...legacy,nextAttempt:f.now()+5000}));
+  f.advance(6000);f.control();
+  const resumed=f.activate();t.after(()=>resumed.close());await settle();
+  assert.equal(f.events.length,1);
+  assert.equal(f.inbox.status().notificationActivation,'accepted');
+  f.advance(114_000);f.control();await resumed.sync();
+  assert.equal(f.events.length,2);resumed.close();
+  const last=f.activate();t.after(()=>last.close());await settle();
+  f.advance(120_000);f.control();await last.sync();
+  assert.deepEqual(f.inbox.deliveryStatus({ids:[]}),{notificationCount:0,notificationSubscribed:false,
+    notificationReception:'needs_attention',notificationActivation:'failed',notifications:[]});
+  assert.deepEqual(last.pending(),[]);
+  assert.throws(()=>last.acknowledge('reply_to_g2',{utterance_id:legacy.id,text:'ok'}),{reason:'sharing_control_revoked'});
+  last.close();
+  const restart=f.activate();t.after(()=>restart.close());await settle();
+  f.advance(300_000);f.control();await restart.sync();
+  assert.equal(f.events.length,2);assert.equal(f.inbox.status().notificationReception,'needs_attention');
+  assert.equal(f.bridge.status().subscribed,true);
+  await f.inbox.subscribe(f.notification);await settle();
+  assert.equal(f.inbox.status().notificationReception,'ready');
+  assert.equal(f.inbox.status().notificationActivation,undefined);
+});
+
+test('transport retries reuse the reminder ID and share the three-send budget',async t=>{
+  const f=fixture();t.after(f.close);await f.bridge.subscribe(f.voice);f.control();await f.activation.sync();
+  f.advance(120_000);f.control();f.controlResponse(503);await f.activation.sync();
+  assert.equal(f.inbox.status().notificationActivation,'pending');
+  f.activation.close();const restart=f.activate();t.after(()=>restart.close());await settle();
+  f.controlResponse(200);f.advance(10_000);await restart.sync();
+  assert.equal(f.events.length,3);assert.deepEqual(f.events[1],f.events[2]);
+  f.advance(120_000);f.control();await restart.sync();
+  assert.equal(f.events.length,3);assert.equal(f.inbox.status().notificationReception,'needs_attention');
+});
+
+test('late subscription, disabled sharing and stale lease prevent a reminder',async t=>{
+  for(const mode of ['subscribed','disabled','stale'] as const) await t.test(mode,async t=>{
+    const f=fixture();t.after(f.close);await f.bridge.subscribe(f.voice);f.control();await f.activation.sync();
+    f.advance(120_000);
+    if(mode==='subscribed'){f.control();await f.inbox.subscribe(f.notification);}
+    if(mode==='disabled')f.control(false);
+    await f.activation.sync();
+    assert.equal(f.events.length,1);assert.deepEqual(f.activation.pending(),[]);
+    assert.equal(f.inbox.status().notificationActivation,undefined);
+  });
+});
+
+test('explicit cancellation of initial verification prevents a later reminder',async t=>{
+  const f=fixture();t.after(f.close);await f.bridge.subscribe(f.voice);f.control();await f.activation.sync();
+  let finish!:()=>void;
+  f.sender.verify=()=>new Promise<void>(resolve=>{finish=resolve;});
+  const pending=f.inbox.subscribe(f.notification);
+  await f.inbox.unsubscribe({...f.notification,delivery:{mode:'webhook',url:f.notification.delivery.url}});
+  finish();await assert.rejects(pending,{reason:'subscription_changed'});
+  f.advance(120_000);f.control();await f.activation.sync();
+  assert.equal(f.events.length,1);assert.equal(f.inbox.status().notificationReception,'stopped');
+});
+
 test('no subscription retains the existing drop policy; legacy collectors migrate only when native control appears',async t=>{
   const f=fixture();t.after(f.close);await assert.rejects(f.inbox.submit(f.payload()),/No notification subscription/);assert.equal(f.inbox.status().notificationCount,0);
   await f.inbox.subscribe(f.notification);await f.inbox.submit(f.payload());assert.equal(f.inbox.status().notificationCount,1);

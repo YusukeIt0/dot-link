@@ -640,6 +640,7 @@
   "even.weather_on": "気象情報は有効です。",
   "even.weather_off": "気象情報はオフです。",
   "mac.notification_reception_stopped": "通知の受信は停止中です。再開するには共有をオフにしてからオンにしてください。",
+  "mac.notification_reception_failed": "通知を受信できません。Dotに通知の受信設定を確認してもらってください。",
   "mac.app_location_title": "アプリの配置を確認",
   "mac.open_applications_folder": "Applicationsフォルダを開く",
   "mac.download_dot_link": "Dot Linkをダウンロード",

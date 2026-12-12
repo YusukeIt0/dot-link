@@ -640,6 +640,7 @@
   "even.weather_on": "La información meteorológica está activada.",
   "even.weather_off": "La información meteorológica está desactivada.",
   "mac.notification_reception_stopped": "La recepción de notificaciones se ha detenido. Desactiva y vuelve a activar el uso compartido para reanudarla.",
+  "mac.notification_reception_failed": "No se pueden recibir notificaciones. Pide a Dot que revise la configuración de recepción de notificaciones.",
   "mac.app_location_title": "Comprobar la app instalada",
   "mac.open_applications_folder": "Abrir la carpeta Aplicaciones",
   "mac.download_dot_link": "Descargar Dot Link",

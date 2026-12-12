@@ -640,6 +640,7 @@
   "even.weather_on": "气象信息已启用。",
   "even.weather_off": "气象信息已关闭。",
   "mac.notification_reception_stopped": "通知接收已停止。请关闭共享后再开启以恢复接收。",
+  "mac.notification_reception_failed": "无法接收通知。请让 Dot 检查通知接收设置。",
   "mac.app_location_title": "检查已安装的应用",
   "mac.open_applications_folder": "打开 Applications 文件夹",
   "mac.download_dot_link": "下载 Dot Link",
