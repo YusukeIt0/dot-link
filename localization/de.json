@@ -640,6 +640,7 @@
   "even.weather_on": "Wetterkontext ist aktiviert.",
   "even.weather_off": "Wetterkontext ist ausgeschaltet.",
   "mac.notification_reception_stopped": "Der Empfang von Mitteilungen ist gestoppt. Schalte die Freigabe aus und wieder ein, um fortzufahren.",
+  "mac.notification_reception_failed": "Mitteilungen können nicht empfangen werden. Bitte Dot, die Einstellungen für den Empfang zu prüfen.",
   "mac.app_location_title": "Installierte App prüfen",
   "mac.open_applications_folder": "Applications-Ordner öffnen",
   "mac.download_dot_link": "Dot Link herunterladen",

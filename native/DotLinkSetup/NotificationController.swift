@@ -285,10 +285,14 @@ final class NotificationController: NSObject, UNUserNotificationCenterDelegate {
             "events": String(eventCount), "candidates": String(candidateCount), "tests": String(testCount),
             "registrations": registrations.isEmpty ? tr("mac.notification_none") : registrations.joined(separator: ", ")])
         var reasons = healthIssues
+        var receptionFailure: String?
         if shareAllNotifications {
             if !lineDelivery.ledger.healthy { reasons.append(tr("mac.check_the_notification_ledger_notification_sharing_is_on_hold")) }
             if !paused && !relaySuspended && observer != nil && AXIsProcessTrusted() && lineDelivery.statusAvailable && lineDelivery.subscriptionReady == false {
-                reasons.append(tr(lineDelivery.receptionState == "stopped" ? "mac.notification_reception_stopped" : "mac.connect_dot_to_notification_events"))
+                if !legacyRunning && lineDelivery.receptionState == "needs_attention" {
+                    receptionFailure = tr("mac.notification_reception_failed")
+                }
+                reasons.append(receptionFailure ?? tr(lineDelivery.receptionState == "stopped" ? "mac.notification_reception_stopped" : "mac.connect_dot_to_notification_events"))
             }
         }
         if !paused && !AXIsProcessTrusted() { reasons.append(tr("mac.notification_resume_permission")) }
@@ -297,12 +301,12 @@ final class NotificationController: NSObject, UNUserNotificationCenterDelegate {
             reasons.append(tr("mac.notification_forward_unconfirmed"))
         }
         currentIcon = !healthChecked ? .checking : !healthReady || !reasons.isEmpty ? .attention : paused ? .paused : .ready
-        connectionLabel.stringValue = notificationSummary + (migrationRequested && !AXIsProcessTrusted() ? tr("mac.nallow_dot_link_in_system_settings_migration_continues_when_you_return") : "")
+        connectionLabel.stringValue = receptionFailure ?? (notificationSummary + (migrationRequested && !AXIsProcessTrusted() ? tr("mac.nallow_dot_link_in_system_settings_migration_continues_when_you_return") : ""))
         let statusSymbol: String
         let statusColor: NSColor
         if relaySuspended || paused {
             statusSymbol = "pause.circle"; statusColor = .secondaryLabelColor
-        } else if legacyRunning || !AXIsProcessTrusted() {
+        } else if legacyRunning || !AXIsProcessTrusted() || receptionFailure != nil {
             statusSymbol = "exclamationmark.circle"; statusColor = .systemOrange
         } else if observer == nil {
             statusSymbol = "arrow.triangle.2.circlepath"; statusColor = .secondaryLabelColor

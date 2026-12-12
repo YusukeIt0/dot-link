@@ -67,6 +67,7 @@ export const notificationDispositionTool = {
 // the existing voice subscription, nor turn a notification into an utterance.
 export class NotificationInbox {
   readonly changes = new ChangeSignal();
+  activationPhase?: () => 'pending' | 'accepted' | 'failed' | undefined;
   private state: State;
   private operation: Promise<unknown> = Promise.resolve();
   private readonly subscribing = new Set<Promise<unknown>>();
@@ -149,9 +150,11 @@ export class NotificationInbox {
   }
   status() {
     const intent = this.sharingIntent(), subscribed = !!this.active();
-    const reception = intent ? subscribed ? 'ready' : intent.activationStopped ? 'stopped' : 'preparing'
+    const phase = intent && !subscribed && !intent.activationStopped ? this.activationPhase?.() : undefined;
+    const reception = intent ? subscribed ? 'ready' : intent.activationStopped ? 'stopped' : phase === 'failed' ? 'needs_attention' : 'preparing'
       : this.state.sharingManaged ? 'off' : subscribed ? 'ready' : 'preparing';
-    return { notificationSubscribed: subscribed, notificationCount: this.state.notifications.length, notificationReception: reception };
+    return { notificationSubscribed: subscribed, notificationCount: this.state.notifications.length, notificationReception: reception,
+      ...(phase ? {notificationActivation: phase} : {}) };
   }
   pending(input: unknown = {}) {
     const parsed = z.object({ include_deferred: z.boolean().optional(),notification_id:z.string().uuid().optional(),recipient_receipt:z.string().uuid().optional() }).strict().safeParse(input);
@@ -263,8 +266,9 @@ export class NotificationInbox {
     return this.serial(async () => {
       const p = subscriptionArguments(z.object({ name: z.literal(eventName), arguments: args, delivery: delivery.omit({ secret: true }) }), input);
       // Also cancels a pending (re)subscription of the same callback.
+      const verifying = [...this.pendingChecks].some(check => check.url === p.delivery.url && !check.cancelled);
       this.cancelPending(p.delivery.url);
-      if (this.state.subscription?.url === p.delivery.url) {
+      if (this.state.subscription?.url === p.delivery.url || (verifying && !this.active())) {
         const intent = this.sharingControl(false);
         this.save(true, { ...this.state, subscription: undefined, activationStoppedFor: intent?.id ?? this.state.activationStoppedFor });
       }

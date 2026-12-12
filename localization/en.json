@@ -640,6 +640,7 @@
   "even.weather_on": "Weather context is enabled.",
   "even.weather_off": "Weather context is off.",
   "mac.notification_reception_stopped": "Notification reception is stopped. Turn sharing off and on to resume.",
+  "mac.notification_reception_failed": "Notifications can’t be received. Ask Dot to check its notification settings.",
   "mac.app_location_title": "Check the installed app",
   "mac.open_applications_folder": "Open Applications folder",
   "mac.download_dot_link": "Download Dot Link",
