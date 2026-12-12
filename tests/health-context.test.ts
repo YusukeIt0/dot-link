@@ -320,6 +320,7 @@ test('activity intensity preserves all five source classes and bounded dated evi
  const row=r.observations[0];assert.equal(row.activity_zone_samples!.length,96);
  assert.equal(row.activity_zone_samples!.at(-1)!.time,input.at(-1)!.timestamp);
  assert.equal(row.values.activity_zone_samples_reduced,true);assert.equal(row.values.activity_zone_sample_count,3000);
+ assert.equal(row.activity_zone_coverage?.stored_samples_by_source_hour,undefined);
  assert.equal(row.measured_at,null);assert.match(r.activity_metrics!.intensity.meaning,/not durations/);
  assert.equal(Object.keys(r.activity_metrics!.intensity.zones).length,5);
  assert.ok((new HealthVault(f.path).read(f.key) as any).observations.some((o:any)=>o.activity_zone_samples?.length===2500));

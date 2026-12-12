@@ -29,4 +29,4 @@ export const recoveryMetrics = {
   interpretation: 'Treat missing or unrecognized ratings as unknown. A repeated decline can help explain what changed overnight. It cannot establish illness, current capacity or a degree of fatigue.',
 } as const;
 
-export const activityCoverage = 'Daily totals may be partial. The last observed sample shows only that observation. Neither sample nor retrieval time establishes device sync or how far totals extend. Compare similar observed parts of the day. Never infer spare capacity from gaps or low totals.';
+export const activityCoverage = 'Daily totals may be partial. Neither sample nor retrieval time establishes device sync or how far totals extend. For comparisons, check activity_zone_samples and stored_samples_by_source_hour when available (counts by source hour 0–23 before detail reduction). Check clock alignment, gaps and sample density across the same hours. Counts show observations, never intensity or continuous coverage. Skip comparisons without comparable evidence. Never infer spare capacity from gaps or low totals.';

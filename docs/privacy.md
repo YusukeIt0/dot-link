@@ -158,7 +158,9 @@ field-selected history request must select all three stages to receive the sum.
 For activity intensity, the Mac retains provider classifications and source sample
 timestamps (up to 2,500 per day), plus counts across all valid distinct returned
 samples. Tool responses share a 96-sample detail budget across returned days and mark
-reduction. Counts do not establish durations; old count-only records cannot
+reduction. When storage retained the full sample list, the Mac counts selected
+samples by source hour at read time. History returns these counts only when
+activity zone samples are requested. Counts do not establish durations. Old count-only records cannot
 recover timestamps. The same health sharing, encryption and expiry rules apply.
 
 For synced heart rate, the Mac calculates day/hour summaries from all valid samples

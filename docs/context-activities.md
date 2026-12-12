@@ -565,7 +565,12 @@ For an everyday choice such as walking or taking transit before a demanding
 event, Dot can consider recent activity even when the person has said nothing
 about fatigue. Compare similar parts of the day only with comparable coverage.
 The latest sample records an observation. It cannot establish how far a daily
-total has synchronized. A partial day or stale reading alone gives no reason
+total has synchronized. When dated activity samples are available without
+storage reduction, both readers count them by source clock hour (0–23)
+before thinning the response. History counts only possible or exact matches
+when activity samples are requested. Compare gaps and sample density across
+aligned hours. Equal counts do not establish equal effort or uninterrupted
+recording. A partial day or stale reading alone gives no reason
 to interrupt or to rule out a preferred option.
 
 Activity reads preserve Polar's five classifications (SLEEP, SEDENTARY, LIGHT,

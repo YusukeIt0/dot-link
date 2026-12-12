@@ -94,8 +94,29 @@ test('activity coverage distinguishes the last observation from daily completene
   const totals=f.read(['steps']);
   assert.equal(totals.activity_metrics?.coverage,current.activity_metrics!.coverage);
   assert.deepEqual(totals.entries[0].fields,{steps:150});
+  assert.equal('sample_coverage' in totals.entries[0],false);
   assert.ok(!JSON.stringify(totals).includes(samples[0].timestamp));
   assert.equal('activity_metrics' in f.read(['sleep_score']),false);
+});
+
+test('hourly evidence keeps gaps visible before detail reduction and respects selected history bounds', async t => {
+  const start=Date.parse('2026-11-15T08:00:00+02:00');
+  const samples=[...Array.from({length:120},(_,i)=>({
+    timestamp:`2026-11-15T08:0${Math.floor(i/60)}:${String(i%60).padStart(2,'0')}+02:00`,zone:'LIGHT',
+  })),{timestamp:'2026-11-15T10:00:00+02:00',zone:'MODERATE'}];
+  const f=await fixture(t,[act('2026-11-15T00:00:00+02:00',{samples:{activity_zones:{samples}}})]);
+  const current=f.context.read({categories:['activity']});
+  assert.ok('observations' in current);
+  const row=current.observations[0];
+  assert.equal(row.activity_zone_samples?.length,96);
+  const counts=Array(24).fill(0);
+  counts[8]=120;
+  counts[10]=1;
+  assert.deepEqual(row.activity_zone_coverage?.stored_samples_by_source_hour,counts);
+  const detail=(end:number)=>f.read(['activity_zone_samples'],start,end).entries[0].sample_coverage!;
+  assert.deepEqual(detail(now).stored_samples_by_source_hour,counts);
+  counts[10]=0;
+  assert.deepEqual(detail(start+2*hour).stored_samples_by_source_hour,counts);
 });
 
 test('current and selected sleep reads distinguish recorded windows from zero or missing stages', async t => {

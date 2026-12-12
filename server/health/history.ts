@@ -100,10 +100,23 @@ function sampleMatches(time: string, date: string | undefined, start: number, en
   return wall-14*3600_000<end && wall+12*3600_000>=start;
 }
 
+// Keep the source clock, including for offset-free samples. Count before
+// truncating the response, but never extrapolate from thinned storage.
+export function activityHours(row: Observation, samples: readonly {time:string}[]) {
+  if (!samples.length || row.values.activity_zone_samples_reduced === true) return {};
+  const counts = Array<number>(24).fill(0);
+  for (const {time} of samples) {
+    const hour = /T([01]\d|2[0-3]):/.exec(time);
+    if (!hour) return {};
+    counts[Number(hour[1])]++;
+  }
+  return {stored_samples_by_source_hour: counts};
+}
+
 function renderEntry(row: Observation, fields: Field[], start: number, end: number) {
   const values: Record<string,unknown>={}, missing: Field[]=[];
   let detailCoverage: {scope:string;stored_samples:number;possible_or_exact_matches:number;returned_samples:number;reduced:boolean;
-    selection:string} | undefined;
+    selection:string;stored_samples_by_source_hour?:number[]} | undefined;
   const heart = row.category==='heart_rate' ? projectHeartRates(row) : undefined;
   for (const field of fields) {
     let value: unknown;
@@ -116,6 +129,7 @@ function renderEntry(row: Observation, fields: Field[], start: number, end: numb
         const count=Math.min(96,selected.length);
         value=count===selected.length?selected:Array.from({length:count},(_,i)=>selected[Math.floor(i*(selected.length-1)/(count-1))]);
         detailCoverage={scope:field==='samples'?'bounded stored device-clock samples':'dated provider activity samples',
+          ...(field==='activity_zone_samples'?activityHours(row,selected):{}),
           stored_samples:(field==='samples'?row.samples:row.activity_zone_samples)?.length ?? 0,possible_or_exact_matches:selected.length,
           returned_samples:count,reduced:count<selected.length || (field==='samples' ? (heart?.summary?.sample_count ?? 0)>samples.length : row.values.activity_zone_samples_reduced===true),
           selection:'Offset timestamps fall within the requested interval. Offset-free samples can overlap under a source offset between UTC−12 and UTC+14; their actual UTC instants are unknown.'};

@@ -15,7 +15,7 @@ import { type HistoryPeriod } from '../history/retention.ts';
 import { categories, observationSchema, profileSchema, RETENTION, type Observation } from './data.ts';
 import { heartRateGuidance, type HeartRateSummary } from './heart-rate.ts';
 import { connectionSchema, PolarAPI, POLAR_REDIRECT, PolarError, type PolarConnection } from './polar.ts';
-import { classifiedSleep, matchesPolarWindow, needsPhoneClock, parsePolarHistoryQuery, polarQueryCategories, polarClockReferences, projectHeartRates, selectPolarHistory, type PolarHistoryQuery, type PolarHistoryInput } from './history.ts';
+import { activityHours, classifiedSleep, matchesPolarWindow, needsPhoneClock, parsePolarHistoryQuery, polarQueryCategories, polarClockReferences, projectHeartRates, selectPolarHistory, type PolarHistoryQuery, type PolarHistoryInput } from './history.ts';
 import type { PhoneTimeRead } from '../history/phone-time.ts';
 import { healthCheckIn, healthPresentation, healthReadSelection, healthUpdatePresentation, healthUpdateRead, polarHistorySelection, sleepMetrics, recoveryMetrics, activityCoverage } from './guidance.ts';
 /** Shared by tool discovery and each available read, not dependent on chat memory. */
@@ -42,7 +42,7 @@ type State=z.infer<typeof stateSchema>;
 type ContextObservation=Observation & {
   activity_zone_coverage?: {
     scope:string; source_local_date:string|null; first_source_time:string|null; last_source_time:string|null;
-    detail_selection:string; continuous_coverage:'unknown';
+    detail_selection:string; continuous_coverage:'unknown'; stored_samples_by_source_hour?:number[];
   };
   classified_sleep_seconds?:number|null;
   heart_rate_summary?:HeartRateSummary;
@@ -263,7 +263,12 @@ export class HealthContext {
       // Translate the provider field on read, including already encrypted records.
       const zones=x.activity_zone_samples;
       const detail=zones&&zones.length>activityDetailLimit?Array.from({length:activityDetailLimit},(_,i)=>zones[activityDetailLimit===1?zones.length-1:Math.floor(i*(zones.length-1)/(activityDetailLimit-1))]):zones;
-      return {...x,...(detail?{activity_zone_samples:detail}:{}),activity_zone_coverage:{scope:zones?'all_valid_distinct_returned_samples_for_source_date':'legacy_count_only_subset_unknown',source_local_date:x.source_local_date??null,first_source_time:zones?.[0]?.time??null,last_source_time:zones?.at(-1)?.time??null,detail_selection:'bounded_index_selection_across_source_sequence',continuous_coverage:'unknown'},values:{...values,...(zones?{activity_zone_samples_reduced:x.values.activity_zone_samples_reduced===true||zones.length>activityDetailLimit}:{}),...(typeof daily_activity==='number'?{activity_goal_completion_percent:daily_activity}:{})}};
+      return {...x,...(detail?{activity_zone_samples:detail}:{}),activity_zone_coverage:{
+        scope:zones?'all_valid_distinct_returned_samples_for_source_date':'legacy_count_only_subset_unknown',
+        source_local_date:x.source_local_date??null,first_source_time:zones?.[0]?.time??null,last_source_time:zones?.at(-1)?.time??null,
+        ...activityHours(x,zones??[]),
+        detail_selection:'bounded_index_selection_across_source_sequence',continuous_coverage:'unknown'},
+        values:{...values,...(zones?{activity_zone_samples_reduced:x.values.activity_zone_samples_reduced===true||zones.length>activityDetailLimit}:{}),...(typeof daily_activity==='number'?{activity_goal_completion_percent:daily_activity}:{})}};
     }).map(x=>x.samples&&x.samples.length>96?{...x,samples:x.samples.filter((_,i)=>i%Math.ceil(x.samples!.length/96)===0),samples_total:x.samples.length,samples_reduced:true}:x);
     const dates=observations.filter(x=>(x.category==='heart_rate'||x.category==='activity')&&x.source_local_date).map(x=>x.source_local_date!);
     const phoneTime=dates.length?(this.options.phoneTime?.(dates,this.state.owner!)??{evidence:{status:'unavailable' as const}}):undefined;
