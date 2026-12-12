@@ -85,7 +85,7 @@ export function polarHistoryInterval(row: Observation): {from: number; to: numbe
   }
   return {from: measured, to: measured+1};
 }
-function timeMatch(row: Observation, start: number, end: number) {
+export function matchesPolarWindow(row: Observation, start: number, end: number) {
   const interval = polarHistoryInterval(row);
   return !!interval && interval.from < end && interval.to > start;
 }
@@ -144,7 +144,7 @@ export function selectPolarHistory(observations: Observation[], query: PolarHist
   expiryOf?: (observation: Observation) => number) {
   const start=Date.parse(query.start_at), end=Date.parse(query.end_at);
   const selectedFields = new Map(Object.entries(groups).map(([category, group])=>[category, query.fields.filter(field=>group.includes(field))]));
-  const matches=observations.filter(row=>selectedFields.get(row.category)!.length && timeMatch(row,start,end))
+  const matches=observations.filter(row=>selectedFields.get(row.category)!.length && matchesPolarWindow(row,start,end))
     .sort((a,b)=>b.retention_anchor-a.retention_anchor || a.id.localeCompare(b.id));
   const entries: ReturnType<typeof renderEntry>[]=[];
   let bytes=0;

@@ -47,9 +47,15 @@ test('interpretation travels through discovery and selected reads without fabric
  assert.ok(healthTool.description.includes(healthReadSelection));
  for (const tool of [healthTool,factorHistoryTool]) assert.ok(tool.description.includes(polarHistorySelection));
  assert.ok(healthEvent.description.includes(healthInterpretationPurpose));
+ assert.match(healthTool.description,/everyday choice.*without a fatigue complaint/);
+ assert.match(factorHistoryTool.description,/whole sleep records overlapping/);
+ assert.match(healthEvent.description,/decision is still open.*routine sync alone needs no check-in/);
  const f=await fixture(t,true);
  const r=f.h.read({categories:['recovery'],hours:168});assert.ok('observations' in r);
  assert.deepEqual(r.interpretation_guidance,healthInterpretationGuidance);
+ assert.match(r.activity_guidance.selection,/everyday plan.*route, timing or options/);
+ assert.match(r.interpretation_guidance.engagement,/same goal.*Preserve requested detail and choices/);
+ assert.match(r.interpretation_guidance.on_health_update,/Stale evidence alone/);
  assert.deepEqual(r.observations,f.observations);
  assert.equal('inferred_state' in r,false);assert.equal(f.sent(),0);
  const absent=f.h.read({categories:['sleep']});assert.ok('observations' in absent);
@@ -58,6 +64,7 @@ test('interpretation travels through discovery and selected reads without fabric
  const off=f.h.read({});assert.equal(off.status,'unavailable');
  assert.ok('presentation' in off && off.presentation===healthInterpretationGuidance.presentation);
  assert.equal('read_id' in off,false);
+ assert.equal('recovery_metrics' in off,false);
 });
 
 test('date-only activity and recovery overlap 24h without using the retention anchor as measurement time',async t=>{

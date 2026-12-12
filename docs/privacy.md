@@ -148,6 +148,9 @@ boundary, which can shorten retention.
 The latest profile is retained until deletion/disconnection, without historical
 versions. A profile edit timestamp is not a weight measurement timestamp.
 
+Both recent and historical reads can include an entire retained sleep record
+when part of that night overlaps the requested time. The record can start
+before the requested period. Its original storage deadline still applies.
 On a sleep read, the Mac can sum the light, deep and REM durations already
 included in the response. It computes that total for the read only. A
 field-selected history request must select all three stages to receive the sum.
