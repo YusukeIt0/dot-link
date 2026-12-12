@@ -267,7 +267,15 @@ node scripts/release-mac-update.mjs '.runtime/mac-app/Dot Link.app' /path/to/rel
 4. Commit the generated `updates/mac/appcast.xml` on a release branch, open a pull request, and complete the required CI/review checks before merging it. Do not bypass main branch protection. Merging the signed feed enables client discovery of the release.
 5. Fetch the public feed and ZIP without authentication, verify signatures, and check the update in the app. A failed network request must never be reported as “up to date.”
 
-The release helper refuses an app that is not Developer ID signed for the configured team, stapled and accepted by Gatekeeper as notarized. It then packages the app, signs the ZIP, uploads a release, and signs the feed. The release points to the current public `main` commit. Do not publish mismatched source and binaries. Keep release signing local; do not put personal credentials into GitHub Actions to make installation work.
+The release helper requires a Developer ID signature for the configured team, a stapled ticket and Gatekeeper acceptance as notarized. It packages the app, signs and verifies the ZIP, then checks the Unix permissions stored in that exact ZIP before creating a draft release. It uploads the archive and signs the feed only after the check passes. The release points to the current public `main` commit. Do not publish mismatched source and binaries. Keep release signing local and credentials out of GitHub Actions.
+
+Keep private signing material restricted to its owner (`0600` for the key). Build and staple the distributable app with a file creation mask such as `022`. Everyone must be able to read regular files, including the stapled `Contents/CodeResources` ticket, list and enter directories, and run the signed executables. Checking the bundle before stapling misses the ticket. To repeat the check offline on a finished or downloaded update without extracting it or using a signing key, run:
+
+```sh
+node scripts/check-mac-archive.mjs /path/to/update.zip
+```
+
+If the check fails, inspect the reported entry and the build and stapling environment. Correct the source of the restriction and rebuild with a new build number. Never edit a signed ZIP or relax key permissions.
 
 ## Even companion
 
