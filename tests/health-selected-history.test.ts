@@ -30,6 +30,95 @@ async function fixture(t:TestContext,observations:Observation[],phoneTime?:Healt
 const act=(start:string,more:Record<string,unknown>)=>normalize('activity',[{start_time:start,...more}],now)[0];
 const heart=(day:string)=>normalize('heart_rate',[{date:day,heart_rate_samples:[{sample_time:'10:00:00',heart_rate:61},{sample_time:'14:30:00',heart_rate:88}]}],now)[0];
 
+test('rolling sleep reads match overlapping history even late the next day and retain the original expiry', async t => {
+  const sleep = normalize('sleep', {nights: [
+    {sleep_start_time:'2026-11-14T22:00:00+11:00', sleep_end_time:'2026-11-15T06:00:00+11:00', sleep_score:78},
+  ]}, now);
+  const f = await fixture(t, sleep);
+  const rolling = (hours = 24) => {
+    const result = f.context.read({categories:['sleep'], hours});
+    assert.ok('observations' in result);
+    const page = f.read(['sleep_score'],now-hours*hour,now);
+    assert.deepEqual(result.observations.map(row=>row.id),page.entries.map(row=>row.id));
+    return result;
+  };
+  // At 23:00 local time the night began 25 hours ago and ended 17 hours ago.
+  assert.deepEqual(rolling().observations[0].values,sleep[0].values);
+  assert.equal(rolling(25).observations.length,1);
+  assert.equal(rolling(18).observations.length,1);
+  assert.deepEqual(rolling(17).observations,[]);
+  assert.equal('sleep_metrics' in rolling(1),false);
+  f.advance(RETENTION-25*hour-1000);
+  const last = f.context.read({categories:['sleep'],hours:168});
+  assert.ok('observations' in last && last.observations.length===1);
+  assert.equal(last.response_context.expires_no_later_than,iso(now+RETENTION-25*hour));
+  f.advance(1000);
+  assert.throws(f.context.responseGuard(last.read_id));
+  const expired = f.context.read({categories:['sleep'],hours:168});
+  assert.ok('observations' in expired);
+  assert.deepEqual(expired.observations,[]);
+});
+
+test('recovery definitions distinguish two different threes and never manufacture selected values', async t => {
+  const recovery = normalize('recovery',{recharges:[
+    {date:'2026-11-15', nightly_recharge_status:3, ans_charge_status:3, ans_charge:0},
+    {date:'2026-11-14', nightly_recharge_status:99},
+  ]},now);
+  const f = await fixture(t,recovery);
+  const current = f.context.read({categories:['recovery'],hours:72});
+  assert.ok('observations' in current && current.recovery_metrics);
+  const definitions = current.recovery_metrics;
+  assert.match(definitions.nightly_recharge_status,/3 compromised.*4 OK.*6 very good/);
+  assert.match(definitions.ans_charge_status,/3 usual/);
+  assert.match(definitions.ans_charge,/28 days/);
+  assert.match(definitions.averages,/30 minutes/);
+  assert.match(definitions.averages,/RMSSD/);
+  assert.deepEqual(current.observations,recovery);
+  const page = f.read(['nightly_recharge_status','heart_rate_avg']);
+  assert.deepEqual(page.recovery_metrics, definitions);
+  assert.deepEqual(page.entries.map(e=>e.fields),[{nightly_recharge_status:3},{nightly_recharge_status:99}]);
+  assert.deepEqual(page.entries[0].missing_fields,['heart_rate_avg']);
+  assert.equal('recovery_metrics' in f.read(['steps']),false);
+  assert.equal('recovery_metrics' in f.context.read({categories:['sleep']}),false);
+});
+
+test('activity coverage distinguishes the last observation from daily completeness in both readers', async t => {
+  const day='2026-11-15';
+  const samples=[{timestamp:day+'T08:00:00Z',zone:'LIGHT'}];
+  const f=await fixture(t,[act(day+'T00:00:00Z',{steps:150,samples:{activity_zones:{samples}}})]);
+  const current=f.context.read({categories:['activity']});
+  assert.ok('observations' in current && current.activity_guidance);
+  assert.equal(current.observations[0].activity_zone_coverage?.last_source_time,samples[0].timestamp);
+  assert.equal(current.observations[0].activity_zone_coverage?.continuous_coverage,'unknown');
+  assert.match(current.activity_metrics!.coverage,/partial/);
+  const totals=f.read(['steps']);
+  assert.equal(totals.activity_metrics?.coverage,current.activity_metrics!.coverage);
+  assert.deepEqual(totals.entries[0].fields,{steps:150});
+  assert.equal('sample_coverage' in totals.entries[0],false);
+  assert.ok(!JSON.stringify(totals).includes(samples[0].timestamp));
+  assert.equal('activity_metrics' in f.read(['sleep_score']),false);
+});
+
+test('hourly evidence keeps gaps visible before detail reduction and respects selected history bounds', async t => {
+  const start=Date.parse('2026-11-15T08:00:00+02:00');
+  const samples=[...Array.from({length:120},(_,i)=>({
+    timestamp:`2026-11-15T08:0${Math.floor(i/60)}:${String(i%60).padStart(2,'0')}+02:00`,zone:'LIGHT',
+  })),{timestamp:'2026-11-15T10:00:00+02:00',zone:'MODERATE'}];
+  const f=await fixture(t,[act('2026-11-15T00:00:00+02:00',{samples:{activity_zones:{samples}}})]);
+  const current=f.context.read({categories:['activity']});
+  assert.ok('observations' in current);
+  const row=current.observations[0];
+  assert.equal(row.activity_zone_samples?.length,96);
+  const counts=Array(24).fill(0);
+  counts[8]=120;
+  counts[10]=1;
+  assert.deepEqual(row.activity_zone_coverage?.stored_samples_by_source_hour,counts);
+  const detail=(end:number)=>f.read(['activity_zone_samples'],start,end).entries[0].sample_coverage!;
+  assert.deepEqual(detail(now).stored_samples_by_source_hour,counts);
+  counts[10]=0;
+  assert.deepEqual(detail(start+2*hour).stored_samples_by_source_hour,counts);
+});
+
 test('current and selected sleep reads distinguish recorded windows from zero or missing stages', async t => {
   const nights = normalize('sleep', {nights: [
     {sleep_start_time:'2026-11-14T23:00:00Z', sleep_end_time:'2026-11-15T06:30:00Z', light_sleep:0, deep_sleep:0, rem_sleep:0},
@@ -41,6 +130,8 @@ test('current and selected sleep reads distinguish recorded windows from zero or
   assert.ok('observations' in current && current.sleep_metrics);
   assert.match(current.sleep_metrics.interval_seconds, /start_time to sleep_end_time, including interruptions/);
   assert.match(current.sleep_metrics.stages, /all-zero stages leave time asleep unknown/);
+  assert.match(current.sleep_metrics.continuity,/1.*5/);
+  assert.match(current.sleep_metrics.sleep_cycles,/count/i);
   assert.deepEqual(current.observations.map(row=>row.values), nights.map(row=>row.values));
   assert.deepEqual(current.observations.map(row=>row.classified_sleep_seconds), [null, null, 12600]);
 

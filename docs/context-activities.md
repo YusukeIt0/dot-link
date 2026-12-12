@@ -431,6 +431,12 @@ heart-rate sensation at a known time, `get_factor_history` can select the
 relevant fields and interval. A figurative remark can simply receive a reply.
 When a read adds nothing, Dot can acknowledge the person without mentioning Polar.
 
+Both health readers select a retained night when its sleep interval overlaps
+the requested window, even if bedtime came before the window. A night ending
+exactly at the start falls outside it. The reader returns the whole record
+with the original times and keeps the original expiry. Select the relevant
+night by its timestamps and avoid counting it twice across adjacent windows.
+
 Current and historical sleep reads explain the recorded window between start
 and end, the seconds classified as light, deep or REM sleep, and recorded
 interruptions. `classified_sleep_seconds` sums the three returned stages. A
@@ -439,6 +445,14 @@ If stage durations are missing or all zero, the sum is null and the window can s
 be compared with another window. It cannot establish how long the person
 slept. Compare like measures, and use numbers or limitations when they matter
 to the conversation. [Polar sleep fields](https://www.polar.com/accesslink-api/#sleep)
+
+When recovery records are present, both readers include `recovery_metrics`.
+Polar compares ANS charge with the preceding 28 days. An ANS status of 3 means
+usual on a five-point scale. A Nightly Recharge status of 3 means compromised
+on a six-point scale. The latter combines sleep and ANS, so counting all three
+as independent evidence would exaggerate a change. Compare like nights and
+respect what the person says about how they feel.
+[Polar Nightly Recharge fields](https://www.polar.com/accesslink-api/#nightly-recharge)
 
 Enabling health sharing in Even requests `health.updated` reception from the existing
 Dot through the same owner-control mechanism as other sharing choices. If the
@@ -546,6 +560,18 @@ Offset-free daily activity and recovery records, like heart-rate days, are selec
 when their possible source-day interval overlaps the requested window. Their
 conservative storage-expiry anchor is not a measurement time. A returned daily
 value is not a rolling-window total; source dates and offset uncertainty remain.
+
+For an everyday choice such as walking or taking transit before a demanding
+event, Dot can consider recent activity even when the person has said nothing
+about fatigue. Compare similar parts of the day only with comparable coverage.
+The latest sample records an observation. It cannot establish how far a daily
+total has synchronized. When dated activity samples are available without
+storage reduction, both readers count them by source clock hour (0–23)
+before thinning the response. History counts only possible or exact matches
+when activity samples are requested. Compare gaps and sample density across
+aligned hours. Equal counts do not establish equal effort or uninterrupted
+recording. A partial day or stale reading alone gives no reason
+to interrupt or to rule out a preferred option.
 
 Activity reads preserve Polar's five classifications (SLEEP, SEDENTARY, LIGHT,
 MODERATE and VIGOROUS), with resting/sitting/low/medium/high explanations. All
