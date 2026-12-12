@@ -1,4 +1,5 @@
 import {macAppcast} from './lib/mac-appcast.mjs';
+import {checkMacArchive} from './check-mac-archive.mjs';
 import {developerIDProblems,developerTeam} from './lib/mac-signing.mjs';
 // Publisher only. The client does not run gh or receive this signing key.
 import {readFile,writeFile,mkdir,stat} from 'node:fs/promises';
@@ -37,6 +38,7 @@ try{await stat(archive);throw new Error('Archive already exists; use a new build
 run('/usr/bin/ditto',['-c','-k','--norsrc','--noextattr','--noqtn','--keepParent',app,archive]);
 const signature=run(signer,['--ed-key-file',key,'-p',archive]);
 run(signer,['--verify','--ed-key-file',key,archive,signature]);
+checkMacArchive(archive);
 run('gh',['release','create',tag,archive,'--repo',config.repository,'--target',commit,'--title',`Dot Link for Mac ${version}`,'--notes-file',resolve(notesFile),'--draft']);
 // A draft's tag lookup may return 404 until publication. List authenticated drafts instead.
 const release=JSON.parse(run('gh',['api',`repos/${config.repository}/releases?per_page=100`])).find(item=>item.tag_name===tag);
