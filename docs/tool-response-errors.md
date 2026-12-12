@@ -256,7 +256,8 @@ The event domains use these reasons for `events/subscribe` and `events/unsubscri
 | `invalid_signing_secret` | Supply a valid webhook signing secret. |
 | `subscription_conflict` | Another callback is active. Unsubscribe it only if replacement is intended. |
 | `challenge_failed` | Callback verification failed; inspect the callback endpoint before retrying. This retains code `-32015` and message `CallbackEndpointError`. |
-| `subscription_changed` | The subscription was removed while its callback was being verified, so the result was not stored. Subscribe again only if reception is still intended. |
+| `subscription_changed` | The subscription was removed or superseded during verification. Check current reception before trying again. |
+| `subscription_expired` | The requested notification lifetime elapsed before the verified registration could be stored. Check current reception and request a fresh lifetime only if still needed. |
 | `verification_busy` | Too many callback verifications are already running (code `-32016`). Nothing changed; retry the same subscription shortly. |
 | `internal_error` | An unexpected failure occurred; the outcome is unconfirmed. |
 

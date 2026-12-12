@@ -5,7 +5,7 @@ import { z } from 'zod';
 import { ReadResponseError } from './read-response-error.ts';
 import { SubscriptionResponseError, subscriptionArguments, subscriptionDelivery } from './subscription-response-error.ts';
 import { ChangeSignal } from './changes.ts';
-import { WebhookSender } from './webhook.ts';
+import { CallbackVerificationBusyError, CallbackVerificationError, WebhookSender } from './webhook.ts';
 import { NotificationResponseError } from './notification-response-error.ts';
 import type { DeliveryRouting } from './delivery-routing.ts';
 import { commitDelivery } from './g2-availability.ts';
@@ -17,6 +17,14 @@ const delivery = z.object({ mode: z.literal('webhook'), url: z.string().max(2048
 const subscribe = z.object({ name: z.literal(eventName), arguments: args, delivery,
   cursor: z.null().optional(), ttlMs: z.number().int().positive().max(86_400_000).nullable().optional() });
 const subscription = z.object({ id: z.string(), url: z.string(), secret: z.string(), expiresAt: z.number(), receipt:z.string().uuid().optional() });
+const leaseHistoryLimit = 16;
+const leaseEvent = z.object({
+  at: z.number(), kind: z.enum(['created', 'renewed', 'registration_failed', 'renewal_failed', 'unsubscribed', 'callback_gone']),
+  requestedAt: z.number().optional(), requestedTtlMs: z.number().int().positive().nullable().optional(),
+  expiresAt: z.number().optional(),
+  reason: z.enum(['challenge_failed', 'verification_busy', 'subscription_conflict', 'subscription_changed', 'subscription_expired', 'internal_error']).optional(),
+});
+type LeaseEvent = z.infer<typeof leaseEvent>;
 export const notificationInput = z.object({
   id: z.string().uuid(), source_app: z.string().trim().min(1).max(200),
   title: z.string().trim().min(1).max(1000), body: z.string().max(4000),
@@ -32,7 +40,8 @@ const record = notificationInput.omit({sharing_id: true}).extend({
   disposition: z.enum(['later', 'silent']).optional(), decided_at: z.string().datetime().optional(),
   audience:z.string().uuid().optional(), sharing_epoch:z.string().uuid().optional(), device_owner:z.string().optional(),
 });
-const schema = z.object({ version: z.literal(1), subscription: subscription.optional(), notifications: z.array(record).max(100), sharingManaged: z.boolean().optional(), activationStoppedFor: z.string().uuid().optional(), legacyRecipient:z.string().nullable().optional() });
+const schema = z.object({ version: z.literal(1), subscription: subscription.optional(), leaseHistory: z.array(leaseEvent).max(leaseHistoryLimit).optional(),
+  notifications: z.array(record).max(100), sharingManaged: z.boolean().optional(), activationStoppedFor: z.string().uuid().optional(), legacyRecipient:z.string().nullable().optional() });
 type State = z.infer<typeof schema>;
 const recipientField = {type:'string',format:'uuid',description:'Copy the recipient_receipt from the verified notification event or the corresponding authorized read.'};
 const sharingControl = z.object({version: z.literal(1), id: z.string().uuid(), epoch: z.string().uuid(), enabled: z.boolean(), updatedAt: z.number().finite()}).strict();
@@ -116,8 +125,9 @@ export class NotificationInbox {
   }
   sharingIntent() {
     const control = this.sharingControl();
-    return control ? {id: control.id, expiresAt: control.updatedAt + 30_000,
-      subscribed: !!this.active(), activationStopped: this.state.activationStoppedFor === control.id} : undefined;
+    const subscribed = !!this.active();
+    return control ? {id: control.id, expiresAt: control.updatedAt + 30_000, subscribed,
+      subscriptionExpired: !!this.state.subscription && !subscribed, activationStopped: this.state.activationStoppedFor === control.id} : undefined;
   }
   private sharingAllowed(id?: string) {
     const control = this.sharingControl();
@@ -132,6 +142,9 @@ export class NotificationInbox {
   private save(emit = true, next = this.state) {
     writeFileSync(`${this.path}.tmp`, JSON.stringify(next), { mode: 0o600 });
     renameSync(`${this.path}.tmp`, this.path);
+    // A short grant may start and expire between two polls. The subscription
+    // change already emits now, but the next poll must also observe its expiry.
+    if (next.subscription?.expiresAt !== this.state.subscription?.expiresAt) this.previousSharing = '';
     this.state = next;
     if (emit) this.changes.emit();
   }
@@ -139,6 +152,9 @@ export class NotificationInbox {
     const next = this.operation.then(fn, fn); this.operation = next.catch(() => {}); return next;
   }
   private active() { const sub = this.state.subscription; return sub && sub.expiresAt > this.now() ? sub : undefined; }
+  private leaseHistory(event: Omit<LeaseEvent, 'at'>) {
+    return [...(this.state.leaseHistory ?? []), {at: this.now(), ...event}].slice(-leaseHistoryLimit);
+  }
   private permitted(n: State['notifications'][number], receipt?: string, originalId?: string): boolean {
     if (!this.routing) return true;
     const sub = this.active();
@@ -154,6 +170,7 @@ export class NotificationInbox {
     const reception = intent ? subscribed ? 'ready' : intent.activationStopped ? 'stopped' : phase === 'failed' ? 'needs_attention' : 'preparing'
       : this.state.sharingManaged ? 'off' : subscribed ? 'ready' : 'preparing';
     return { notificationSubscribed: subscribed, notificationCount: this.state.notifications.length, notificationReception: reception,
+      ...(intent?.subscriptionExpired && !intent.activationStopped ? {notificationSubscriptionExpired: true} : {}),
       ...(phase ? {notificationActivation: phase} : {}) };
   }
   pending(input: unknown = {}) {
@@ -189,7 +206,11 @@ export class NotificationInbox {
   }
   deliveryStatus(input: unknown) {
     const { ids } = z.object({ ids: z.array(z.string().uuid()).max(100) }).strict().parse(input);
-    return { ...this.status(), notifications: ids.map(id => {
+    const {subscription, leaseHistory} = this.state;
+    const notificationLease = subscription || leaseHistory || this.pendingChecks.size ? {
+      expiresAt: subscription?.expiresAt, verifying: this.pendingChecks.size, history: leaseHistory ?? [],
+    } : undefined;
+    return { ...this.status(), ...(notificationLease ? {notificationLease} : {}), notifications: ids.map(id => {
       const n = this.state.notifications.find(item => item.id === id);
       return n ? { id: n.id, status: this.routing?.find('notification',n.id) ? 'chat_handoff' : n.status, received_at: n.received_at,
         dot_read_at: n.dot_read_at, announced_at: n.announced_at, disposition: n.disposition, decided_at: n.decided_at,
@@ -246,20 +267,46 @@ export class NotificationInbox {
     const p = subscriptionArguments(subscribe, input);
     subscriptionDelivery(p.delivery, this.hosts);
     const id = 'sub_' + createHash('sha256').update(JSON.stringify([session, eventName, p.delivery.url])).digest('hex').slice(0, 32);
-    if (this.active() && this.active()!.id !== id) throw new SubscriptionResponseError('subscription_conflict');
-    const sub = { id, url: p.delivery.url, secret: p.delivery.secret, expiresAt: this.now() + (p.ttlMs ?? 3_600_000) };
+    const requestedAt = this.now(), renewal = this.state.subscription?.id === id;
+    const request = {requestedAt, requestedTtlMs: p.ttlMs};
+    const sub = { id, url: p.delivery.url, secret: p.delivery.secret, expiresAt: requestedAt + (p.ttlMs ?? 3_600_000) };
     const check = { url: sub.url, cancelled: false };
-    this.pendingChecks.add(check);
+    const ensureCompatible = () => {
+      const active = this.active();
+      if (active && active.id !== id) throw new SubscriptionResponseError('subscription_conflict');
+    };
     try {
+      ensureCompatible();
+      this.pendingChecks.add(check);
       await this.sender.verify(sub);
       return await this.serial(async () => {
-        if (this.active() && this.active()!.id !== id) throw new SubscriptionResponseError('subscription_conflict');
+        ensureCompatible();
         if (check.cancelled) throw new SubscriptionResponseError('subscription_changed');
+        if (sub.expiresAt <= this.now()) throw new SubscriptionResponseError('subscription_expired');
         const previous = this.state.subscription;
         const receipt = previous?.id === id ? previous.receipt : undefined;
-        this.save(true, { ...this.state, subscription: {...sub, ...(this.routing ? {receipt: receipt ?? randomUUID()} : {})}, activationStoppedFor: undefined });
+        this.save(true, { ...this.state, subscription: {...sub, ...(this.routing ? {receipt: receipt ?? randomUUID()} : {})},
+          leaseHistory: this.leaseHistory({...request, kind: previous?.id === id ? 'renewed' : 'created', expiresAt: sub.expiresAt}),
+          activationStoppedFor: undefined });
+        // A slower, earlier verification must not roll back a newer signing
+        // secret or lifetime. Set iteration follows request order.
+        for (const earlier of this.pendingChecks) {
+          if (earlier === check) break;
+          if (earlier.url === check.url) earlier.cancelled = true;
+        }
         return { id, refreshBefore: new Date(sub.expiresAt).toISOString(), cursor: null, truncated: false as const };
       });
+    } catch (error) {
+      // Keep fixed outcomes only. Never copy webhook payloads or errors into
+      // diagnostics, or make a busy verifier wait for the delivery queue.
+      const reason = error instanceof CallbackVerificationBusyError ? 'verification_busy'
+        : error instanceof CallbackVerificationError ? 'challenge_failed'
+        : error instanceof SubscriptionResponseError && (error.reason === 'subscription_conflict' ||
+          error.reason === 'subscription_changed' || error.reason === 'subscription_expired') ? error.reason : 'internal_error';
+      try {
+        this.save(false, {...this.state, leaseHistory: this.leaseHistory({...request, kind: renewal ? 'renewal_failed' : 'registration_failed', reason})});
+      } catch { /* Diagnostics must not mask the original failure. */ }
+      throw error;
     } finally { this.pendingChecks.delete(check); }
   }
   unsubscribe(input: unknown) {
@@ -270,7 +317,8 @@ export class NotificationInbox {
       this.cancelPending(p.delivery.url);
       if (this.state.subscription?.url === p.delivery.url || (verifying && !this.active())) {
         const intent = this.sharingControl(false);
-        this.save(true, { ...this.state, subscription: undefined, activationStoppedFor: intent?.id ?? this.state.activationStoppedFor });
+        this.save(true, { ...this.state, subscription: undefined, activationStoppedFor: intent?.id ?? this.state.activationStoppedFor,
+          leaseHistory: this.leaseHistory({kind: 'unsubscribed', expiresAt: this.state.subscription?.expiresAt}) });
       }
       return {};
     });
@@ -306,7 +354,11 @@ export class NotificationInbox {
       try {
         const result = await this.sender.send(sub, event.eventId, event);
         n.status = result.status >= 200 && result.status < 300 ? 'accepted' : 'failed';
-        if (result.status === 410) { this.cancelPending(sub.url); delete this.state.subscription; }
+        if (result.status === 410) {
+          this.cancelPending(sub.url);
+          this.state.leaseHistory = this.leaseHistory({kind: 'callback_gone', expiresAt: sub.expiresAt});
+          delete this.state.subscription;
+        }
       } catch { n.status = 'failed'; }
       this.save(); return { notification_id: p.id, status: n.status };
     });

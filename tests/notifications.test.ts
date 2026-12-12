@@ -46,6 +46,62 @@ test('notification subscription and announcements remain separate from voice acr
   assert.equal(s.inbox.status().notificationSubscribed, false);
 });
 
+test('local notification diagnostics retain only bounded subscription metadata across restarts', async t => {
+  const s = setup(t); s.inbox.close();
+  let now = Date.now(), reject = true;
+  const sender = new WebhookSender(async (_url, body) => {
+    const payload = JSON.parse(body);
+    if (payload.type !== 'verification') return {status: 410, body: '{}'};
+    if (reject) throw new Error('private transport failure');
+    return {status: 200, body: JSON.stringify({challenge: payload.challenge})};
+  });
+  const open = () => {
+    const inbox = new NotificationInbox(s.path, sender, s.hosts, () => now);
+    t.after(() => inbox.close());
+    return inbox;
+  };
+  let inbox = open();
+  const lease = () => inbox.deliveryStatus({ids: []}).notificationLease!;
+  await assert.rejects(inbox.subscribe(request));
+  reject = false;
+  const first = await inbox.subscribe(request);
+  assert.equal(Date.parse(first.refreshBefore), now + 3_600_000);
+  now += 500;
+  reject = true;
+  await assert.rejects(inbox.subscribe({...request, ttlMs: 2000}));
+  await assert.rejects(inbox.subscribe({...request, delivery: {...request.delivery, url: request.delivery.url + '/other'}}),
+    {reason: 'subscription_conflict'});
+  assert.equal(lease().expiresAt, Date.parse(first.refreshBefore));
+  reject = false;
+  await inbox.subscribe({...request, ttlMs: null});
+  inbox.close(); inbox = open();
+  const history = lease().history;
+  assert.deepEqual(history.map(e => [e.kind, e.reason]), [
+    ['registration_failed', 'challenge_failed'], ['created', undefined], ['renewal_failed', 'challenge_failed'],
+    ['registration_failed', 'subscription_conflict'], ['renewed', undefined],
+  ]);
+  assert.equal(Object.hasOwn(history[1], 'requestedTtlMs'), false);
+  assert.equal(history[2].requestedTtlMs, 2000);
+  assert.equal(history[4].requestedTtlMs, null);
+  assert.equal(lease().expiresAt, now + 3_600_000);
+  assert.equal('notificationLease' in inbox.status(), false);
+  for (const sensitive of [first.id, request.delivery.url, request.delivery.secret, 'private transport failure']) {
+    assert.equal(JSON.stringify(lease()).includes(sensitive), false);
+  }
+  now += 3_600_000;
+  assert.equal(inbox.status().notificationSubscribed, false);
+  assert.equal(lease().expiresAt, now);
+  await inbox.subscribe({...request, ttlMs: 5000});
+  assert.equal(lease().history.at(-1)?.kind, 'renewed');
+  await inbox.submit(input());
+  assert.equal(lease().history.at(-1)?.kind, 'callback_gone');
+  for (let i = 0; i < 16; i++) await inbox.subscribe(request);
+  await inbox.unsubscribe({...request, delivery: {mode: 'webhook', url: request.delivery.url}});
+  assert.equal(lease().history.length, 16);
+  assert.equal(lease().history.at(-1)?.kind, 'unsubscribed');
+  assert.equal(lease().expiresAt, undefined);
+});
+
 test('retries do not duplicate events or announcements and conflicting IDs are rejected', async t => {
   const s = setup(t); await s.inbox.subscribe(request);
   const n = input(); await s.inbox.submit(n); await s.inbox.submit(n);
