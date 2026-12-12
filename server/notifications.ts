@@ -127,7 +127,8 @@ export class NotificationInbox {
     const control = this.sharingControl();
     const subscribed = !!this.active();
     return control ? {id: control.id, expiresAt: control.updatedAt + 30_000, subscribed,
-      subscriptionExpired: !!this.state.subscription && !subscribed, activationStopped: this.state.activationStoppedFor === control.id} : undefined;
+      subscriptionExpiredAt: subscribed ? undefined : this.state.subscription?.expiresAt,
+      activationStopped: this.state.activationStoppedFor === control.id} : undefined;
   }
   private sharingAllowed(id?: string) {
     const control = this.sharingControl();
@@ -170,7 +171,7 @@ export class NotificationInbox {
     const reception = intent ? subscribed ? 'ready' : intent.activationStopped ? 'stopped' : phase === 'failed' ? 'needs_attention' : 'preparing'
       : this.state.sharingManaged ? 'off' : subscribed ? 'ready' : 'preparing';
     return { notificationSubscribed: subscribed, notificationCount: this.state.notifications.length, notificationReception: reception,
-      ...(intent?.subscriptionExpired && !intent.activationStopped ? {notificationSubscriptionExpired: true} : {}),
+      ...(intent?.subscriptionExpiredAt !== undefined && !intent.activationStopped ? {notificationSubscriptionExpired: true} : {}),
       ...(phase ? {notificationActivation: phase} : {}) };
   }
   pending(input: unknown = {}) {

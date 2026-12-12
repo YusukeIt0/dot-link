@@ -154,6 +154,51 @@ test('an expired notification subscription can recover after acceptance without 
   await f.inbox.submit(f.payload());assert.equal(f.events[2].name,'notification.created');
 });
 
+test('re-enabling after expiry permits verified absence only on the first request, never on a reminder',async t=>{
+  const f=fixture();t.after(f.close);
+  await f.bridge.subscribe(f.voice);f.control();await settle();
+  await f.inbox.subscribe({...f.notification,ttlMs:1000});await settle();
+  f.control(false);f.advance(1001);
+  await f.bridge.unsubscribe({...f.voice,delivery:{mode:'webhook',url:f.voice.delivery.url}});
+  await f.bridge.subscribe({...f.voice,delivery:{...f.voice.delivery,url:f.voice.delivery.url+'-new'}});
+  f.control(true,true);await f.activation.sync();
+  const first=f.activation.pending()[0];
+  assert.equal(first.subscription_expired,true);
+  assert.match(first.text,/verify that no matching task exists/i);
+  assert.match(first.text,/ambiguous|uncertain/i);
+  assert.match(first.text,/paused/i);
+  f.advance(120_000);f.control();await f.activation.sync();
+  const reminder=f.activation.pending()[0];
+  assert.equal(reminder.request_id,first.request_id);
+  assert.doesNotMatch(reminder.text,/verify that no matching task exists/i);
+  assert.match(reminder.text,/do not create a task/i);
+});
+
+test('only an intervening verified grant reopens exhausted recovery after conversation reconnects',async t=>{
+  const f=fixture();t.after(f.close);
+  f.control();await f.bridge.subscribe(f.voice);await settle();
+  await f.inbox.subscribe({...f.notification,ttlMs:1000});await settle();
+  f.advance(1001);await f.activation.sync();
+  const exhausted=f.activation.pending()[0].request_id;
+  for(let i=0;i<2;i++){f.advance(120_000);f.control();await f.activation.sync();}
+  assert.equal(f.inbox.status().notificationReception,'needs_attention');
+  const disconnect=()=>f.bridge.unsubscribe({...f.voice,delivery:{mode:'webhook',url:f.voice.delivery.url}});
+  await disconnect();await f.bridge.subscribe(f.voice);await settle();
+  assert.equal(f.events.length,3);
+  assert.equal(f.inbox.status().notificationReception,'needs_attention');
+  await disconnect();
+  await f.inbox.subscribe({...f.notification,ttlMs:1000});await settle();
+  assert.equal(f.inbox.status().notificationReception,'ready');
+  f.advance(1001);f.activation.close();
+  const resumed=f.activate();t.after(()=>resumed.close());
+  await f.bridge.subscribe(f.voice);await settle();
+  assert.equal(f.events.length,4);
+  const next=resumed.pending()[0];
+  assert.notEqual(next.request_id,exhausted);
+  assert.equal(next.subscription_expired,true);
+  await resumed.sync();assert.equal(f.events.length,4);
+});
+
 test('one reminder for a legacy receipt, then guidance across restarts with no false success',async t=>{
   const f=fixture();t.after(f.close);await f.bridge.subscribe(f.voice);
   f.control();await f.activation.sync();f.activation.close();
