@@ -8,6 +8,8 @@ type CasePosition = 'inside' | 'outside' | 'unknown';
 export interface AvailabilityChallenge { id: string; signals?: unknown }
 type NativeBridge = Pick<EvenAppBridge, 'callEvenApp'>;
 interface StatusEvent { connectType: string; isInCase?: boolean; isCharging?: boolean; sn?: string }
+type CaseSource = 'startup' | 'event' | 'delivery' | 'pageshow' | 'offline';
+type CaseObserver = (source: CaseSource | 'probe' | 'sdk-g2' | 'sdk-other' | 'sdk-unmatched', signals: CaseSignals) => void;
 const availabilityByCase = {inside: 'unavailable', outside: 'available', unknown: 'unknown'} as const;
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -37,7 +39,28 @@ export class GlassesAvailability {
   private events = 0;
   private lastEventAt?: number;
 
-  constructor(caseChanged?: () => void) { this.caseChanged = caseChanged; }
+  private readonly observer?: CaseObserver;
+  constructor(caseChanged?: () => void, observer?: CaseObserver) {
+    this.caseChanged = caseChanged;
+    this.observer = observer;
+  }
+
+  private trace(source: Parameters<CaseObserver>[0], signals: CaseSignals): void {
+    try { this.observer?.(source, signals); } catch { /* Diagnostics cannot affect a reading. */ }
+  }
+
+  /** An explicit comparison in the test build must never update the header,
+   * retire a delivery check or change the known device and event hints. */
+  async probe(bridge: NativeBridge): Promise<void> {
+    if (!this.observer) return;
+    const revision = this.revision;
+    try {
+      const device = await bridge.callEvenApp(EvenAppMethod.GetGlassesInfo);
+      if (this.revision === revision) this.trace('probe', this.signals('ok', device));
+    } catch {
+      if (this.revision === revision) this.trace('probe', this.signals('failed'));
+    }
+  }
   get reportedCasePosition(): CasePosition { return this.reportedCase; }
 
   private showCase(position: CasePosition): void {
@@ -99,12 +122,16 @@ export class GlassesAvailability {
       battery: battery(status?.batteryLevel), ...timing};
   }
 
-  async sample(bridge: NativeBridge): Promise<{state: DeliveryAvailability; signals: CaseSignals}> {
+  async sample(bridge: NativeBridge, source: CaseSource = 'delivery'): Promise<{state: DeliveryAvailability; signals: CaseSignals}> {
     const revision = ++this.revision;
     let position: CasePosition = 'unknown', signals: CaseSignals;
     try {
       const device = await bridge.callEvenApp(EvenAppMethod.GetGlassesInfo);
-      if (revision !== this.revision) return {state: 'unknown', signals: this.signals('superseded', device)};
+      if (revision !== this.revision) {
+        signals = this.signals('superseded', device);
+        this.trace(source, signals);
+        return {state: 'unknown', signals};
+      }
       position = this.position(device);
       signals = this.signals('ok', device);
     } catch {
@@ -113,17 +140,21 @@ export class GlassesAvailability {
       signals = this.signals('failed');
     }
     this.showCase(position);
+    this.trace(source, signals);
     return {state: availabilityByCase[position], signals};
   }
 
-  async read(bridge: NativeBridge): Promise<DeliveryAvailability> { return (await this.sample(bridge)).state; }
+  async read(bridge: NativeBridge, source: CaseSource = 'startup'): Promise<DeliveryAvailability> { return (await this.sample(bridge, source)).state; }
 
-  refreshCase(bridge: NativeBridge): void { void this.read(bridge); }
+  refreshCase(bridge: NativeBridge, source: CaseSource): void { void this.read(bridge, source); }
 
   statusChanged(bridge: NativeBridge, status: StatusEvent): void {
     this.events++;
     this.lastEventAt = performance.now();
     const source = status.sn || '';
+    // SDK event flags may include false defaults. Label them separately from native reads.
+    if (this.observer) this.trace(!source || !this.serial ? 'sdk-unmatched' : source === this.serial ? 'sdk-g2' : 'sdk-other',
+      this.signals('ok', {status}));
     if (status.connectType !== 'connected' && !source) { this.invalidate(); return; }
     const key = JSON.stringify([source, status.connectType, status.isInCase, status.isCharging]);
     const caution = status.connectType !== 'connected' || status.isInCase === true || status.isCharging === true;
@@ -142,7 +173,7 @@ export class GlassesAvailability {
     }
     if (key === this.lastEvent) return;
     this.lastEvent = key;
-    this.refreshCase(bridge);
+    this.refreshCase(bridge, 'event');
   }
 
   async answer(challenge: AvailabilityChallenge,

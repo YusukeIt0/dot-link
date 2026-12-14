@@ -2091,3 +2091,60 @@ test('opening sharing settings offers no place list and reads no stored places',
   }
   assert(!app.networkCalls.some(url => url.endsWith('/api/place-associations')));
 });
+
+test('exit check compares SDK events, native getters and an independent reading without changing the header', async t => {
+  let inside = false, reads = 0;
+  const app = await launch({exitDiagnostics: true, savedLanguage: 'ja', glassesInfo: () => {
+    reads++;
+    return {model:'g2', sn:'private-glasses', status:{connectType:'connected', isInCase:inside,
+      isWearing:false, isCharging:false, batteryLevel:94}};
+  }});
+  t.after(app.close);
+  const panel = () => app.element('exit-diagnostic').textContent;
+  const label = () => app.element('case-status').textContent;
+  const compare = async () => {
+    app.element('connection-diagnostics').hidden = true;
+    app.element('show-diagnostics').click();
+    await flush();
+  };
+  assert.equal(label(), '着用中');
+  assert.match(panel(), /startup ok connected case=false charge=false wear=false battery=90_99 .*header=outside/);
+  inside = true;
+  await compare();
+  assert.equal(reads, 2);
+  assert.match(panel(), /probe ok connected case=true .*header=outside/);
+  assert.equal(label(), '着用中');
+  const event = {sn:'private-glasses', connectType:'connected', isInCase:true};
+  await app.deviceStatus(event);
+  assert.equal(label(), 'ケース内');
+  assert.match(panel(), /sdk-g2 ok connected case=true .*header=outside/);
+  assert.match(panel(), /event ok connected case=true .*header=inside/);
+  await app.deviceStatus({...event, sn:'private-ring'});
+  assert.match(panel(), /sdk-other /);
+  await app.browserEvent('pagehide');
+  inside = false;
+  await app.browserEvent('pageshow');
+  await compare();
+  assert.match(panel(), /probe ok connected case=false .*header=unknown/);
+  for (let i = 0; i < 18; i++) await app.deviceStatus(event);
+  assert.equal(panel().split(' header=').length - 1, 17);
+  assert.match(panel(), /startup ok connected case=false/);
+  assert.doesNotMatch(panel(), /private-/);
+  for (const store of [app.saved, app.nativeSaved])
+    assert.doesNotMatch(store.get('dot-exit-check-v1'), /private-|header=|battery|case=|sdk-g2/);
+});
+
+test('ordinary builds never probe or store an exit trace when opening Connection details', async t => {
+  let reads = 0;
+  const app = await launch({glassesInfo: () => {
+    reads++;
+    return {model:'g2', status:{connectType:'connected', isInCase:true}};
+  }});
+  t.after(app.close);
+  app.element('connection-diagnostics').hidden = true;
+  app.element('show-diagnostics').click();
+  await flush();
+  assert.equal(reads, 1);
+  assert.equal(app.element('exit-diagnostic').textContent, '');
+  for (const store of [app.saved, app.nativeSaved]) assert.ok(!store.has('dot-exit-check-v1'));
+});

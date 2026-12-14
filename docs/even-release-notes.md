@@ -4,6 +4,12 @@ Version history describes app changes. Check Even Hub for the version currently 
 
 Even Hub accepts at most 500 characters of change notes, including the review note.
 
+## 0.5.4
+
+- Added a comparison of G2 case readings and screen status in Connection details when troubleshooting is enabled.
+
+Review note: The `location` permission is used for optional phone location sharing via the Even SDK (`startAppLocationUpdates()` and `getAppLocation()`).
+
 ## 0.5.3
 
 - Added the option to save, change or forget a place or Home device by asking Dot in your paired conversation (Mac 0.6.0).

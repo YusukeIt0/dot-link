@@ -160,7 +160,10 @@ let pendingDelivery = new PendingUtterance(() => localStorage, session.credentia
 let exited = false;
 let relayRestored = !session.credentials?.resumeToken;
 let glassesReady = false;
-const glassesAvailability = new GlassesAvailability(renderConnectionHeader);
+const traceEnabled = import.meta.env.VITE_EXIT_DIAGNOSTICS === '1';
+const glassesAvailability = new GlassesAvailability(renderConnectionHeader, traceEnabled
+  ? (source, signals) => exitDiagnostics.observeCase(source, signals, headerPosition())
+  : undefined);
 let availabilityMenuOpen = false;
 let stopAvailabilityEvents: (() => void) | undefined;
 let startupStage: 'bridge' | 'page' | 'ready' = 'bridge';
@@ -176,10 +179,12 @@ const connectionDiagnostics = new ConnectionDiagnostics();
 el('show-diagnostics').onclick = () => {
   const details = el('connection-diagnostics'); details.hidden = !details.hidden;
   el('show-diagnostics').setAttribute('aria-expanded', String(!details.hidden));
+  if (traceEnabled && !details.hidden && bridge && glassesReady && pageActive && !exited)
+    void glassesAvailability.probe(bridge);
   renderConnectionHeader();
 };
 const exitDiagnostics = new ExitDiagnostics({
-  enabled: import.meta.env.VITE_EXIT_DIAGNOSTICS === '1', storage: () => localStorage,
+  enabled: traceEnabled, storage: () => localStorage,
   changed: text => { const panel = el('exit-diagnostic'); panel.hidden = false; panel.textContent = text; },
   log: text => console.info(text),
 });
@@ -949,6 +954,10 @@ function renderLink(id: string, device: string, connected: boolean | undefined):
   return t(({unknown: 'even.link_unknown', connected: 'even.link_connected', disconnected: 'even.link_disconnected'} as const)[state], {device});
 }
 
+function headerPosition() {
+  return exited || !pageActive ? 'unknown' : glassesAvailability.reportedCasePosition;
+}
+
 function renderConnectionHeader(): void {
   const awaitingStatus = progress.connection === 'online' && !hasCurrentMacStatus;
   const restoringPair = progress.connection === 'unpaired' && !disconnectRestoreReady;
@@ -961,7 +970,7 @@ function renderConnectionHeader(): void {
   el('mac-version').setAttribute('aria-hidden', String(!version));
   const macText = renderLink('mac-status', 'Mac', mac);
   const dotText = renderLink('dot-status', 'Dot', mac ? subscribed : undefined);
-  const reported = exited || !pageActive ? 'unknown' : glassesAvailability.reportedCasePosition;
+  const reported = headerPosition();
   const position = t(({inside: 'even.case_inside', outside: 'even.case_outside', unknown: 'even.case_unknown'} as const)[reported]);
   headerText('case-status', position);
   headerText('header-status-text', [macText, dotText, t('even.case_description', {position})].join(' · '));
@@ -1378,6 +1387,7 @@ function retireSupersededRuntime(): void {
   connectionDiagnostics.reset();
   stopAvailabilityEvents?.(); glassesAvailability.invalidate();
   runtimeNative.retire();
+  exitDiagnostics.record('superseded-view');
   disconnectRetry.stop(); clearTimeout(disconnectRestoreTimer);
   placeApproval.receive();
   exited = true; pageActive = false; clearPhotos(); pendingText = undefined;
@@ -1627,7 +1637,7 @@ window.addEventListener('pageshow', event => {
   if (exited) return;
   pageActive = true; standby?.check(); updateRuntime();
   if (!event.persisted) return;
-  if (bridge) glassesAvailability.refreshCase(bridge);
+  if (bridge) glassesAvailability.refreshCase(bridge, 'pageshow');
   if (session.token && relayRestored) updates.start();
 });
 window.addEventListener('online', () => { if (!exited) { if (!disconnectRestoreReady && bridge) void restoreRelay(bridge); else if (disconnectJournal.pending.length) void disconnectRetry.run(); } if (session.token && relayRestored && !exited) {
@@ -1639,7 +1649,7 @@ window.addEventListener('offline', () => {
   connectionDiagnostics.interrupted();
   if (bridge && pageActive) {
     glassesAvailability.cancelReading();
-    glassesAvailability.refreshCase(bridge);
+    glassesAvailability.refreshCase(bridge, 'offline');
   } else glassesAvailability.invalidate();
   placeApproval.receive();
   progress.connectionFailure = 'phone'; progress.connection = 'offline'; updateRuntime();

@@ -54,3 +54,15 @@ test('events arriving during a native save are persisted afterwards, and failed 
   assert.equal(writes.length, 2); assert.ok(writes[1].includes('system-exit')); finish(false); await attaching;
   assert.match(text, /native failed/);
 });
+
+test('only bounded numeric exit reasons survive storage and restore', () => {
+  let data = JSON.stringify([{run:'old', at:1, event:'exit-reason', reason:'private'},
+    {run:'old', at:2, event:'boot', reason:4}]);
+  let text = '';
+  const probe = new ExitDiagnostics({enabled: true, storage: () => ({getItem: () => data, setItem: (_, v) => {data = v;}}),
+    changed: value => {text = value;}, log() {}});
+  for (const code of [0, 1, 255, -1, 256, 1.5]) probe.observe({sysEvent:{systemExitReasonCode:code}}, false);
+  assert.deepEqual(JSON.parse(data).map((row: {reason?: number}) => row.reason), [undefined,undefined,0,1,255,undefined,undefined,undefined]);
+  assert.match(text, /exit-reason \(0\)/);
+  assert.doesNotMatch(text + data, /private/);
+});

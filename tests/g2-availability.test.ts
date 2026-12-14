@@ -302,3 +302,22 @@ test('the companion sends case inputs only to a Mac that offers to store them', 
   assert.ok(!Object.hasOwn(legacy.details(), 'signals'));
   mac.close();
 });
+
+test('diagnostic probes never cancel dispatch reads or contribute evidence to later decisions', async () => {
+  const trace: string[] = [];
+  const device = new GlassesAvailability(undefined, source => {trace.push(source);});
+  let finish!: (value: unknown) => void;
+  const pending = device.sample({callEvenApp: () => new Promise(resolve => {finish = resolve;})});
+  const current = (isInCase: boolean) => ({model:'g2', status:{connectType:'connected', isInCase}});
+  await device.probe({callEvenApp: async () => current(true)});
+  assert.equal(device.reportedCasePosition, 'unknown');
+  finish(current(false));
+  assert.equal((await pending).state, 'available');
+  assert.deepEqual(trace, ['probe', 'delivery']);
+  const late = device.probe({callEvenApp: () => new Promise(resolve => {finish = resolve;})});
+  device.invalidate();
+  finish(current(true));
+  await late;
+  assert.equal(trace.length, 2);
+  assert.equal(device.reportedCasePosition, 'unknown');
+});
