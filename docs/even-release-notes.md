@@ -6,8 +6,6 @@ Even Hub accepts at most 500 characters of change notes, including the review no
 
 ## 0.5.4
 
-- Added a comparison of G2 case readings and screen status in Connection details when troubleshooting is enabled.
-
 Review note: The `location` permission is used for optional phone location sharing via the Even SDK (`startAppLocationUpdates()` and `getAppLocation()`).
 
 ## 0.5.3
