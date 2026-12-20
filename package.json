@@ -28,7 +28,7 @@
     "@evenrealities/even_hub_sdk": "0.0.16",
     "@evenrealities/pretext": "0.1.4",
     "h5wasm": "0.11.1",
-    "hyparquet": "1.35.0",
+    "hyparquet": "1.35.2",
     "ipaddr.js": "2.5.0",
     "zod": "4.6.7"
   },
@@ -36,7 +36,7 @@
     "@types/node": "26.6.12",
     "qrcode": "1.5.4",
     "typescript": "7.0.2",
-    "vite": "8.4.2"
+    "vite": "8.4.4"
   },
   "license": "Apache-2.0"
 }
