@@ -74,8 +74,8 @@ trigger of these workflows to it.
 | --- | --- |
 | npm (root, `tools/evenhub`) and lockfiles | Dependabot version updates and security alerts |
 | GitHub Actions (SHA-pinned with version comments) | Dependabot version updates |
-| Node.js in CI workflows and the bundled Mac runtime (`scripts/mac-runtime-manifest.json`), including the npm it ships | Pinned-runtime watch: newer releases on the pinned major, security releases, bundled npm, and CI/bundle version drift |
-| Sparkle version and checksum (`config/mac-update.json`) | Pinned-runtime watch: newer release and repository advisories published after the pinned release |
+| Node.js in CI workflows and the bundled Mac runtime (`scripts/mac-runtime-manifest.json`), including the npm it ships | Pinned-runtime watch: newer releases on the pinned major, security releases and vulnerability posts, bundled npm, and CI/bundle version drift |
+| Sparkle version and checksum (`config/mac-update.json`) | Pinned-runtime watch: newer release and repository advisories that cover the pinned version |
 | tunnel-client and whisper.cpp (`scripts/mac-runtime-manifest.json`) | Pinned-runtime watch: same as Sparkle |
 
 ### Pinned-runtime watch
@@ -83,7 +83,13 @@ trigger of these workflows to it.
 `.github/workflows/pinned-runtime-watch.yml` runs weekly (Monday 03:17 UTC) and on
 manual dispatch from `main`. `scripts/check-pinned-runtimes.mjs` reads every pin
 from the repository and compares it with the official Node.js release list and the
-upstream GitHub releases and published advisories. For Node.js it also reads the official release schedule (`nodejs/Release` `schedule.json`) and reports when the pinned major is within 180 days of end-of-life, naming the latest LTS. An unavailable schedule or advisory lookup is reported as unknown and keeps the issue open. It keeps one tracking issue,
+upstream GitHub releases and published advisories. For Node.js it also reads the official release schedule (`nodejs/Release` `schedule.json`) and reports when the pinned major is within 180 days of end-of-life, naming the latest LTS.
+
+What counts as a security update (#653):
+- **Node.js:** a newer release on the pinned line carries the release list's security flag, or an official [vulnerability post](https://nodejs.org/en/blog/vulnerability) names a newer version on that line. The flag alone is not enough: it stayed `false` for v26.15.1, whose critical impact was confirmed after the release. The watch reads the [feed](https://nodejs.org/en/feed/vulnerability.xml) and the source of each post from 90 days before the pinned release onward, because an announcement keeps its date when the fixed versions are added later. A post since the pinned release that names no version on the line is reported for a person to read. A post whose newest named version is the pin counts as fixed by the pin, so a vulnerability disclosed before any fix exists would not be reported.
+- **Other runtimes:** a published GitHub advisory whose version ranges cover the pinned version. Publication time is not considered. A missing or unreadable range counts as covering it.
+
+An unavailable schedule, feed, post or advisory lookup is reported as unknown and keeps the issue open. It keeps one tracking issue,
 "Pinned runtime updates available", opened by `github-actions`. When it creates
 an actionable issue or its material state changes, a separate job with only
 `actions: write` dispatches the existing dotsweeper issue review. Material state
@@ -100,11 +106,11 @@ is reported upstream; it does not establish exposure in Dot Link.
 An advisory with no newer release asks for an exposure assessment, not a version
 update. If the assessment shows that Dot Link doesn't use the affected path, record
 it in `config/runtime-advisories.json`. Each entry covers one advisory ID for one
-runtime, with `"decision": "not-applicable"`, the reason, the issue that holds the
+runtime (for Node.js, the URL slug of a post that names no version on the pinned line), with `"decision": "not-applicable"`, the reason, the issue that holds the
 assessment and the date (#443). The watch then shows the advisory as assessed and
 no longer keeps the tracking issue open because of it. Newer versions, other
 advisories and failed lookups are still reported. An invalid entry fails the watch.
-Remove an entry once the pin moves past the advisory, or if its reason stops
+Remove an entry once the advisory's version range no longer covers the pin, or if its reason stops
 holding, for example if Dot Link starts shipping package updates. The file is
 protected configuration, so changing it needs the maintainer's merge decision.
 

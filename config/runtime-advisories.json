@@ -3,10 +3,10 @@
   "assessed": [
     {
       "runtime": "sparkle",
-      "id": "GHSA-gp69-q8j4-86h7",
+      "id": "GHSA-gcjm-h3jh-p2vc",
       "decision": "not-applicable",
-      "reason": "Fixed in the pinned 2.11.1; the advisory was published 41 seconds after that release, so the watch still lists it. It affects only binary delta updates, and Dot Link ships full app ZIP updates without deltas.",
-      "record": "https://github.com/YusukeIt0/dot-link/issues/651",
+      "reason": "Affects only package (.pkg/.mpkg) updates. Dot Link ships app ZIP updates only and refuses package updates (SUAllowsPackageUpdates is NO). The advisory lists every Sparkle version because the fix needs that setting. Recheck if Dot Link ever allows package updates.",
+      "record": "https://github.com/YusukeIt0/dot-link/issues/442",
       "assessedAt": "2026-12-25"
     }
   ]
