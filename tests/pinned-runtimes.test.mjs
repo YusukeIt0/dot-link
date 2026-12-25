@@ -82,10 +82,12 @@ const nodeFeedXml = `<rss><channel><title>Node.js Blog</title>${[
   feedItem('Node.js 26.15.1 fixes a critical vulnerability in JSON.parse', 'december-2026-json-parse-vulnerability', 'Thu, 17 Dec 2026 00:00:00 GMT'),
   feedItem('Wednesday, December 9, 2026 Security Releases', 'december-2026-security-releases', 'Wed, 09 Dec 2026 00:00:00 GMT'),
   feedItem('Wednesday, November 11, 2026 Security Releases', 'november-2026-security-releases', 'Wed, 11 Nov 2026 00:00:00 GMT'),
+  feedItem('Wednesday, July 29, 2026 Security Releases', 'july-2026-security-releases', 'Wed, 29 Jul 2026 00:00:00 GMT'),
 ].join('')}</channel></rss>`;
 const nodePosts = {
   'december-2026-json-parse-vulnerability': 'Affects 26.x, up to 26.15.0. Fixed in [Node.js 26.15.1](https://nodejs.org/en/blog/release/v26.15.1). Also 27.0.0-alpha.0.4.0.',
   'december-2026-security-releases': 'Downloads: [Node.js v22.24.0](x), [Node.js v26.15.0](x). Earlier: 26.13.1.',
+  'november-2026-security-releases': 'The 26.x line will be updated.',
 };
 const nodeIndex = [
   { version: 'v26.15.1', date: '2026-12-17', npm: '11.21.3', lts: 'Lithium', security: false },
@@ -98,7 +100,7 @@ test('a Node.js fix is a security update when a vulnerability post names it, eve
   const read = [];
   const posts = await nodeAdvisories(nodeIndex, 'v26.15.0', async () => nodeFeedXml, async slug => { read.push(slug); return nodePosts[slug]; });
   assert.deepEqual(posts.map(post => [post.slug, post.covers]), [['december-2026-json-parse-vulnerability', true], ['december-2026-security-releases', false]]);
-  assert.deepEqual(read, Object.keys(nodePosts), 'Posts older than the pinned release are not read');
+  assert.deepEqual(read, Object.keys(nodePosts), 'Posts from long before the pinned release are not read');
   const status = node26Status(posts);
   assert.equal(status.security, true); assert.equal(status.flagged, false); assert.deepEqual(status.findings, []);
   const { body } = renderIssue([status], '2026-12-21');
@@ -112,6 +114,9 @@ test('a Node.js fix is a security update when a vulnerability post names it, eve
   // Once the fix is pinned, the same post names nothing newer.
   const current = await nodeAdvisories(nodeIndex, 'v26.15.1', async () => nodeFeedXml, async slug => nodePosts[slug]);
   assert.deepEqual(current.map(post => post.covers), [false]);
+  // An announcement from before the pinned release counts once a newer fix is added to it.
+  const updated = await nodeAdvisories(nodeIndex, 'v26.15.0', async () => nodeFeedXml, async slug => slug.startsWith('november') ? 'Fixed in v26.15.1.' : 'v26.15.0');
+  assert.deepEqual(updated.filter(post => post.covers).map(post => post.slug), ['november-2026-security-releases']);
   // A post can precede the release list; there is nothing to assess or bump yet.
   assert.match(renderIssue([node26Status(posts, nodeIndex.slice(1))], '2026-12-21').body, /the release list does not have yet/);
 });

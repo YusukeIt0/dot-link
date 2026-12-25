@@ -62,17 +62,22 @@ export function parseNodeFeed(xml) {
   });
 }
 
-// Read the posts published since the pinned release and compare the versions they name on
-// the pinned line. `covers` is true when a post names a newer version, false when the
-// newest one it names is the pin or older, and null when it names none on this line.
+// Read recent posts and compare the versions they name on the pinned line. `covers` is true
+// when a post names a newer version, false when the newest one it names is the pin or
+// older, and null when it names none on this line. An announcement keeps its date when the
+// fixed versions are added later, so reading starts before the pinned release; from that
+// earlier period, only a post that names a newer version matters.
+const nodePostWindowDays = 90;
 export async function nodeAdvisories(index, pinned, readFeed, readPost) {
   const major = parseVersion(pinned)?.[0], released = index.find(row => row.version === pinned)?.date;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(released ?? '')) throw new Error('No release date for the pinned Node.js version');
+  const since = new Date(Date.parse(released) - nodePostWindowDays * 86_400_000).toISOString().slice(0, 10);
   const posts = [];
-  for (const post of parseNodeFeed(await readFeed()).filter(post => post.date >= released)) {
+  for (const post of parseNodeFeed(await readFeed()).filter(post => post.date >= since)) {
     const versions = [...String(await readPost(post.slug)).matchAll(/(?<![\w.])v?(\d+\.\d+\.\d+)(?![\w-]|\.\d)/g)]
       .map(match => match[1]).filter(version => parseVersion(version)[0] === major);
-    posts.push({ ...post, covers: versions.length ? versions.some(version => compareVersions(version, pinned) > 0) : null });
+    const covers = versions.length ? versions.some(version => compareVersions(version, pinned) > 0) : null;
+    if (covers || post.date >= released) posts.push({ ...post, covers });
   }
   return posts;
 }
@@ -199,7 +204,7 @@ export function renderIssue(rows, checkedAt) {
     const security = `${row.security === null ? 'unknown' : row.security ? 'yes' : none}${assessed}`;
     lines.push(`| ${cell(row.name)} | ${cell(row.pinned)}${npm} | ${cell(row.latest)}${row.outdated ? ' (newer)' : ''} | ${security} | [release](${row.link}) |`);
   }
-  lines.push('', 'Security: for Node.js, whether a newer release on the pinned line is marked as a security release, or an official vulnerability post since the pinned release names a newer version on that line; for the others, whether a published GitHub security advisory covers the pinned version. An advisory whose version range cannot be read counts as covering it. Release notes are not read, so read them before setting priority: a release can fix security issues without an advisory.');
+  lines.push('', 'Security: for Node.js, whether a newer release on the pinned line is marked as a security release, or a recent official vulnerability post names a newer version on that line; for the others, whether a published GitHub security advisory covers the pinned version. An advisory whose version range cannot be read counts as covering it. Release notes are not read, so read them before setting priority: a release can fix security issues without an advisory.');
   for (const row of actionable) {
     lines.push('', `### ${row.name}`);
     if (row.outdated) lines.push(`- Update available: ${row.pinned} → ${row.latest}.`);
