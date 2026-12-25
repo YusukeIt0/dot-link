@@ -4,7 +4,7 @@ Dot Link’s own source and documentation use Apache-2.0 from the [migration rev
 
 | Component | Pinned version | License / notices |
 |---|---|---|
-| Node.js | 26.15.0 | Upstream Node license and bundled dependency notices |
+| Node.js | 26.15.1 | Upstream Node license and bundled dependency notices |
 | whisper.cpp | 1.9.6 | MIT |
 | OpenAI tunnel-client | 0.0.23 | Apache-2.0, upstream NOTICE and bundled dependency notices |
 | Sparkle | 2.11.0 | Upstream Sparkle license |

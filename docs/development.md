@@ -8,12 +8,15 @@ minimum; the installer also checks the signed downloaded app before installing.
 Older installed apps remain in place on earlier macOS versions.
 
 Use a supported Node.js release with current security fixes. The packaged runtime
-and CI use 26.15.0, pinned in `scripts/mac-runtime-manifest.json`. The
+and CI use 26.15.1, pinned in `scripts/mac-runtime-manifest.json`. The
 `engines.node` value `>=22.18.0` is the native TypeScript execution compatibility
 floor, not a security guarantee. A higher lower bound alone would still admit
 vulnerable versions on other major lines. For the October 21, 2026 security
 release, the patched versions are 22.23.4, 24.22.1 and 26.12.1; use those or later
 patched releases on a supported line. See the [official advisory](https://nodejs.org/en/blog/vulnerability/october-2026-security-releases).
+On Node 26, use 26.15.1 or later: every earlier 26.x release has a critical
+`JSON.parse` memory corruption vulnerability (CVE-2026-143945). Node 22 and 24 are
+not affected. See the [December 2026 advisory](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability).
 
 ```sh
 npm ci
