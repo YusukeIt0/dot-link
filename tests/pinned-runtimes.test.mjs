@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
-import { compareVersions, parseVersion, readPins, nodeStatus, releaseStatus, renderIssue, decide, marker, sources, nodeWorkflows, eolWarningDays, reviewTarget, reviewState, materiallyActionable, withReviewState, readReviewState, pinnedLookupTransient, readAssessments, assessmentFile } from '../scripts/check-pinned-runtimes.mjs';
+import { compareVersions, parseVersion, readPins, nodeStatus, releaseStatus, renderIssue, decide, marker, sources, nodeWorkflows, eolWarningDays, reviewTarget, reviewState, materiallyActionable, withReviewState, readReviewState, readAssessments, assessmentFile, rangeCovers, parseNodeFeed, nodeAdvisories } from '../scripts/check-pinned-runtimes.mjs';
 
 const index = [
   { version: 'v24.11.0', npm: '11.6.0', lts: 'Krypton', security: false },
@@ -44,22 +44,104 @@ test('Node status stays on the pinned major, flags security releases and npm, an
   assert.match(nodeStatus(index, 'v22.99.0', ci).findings.join(), /not in the official release list/);
 });
 
-test('release status reports newer versions and only advisories after the pinned release', () => {
-  const advisories = [
-    { ghsa_id: 'GHSA-new', state: 'published', severity: 'high', summary: 'Signature bypass', published_at: '2026-10-01T00:00:00Z', html_url: 'https://example.test/new' },
-    { ghsa_id: 'GHSA-old', state: 'published', severity: 'low', summary: 'Old', published_at: '2025-01-01T00:00:00Z', html_url: 'https://example.test/old' },
-    { ghsa_id: 'GHSA-draft', state: 'draft', severity: 'high', summary: 'Draft', published_at: '2026-10-02T00:00:00Z', html_url: 'https://example.test/d' },
-  ];
-  const status = releaseStatus(sparkle, '2.10.0', { tag_name: '2.10.1', html_url: 'https://example.test/rel' }, advisories, '2026-06-01T00:00:00Z');
-  assert.equal(status.outdated, true); assert.equal(status.security, true);
-  assert.deepEqual(status.advisories.map(a => a.id), ['GHSA-new']);
-  const same = releaseStatus(sparkle, '2.10.1', { tag_name: '2.10.1', html_url: 'x' }, [], null);
-  assert.equal(same.outdated, false); assert.equal(same.security, false);
-  assert.throws(() => releaseStatus(sparkle, '2.10.0', {}, [], null));
+test('release status reports newer versions and advisories whose range covers the pinned version (#653)', () => {
+  const advisory = (id, range, extra = {}) => ({ ghsa_id: id, state: 'published', severity: 'medium', summary: 'x', published_at: '2026-12-23T03:53:43Z', html_url: `https://example.test/${id}`,
+    vulnerabilities: [{ vulnerable_version_range: range }], ...extra });
+  const latest = { tag_name: '2.11.1', html_url: 'https://example.test/rel' };
+  const ids = (pinned, advisories) => releaseStatus(sparkle, pinned, latest, advisories).advisories.map(a => a.id);
+  // GHSA-gp69-q8j4-86h7 was published 41 seconds after the release that fixes it.
+  const delta = advisory('GHSA-gp69-q8j4-86h7', '<= 2.11.0');
+  const fixed = releaseStatus(sparkle, '2.11.1', latest, [delta]);
+  assert.equal(fixed.outdated, false); assert.equal(fixed.security, false); assert.deepEqual(fixed.assessed, []);
+  assert.equal(renderIssue([fixed], '2026-12-25').actionable, 0);
+  const affected = releaseStatus(sparkle, '2.11.0', latest, [delta]);
+  assert.equal(affected.outdated, true); assert.equal(affected.security, true);
+  // One published long before the pinned release still counts while the pin is in range.
+  assert.deepEqual(ids('2.11.1', [advisory('GHSA-old', '<= 2.11.1', { published_at: '2025-01-01T00:00:00Z' })]), ['GHSA-old']);
+  // Any affected or unreadable entry keeps the advisory; so does a missing range.
+  assert.deepEqual(ids('2.11.1', [advisory('GHSA-two', '<= 2.9.5', { vulnerabilities: [{ vulnerable_version_range: '<= 2.9.5' }, { vulnerable_version_range: '>= 2.11.0' }] })]), ['GHSA-two']);
+  for (const extra of [{ vulnerabilities: [{ vulnerable_version_range: 'All' }] }, { vulnerabilities: [{}] }, { vulnerabilities: [] }, { vulnerabilities: undefined }]) {
+    assert.deepEqual(ids('2.11.1', [advisory('GHSA-unread', '', extra)]), ['GHSA-unread'], JSON.stringify(extra));
+  }
+  assert.deepEqual(ids('2.11.0', [{ ...delta, state: 'draft' }]), []);
+  assert.throws(() => releaseStatus(sparkle, '2.10.0', {}, []));
+});
+
+test('advisory ranges are compared only when every part is readable (#653)', () => {
+  for (const [range, pinned, expected] of [
+    ['<= 2.11.0', '2.11.0', true], ['<= 2.11.0', '2.11.1', false], ['< 2.11.1', '2.11.1', false], ['= 2.11.1', 'v2.11.1', true],
+    ['>= 2.2.0, <= 2.9.5', '2.9.5', true], ['>= 2.2.0, <= 2.9.5', '2.1.0', false], ['> 2.9.5', '2.11.0', true], ['<= 2.9.5', '2.10.0', false],
+    ['< 2.11.0-beta.2', '2.11.0', false], ['>= 2.11.0-beta.1', '2.11.0', true],
+    ['All', '2.11.1', null], ['', '2.11.1', null], [undefined, '2.11.1', null], ['2.11.0', '2.11.1', null], ['<= 2.11', '2.11.1', null],
+    ['<= 2.9.5 || >= 2.11.0', '2.10.0', null], ['>= 3.0.0, unknown', '2.11.1', null],
+  ]) assert.equal(rangeCovers(range, pinned), expected, `${range} / ${pinned}`);
+});
+
+const feedItem = (title, slug, date) => `<item xmlns:dc="http://purl.org/dc/elements/1.1/"><title><![CDATA[${title}]]></title><link>https://nodejs.org/en/blog/vulnerability/${slug}</link><pubDate>${date}</pubDate></item>`;
+const nodeFeedXml = `<rss><channel><title>Node.js Blog</title>${[
+  feedItem('Node.js 26.15.1 fixes a critical vulnerability in JSON.parse', 'december-2026-json-parse-vulnerability', 'Thu, 17 Dec 2026 00:00:00 GMT'),
+  feedItem('Wednesday, December 9, 2026 Security Releases', 'december-2026-security-releases', 'Wed, 09 Dec 2026 00:00:00 GMT'),
+  feedItem('Wednesday, November 11, 2026 Security Releases', 'november-2026-security-releases', 'Wed, 11 Nov 2026 00:00:00 GMT'),
+].join('')}</channel></rss>`;
+const nodePosts = {
+  'december-2026-json-parse-vulnerability': 'Affects 26.x, up to 26.15.0. Fixed in [Node.js 26.15.1](https://nodejs.org/en/blog/release/v26.15.1). Also 27.0.0-alpha.0.4.0.',
+  'december-2026-security-releases': 'Downloads: [Node.js v22.24.0](x), [Node.js v26.15.0](x). Earlier: 26.13.1.',
+};
+const nodeIndex = [
+  { version: 'v26.15.1', date: '2026-12-17', npm: '11.21.3', lts: 'Lithium', security: false },
+  { version: 'v26.15.0', date: '2026-12-07', npm: '11.21.3', lts: 'Lithium', security: true },
+];
+const node26 = { ci: [{ path: 'ci.yml', values: ['26.15.0'] }], schedule: { v26: { end: '2029-04-30' } }, today: '2026-12-21' };
+const node26Status = (posts, index = nodeIndex) => nodeStatus(index, 'v26.15.0', node26.ci, node26.schedule, node26.today, posts);
+
+test('a Node.js fix is a security update when a vulnerability post names it, even if the release list does not (#653)', async () => {
+  const read = [];
+  const posts = await nodeAdvisories(nodeIndex, 'v26.15.0', async () => nodeFeedXml, async slug => { read.push(slug); return nodePosts[slug]; });
+  assert.deepEqual(posts.map(post => [post.slug, post.covers]), [['december-2026-json-parse-vulnerability', true], ['december-2026-security-releases', false]]);
+  assert.deepEqual(read, Object.keys(nodePosts), 'Posts older than the pinned release are not read');
+  const status = node26Status(posts);
+  assert.equal(status.security, true); assert.equal(status.flagged, false); assert.deepEqual(status.findings, []);
+  const { body } = renderIssue([status], '2026-12-21');
+  assert.match(body, /\| v26\.15\.1 \(newer\) \| yes \|/);
+  assert.match(body, /- Node\.js security post: \[Node\.js 26\.15\.1 fixes a critical vulnerability in JSON\.parse\]\(https:\/\/nodejs\.org\/en\/blog\/vulnerability\/december-2026-json-parse-vulnerability\)/);
+  assert.doesNotMatch(body, /marked as a security release\.\n|undefined/);
+  // The new post alone is a material change, so it requests a review.
+  const before = reviewState([node26Status([])]), after = reviewState([status], before);
+  assert.equal(before.node.security, false);
+  assert.equal(reviewTarget({ action: 'update', number: 651 }, '', before, after), 651);
+  // Once the fix is pinned, the same post names nothing newer.
+  const current = await nodeAdvisories(nodeIndex, 'v26.15.1', async () => nodeFeedXml, async slug => nodePosts[slug]);
+  assert.deepEqual(current.map(post => post.covers), [false]);
+  // A post can precede the release list; there is nothing to assess or bump yet.
+  assert.match(renderIssue([node26Status(posts, nodeIndex.slice(1))], '2026-12-21').body, /the release list does not have yet/);
+});
+
+test('unreadable Node.js vulnerability information is unknown, never "no" (#653)', async () => {
+  const read = async slug => nodePosts[slug];
+  for (const feed of ['', '<html>moved</html>', nodeFeedXml.replace('Thu, 17 Dec 2026 00:00:00 GMT', 'soon'), nodeFeedXml.replace('/december-2026-json', '/../december-2026-json')]) {
+    assert.throws(() => parseNodeFeed(feed)); await assert.rejects(nodeAdvisories(nodeIndex, 'v26.15.0', async () => feed, read));
+  }
+  await assert.rejects(nodeAdvisories(nodeIndex, 'v26.15.0', async () => nodeFeedXml, async () => { throw new Error('request failed: 500'); }));
+  await assert.rejects(nodeAdvisories([{ version: 'v26.15.0' }], 'v26.15.0', async () => nodeFeedXml, read), /No release date/);
+  const failed = node26Status(null, nodeIndex.slice(1));
+  assert.equal(failed.security, null); assert.match(failed.findings.join(), /posts unavailable/);
+  const report = renderIssue([failed], '2026-12-21');
+  assert.equal(report.actionable, 1); assert.match(report.body, /\| v26\.15\.0 \| unknown \|/);
+  // A failed lookup keeps the stored state and requests no review.
+  const previous = reviewState([node26Status([], nodeIndex.slice(1))]);
+  assert.deepEqual(reviewState([failed], previous), previous);
+  // The release list's own flag still counts.
+  assert.equal(nodeStatus([{ ...nodeIndex[0], security: true }, nodeIndex[1]], 'v26.15.0', node26.ci, node26.schedule, node26.today, null).security, true);
+  // A post that names no version on the pinned line needs a person to read it.
+  const vague = await nodeAdvisories(nodeIndex, 'v26.15.0', async () => nodeFeedXml, async () => 'The 26.x line is affected. Releases follow.');
+  assert.deepEqual(vague.map(post => post.covers), [null, null]);
+  const unclear = node26Status(vague, nodeIndex.slice(1));
+  assert.equal(unclear.security, null); assert.match(unclear.findings[0], /names no Node\.js 26 version/);
+  assert.equal(materiallyActionable(reviewState([unclear])), true);
 });
 
 test('a failed advisory lookup is unknown, stays actionable and never closes the tracking issue', () => {
-  const unknown = releaseStatus(sparkle, '2.10.1', { tag_name: '2.10.1', html_url: 'x' }, null, null);
+  const unknown = releaseStatus(sparkle, '2.10.1', { tag_name: '2.10.1', html_url: 'x' }, null);
   assert.equal(unknown.outdated, false); assert.equal(unknown.security, null);
   assert.match(unknown.findings.join(), /Advisory lookup failed/);
   const report = renderIssue([unknown], '2026-11-09');
@@ -71,7 +153,7 @@ test('a failed advisory lookup is unknown, stays actionable and never closes the
 
 test('the tracking issue explains each actionable runtime and stays quiet when everything is current', () => {
   const rows = [nodeStatus(index.slice(2), 'v22.23.4', ci, { v22: { end: '2099-01-01' } }),
-    releaseStatus(sparkle, '2.10.0', { tag_name: '2.10.1', html_url: 'https://example.test/rel' }, [], null)];
+    releaseStatus(sparkle, '2.10.0', { tag_name: '2.10.1', html_url: 'https://example.test/rel' }, [])];
   const report = renderIssue(rows, '2026-11-09');
   assert.equal(report.actionable, 1);
   assert.ok(report.body.startsWith(marker));
@@ -153,23 +235,8 @@ test('the watch requests review only from a separate least-privilege job', () =>
   assert.doesNotMatch(workflow.slice(0, workflow.indexOf('\n  request-review:')), /actions: write/);
 });
 
-test('only a missing release (404) for the pinned tag widens the advisory window; other failures make it unknown (#368 review)', () => {
-  assert.equal(pinnedLookupTransient(new Error('api.github.com request failed: 404')), false);
-  for (const message of ['api.github.com request failed: 500', 'api.github.com request failed: 403', 'fetch failed', 'The operation was aborted due to timeout']) {
-    assert.equal(pinnedLookupTransient(new Error(message)), true, message);
-  }
-  // An unknown window is reported like a failed advisory lookup, so the previous review state carries forward.
-  const source = sources[0], latest = { tag_name: 'v9.9.9', html_url: 'https://example.invalid' };
-  const unknown = releaseStatus(source, 'v1.0.0', latest, null, undefined);
-  assert.equal(unknown.security, null);
-  const previous = { [source.id]: { security: false, advisories: [] } };
-  const state = reviewState([unknown], previous);
-  assert.equal(state[source.id].security, false);
-  assert.deepEqual(state[source.id].advisories, []);
-});
-
 test('assessed advisories are recorded individually and invalid records fail loudly (#443)', () => {
-  // The committed file must always parse; its entries are removed once a pin passes the advisory.
+  // The committed file must always parse; its entries are removed once a pin leaves the advisory's range.
   assert.ok(Array.isArray(readAssessments()));
   const entry = { runtime: 'sparkle', id: 'GHSA-gcjm-h3jh-p2vc', decision: 'not-applicable',
     reason: 'Affects only package updates; Dot Link ships app zip updates.', record: 'https://github.com/YusukeIt0/dot-link/issues/442', assessedAt: '2026-11-23' };
@@ -197,7 +264,7 @@ test('an assessed advisory is shown but no longer keeps the tracking issue open 
   const advisory = (id, published_at = '2026-11-17T04:00:24Z') => ({ ghsa_id: id, state: 'published', severity: 'medium', summary: 'Package downgrade', published_at, html_url: `https://example.test/${id}` });
   const assessed = [{ runtime: 'sparkle', id: 'GHSA-2222-3333-4444', decision: 'not-applicable', reason: 'Only package updates are affected.', record: 'https://github.com/YusukeIt0/dot-link/issues/442', assessedAt: '2026-11-23' }];
   const latest = { tag_name: '2.10.1', html_url: 'https://example.test/rel' };
-  const quiet = releaseStatus(sparkle, '2.10.1', latest, [advisory('GHSA-2222-3333-4444')], '2026-10-25T14:36:36Z', assessed);
+  const quiet = releaseStatus(sparkle, '2.10.1', latest, [advisory('GHSA-2222-3333-4444')], assessed);
   assert.equal(quiet.security, false);
   assert.deepEqual(quiet.advisories, []);
   assert.deepEqual(quiet.assessed.map(a => [a.id, a.record]), [['GHSA-2222-3333-4444', 'https://github.com/YusukeIt0/dot-link/issues/442']]);
@@ -207,14 +274,14 @@ test('an assessed advisory is shown but no longer keeps the tracking issue open 
   assert.deepEqual(decide({ number: 442, body: 'old' }, quietReport), { action: 'close', number: 442 });
   assert.equal(materiallyActionable(reviewState([quiet])), false);
   // The assessment matches one advisory for one runtime: a new advisory, or the same ID on another runtime, still reports.
-  const mixed = releaseStatus(sparkle, '2.10.1', latest, [advisory('GHSA-2222-3333-4444'), advisory('GHSA-5555-6666-7777')], '2026-10-25T14:36:36Z', assessed);
+  const mixed = releaseStatus(sparkle, '2.10.1', latest, [advisory('GHSA-2222-3333-4444'), advisory('GHSA-5555-6666-7777')], assessed);
   assert.equal(mixed.security, true);
   assert.deepEqual(mixed.advisories.map(a => a.id), ['GHSA-5555-6666-7777']);
   assert.deepEqual(reviewState([mixed]).sparkle.advisories, ['GHSA-5555-6666-7777']);
   const tunnel = sources.find(source => source.id === 'tunnel');
-  assert.equal(releaseStatus(tunnel, 'v0.0.21', { tag_name: 'v0.0.21', html_url: 'x' }, [advisory('GHSA-2222-3333-4444')], null, assessed).security, true);
+  assert.equal(releaseStatus(tunnel, 'v0.0.21', { tag_name: 'v0.0.21', html_url: 'x' }, [advisory('GHSA-2222-3333-4444')], assessed).security, true);
   // A failed lookup stays unknown regardless of assessments.
-  assert.equal(releaseStatus(sparkle, '2.10.1', latest, null, null, assessed).security, null);
+  assert.equal(releaseStatus(sparkle, '2.10.1', latest, null, assessed).security, null);
   // While the issue is open for another reason, the assessed advisory stays visible.
   const open = renderIssue([mixed], '2026-11-30');
   assert.match(open.body, /- Assessed as not applicable: \[GHSA-2222-3333-4444\]\(https:\/\/example\.test\/GHSA-2222-3333-4444\)\. See https:\/\/github\.com\/YusukeIt0\/dot-link\/issues\/442\./);
@@ -222,12 +289,12 @@ test('an assessed advisory is shown but no longer keeps the tracking issue open 
 
 test('an advisory without a newer release asks for an assessment, not a version update (#443)', () => {
   const advisory = { ghsa_id: 'GHSA-2222-3333-4444', state: 'published', severity: 'medium', summary: 'x', published_at: '2026-11-17T00:00:00Z', html_url: 'https://example.test/a' };
-  const securityOnly = renderIssue([releaseStatus(sparkle, '2.10.1', { tag_name: '2.10.1', html_url: 'x' }, [advisory], '2026-10-25T00:00:00Z')], '2026-11-23');
+  const securityOnly = renderIssue([releaseStatus(sparkle, '2.10.1', { tag_name: '2.10.1', html_url: 'x' }, [advisory])], '2026-11-23');
   assert.equal(securityOnly.actionable, 1);
   assert.match(securityOnly.body, /Next action: no newer release exists\. Check whether Dot Link uses the affected path\..*config\/runtime-advisories\.json/);
   assert.doesNotMatch(securityOnly.body, /prepare a PR that updates the version/);
   assert.doesNotMatch(securityOnly.body, /Why no automatic PR/);
-  const both = renderIssue([releaseStatus(sparkle, '2.10.0', { tag_name: '2.10.1', html_url: 'x' }, [advisory], '2026-06-01T00:00:00Z')], '2026-11-23');
+  const both = renderIssue([releaseStatus(sparkle, '2.10.0', { tag_name: '2.10.1', html_url: 'x' }, [advisory])], '2026-11-23');
   assert.match(both.body, /Update available: 2\.10\.0 → 2\.10\.1/);
   assert.match(both.body, /Next action: prepare a PR that updates the version/);
   assert.doesNotMatch(both.body, /no newer release exists/);

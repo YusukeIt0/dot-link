@@ -29,6 +29,54 @@ export function compareVersions(a, b) {
   return 0;
 }
 
+// Whether an advisory's version range covers the pinned version. Anything but a plain
+// comparator list ("<= 2.11.0", ">= 2.2.0, <= 2.9.5") returns null: a range that cannot
+// be read must keep the advisory visible, never clear it (#653).
+export function rangeCovers(range, pinned) {
+  const pin = parseVersion(pinned);
+  if (!pin) throw new Error(`Unrecognized version: ${pinned}`);
+  let covered = true;
+  for (const part of String(range ?? '').split(',')) {
+    const match = /^\s*(<=|>=|<|>|=)\s*v?(\d+\.\d+\.\d+)(-[0-9A-Za-z.-]+)?\s*$/.exec(part);
+    if (!match) return null;
+    // Pins are stable releases, which sort after any prerelease of the same version.
+    const order = compareVersions(pinned, match[2]) || (match[3] ? 1 : 0);
+    covered &&= { '<': order < 0, '<=': order <= 0, '>': order > 0, '>=': order >= 0, '=': order === 0 }[match[1]];
+  }
+  return covered;
+}
+
+// nodejs.org's vulnerability posts. The release list's security flag can stay false when
+// the impact is confirmed after the release, as for v26.15.1 (#653). The feed carries
+// titles, links and dates only. Any entry that cannot be read fails the whole feed.
+export const nodeFeed = 'https://nodejs.org/en/feed/vulnerability.xml';
+export function parseNodeFeed(xml) {
+  const items = String(xml).match(/<item[\s>][\s\S]*?<\/item>/g) ?? [];
+  if (!items.length) throw new Error('No posts in the Node.js vulnerability feed');
+  return items.map(item => {
+    const title = /<title><!\[CDATA\[([\s\S]*?)\]\]><\/title>/.exec(item)?.[1];
+    const slug = /<link>https:\/\/nodejs\.org\/en\/blog\/vulnerability\/([\w.-]+)<\/link>/.exec(item)?.[1];
+    const published = Date.parse(/<pubDate>([^<]+)<\/pubDate>/.exec(item)?.[1]);
+    if (!title || !slug || Number.isNaN(published)) throw new Error('Unrecognized post in the Node.js vulnerability feed');
+    return { title, slug, link: `https://nodejs.org/en/blog/vulnerability/${slug}`, date: new Date(published).toISOString().slice(0, 10) };
+  });
+}
+
+// Read the posts published since the pinned release and compare the versions they name on
+// the pinned line. `covers` is true when a post names a newer version, false when the
+// newest one it names is the pin or older, and null when it names none on this line.
+export async function nodeAdvisories(index, pinned, readFeed, readPost) {
+  const major = parseVersion(pinned)?.[0], released = index.find(row => row.version === pinned)?.date;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(released ?? '')) throw new Error('No release date for the pinned Node.js version');
+  const posts = [];
+  for (const post of parseNodeFeed(await readFeed()).filter(post => post.date >= released)) {
+    const versions = [...String(await readPost(post.slug)).matchAll(/(?<![\w.])v?(\d+\.\d+\.\d+)(?![\w-]|\.\d)/g)]
+      .map(match => match[1]).filter(version => parseVersion(version)[0] === major);
+    posts.push({ ...post, covers: versions.length ? versions.some(version => compareVersions(version, pinned) > 0) : null });
+  }
+  return posts;
+}
+
 // Read every pin from the repository; inconsistent Node pins are themselves a finding.
 export function readPins(read = path => readFileSync(path, 'utf8')) {
   const manifest = JSON.parse(read('scripts/mac-runtime-manifest.json'));
@@ -45,7 +93,8 @@ export const eolWarningDays = 180;
 // index.json is nodejs.org's release list (newest first) with npm and security flags.
 // schedule is nodejs/Release schedule.json (null when unavailable): end-of-life of the
 // pinned major cannot be seen from releases alone, because none appear after it.
-export function nodeStatus(index, pinned, ci, schedule = null, today = new Date().toISOString().slice(0, 10)) {
+// posts is the nodeAdvisories result; null means the lookup failed, so security is unknown.
+export function nodeStatus(index, pinned, ci, schedule = null, today = new Date().toISOString().slice(0, 10), posts = []) {
   const major = parseVersion(pinned)?.[0];
   if (major === undefined) throw new Error('Unrecognized Node pin');
   const line = index.filter(row => parseVersion(row.version)?.[0] === major);
@@ -67,9 +116,15 @@ export function nodeStatus(index, pinned, ci, schedule = null, today = new Date(
     eol = { end, days };
     if (days <= eolWarningDays) findings.push(`Node.js ${major} reaches end-of-life on ${end} (${days < 0 ? `${-days} days ago` : `in ${days} days`}). Plan the bundled runtime and CI move to a supported LTS major${latestLts && parseVersion(latestLts.version)[0] > major ? ` (latest LTS: ${latestLts.version})` : ''}.`);
   }
+  if (!posts) findings.push(`Node.js vulnerability posts unavailable, so security status is unknown. Rerun the watch or check https://nodejs.org/en/blog/vulnerability.`);
+  const unclear = (posts ?? []).filter(post => post.covers === null);
+  for (const post of unclear) findings.push(`[${plain(post.title)}](${post.link}) names no Node.js ${major} version, so security status is unknown. Read it to see whether ${pinned} is affected.`);
+  const advisories = (posts ?? []).filter(post => post.covers).map(post => ({ id: post.slug, title: post.title, url: post.link }));
+  const flagged = newer.some(row => row.security === true);
   return {
     id: 'node', name: `Node.js ${major} (CI and bundled Mac runtime)`, pinned, latest: latest?.version ?? pinned,
-    outdated: newer.length > 0, security: newer.some(row => row.security === true), eol,
+    outdated: newer.length > 0, flagged, advisories,
+    security: flagged || advisories.length > 0 ? true : !posts || unclear.length ? null : false, eol,
     npm: { pinned: current?.npm ?? 'unknown', latest: latest?.npm ?? 'unknown' },
     link: latest ? `https://nodejs.org/en/blog/release/${latest.version}` : 'https://nodejs.org/en/about/previous-releases',
     integrity: 'version, URL and sha256 in `scripts/mac-runtime-manifest.json` (official SHASUMS256), plus node-version in CI workflows',
@@ -108,9 +163,11 @@ export function readAssessments(read = path => readFileSync(path, 'utf8')) {
 }
 
 // `advisories === null` means the lookup failed: security status is unknown, never "no".
-export function releaseStatus(source, pinned, latest, advisories, pinnedPublishedAt, assessments = []) {
+// An advisory counts unless its ranges are readable and all of them exclude the pinned
+// version. Publication time says nothing about that (#653).
+export function releaseStatus(source, pinned, latest, advisories, assessments = []) {
   if (!latest?.tag_name) throw new Error(`No latest release for ${source.repo}`);
-  const relevant = (advisories ?? []).filter(a => a.state === 'published' && (!pinnedPublishedAt || a.published_at > pinnedPublishedAt))
+  const relevant = (advisories ?? []).filter(a => a.state === 'published' && !(a.vulnerabilities?.length && a.vulnerabilities.every(v => rangeCovers(v.vulnerable_version_range, pinned) === false)))
     .map(a => ({ id: a.ghsa_id, severity: a.severity ?? 'unknown', summary: String(a.summary ?? '').slice(0, 160), url: a.html_url }));
   const assessment = advisory => assessments.find(entry => entry.runtime === source.id && entry.id === advisory.id);
   const unassessed = relevant.filter(advisory => !assessment(advisory));
@@ -124,6 +181,7 @@ export function releaseStatus(source, pinned, latest, advisories, pinnedPublishe
   };
 }
 
+const plain = value => String(value).replace(/[\r\n]+/g, ' ').replace(/[\[\]<>|`]/g, '').slice(0, 160);
 const cell = value => String(value).replace(/\|/g, '\\|').replace(/[\r\n]+/g, ' ');
 export function renderIssue(rows, checkedAt) {
   const actionable = rows.filter(row => row.outdated || row.security || row.findings.length);
@@ -132,22 +190,25 @@ export function renderIssue(rows, checkedAt) {
   for (const row of rows) {
     const npm = row.npm ? ` (npm ${row.npm.pinned} → ${row.npm.latest})` : '';
     const assessed = row.assessed?.length ? ` (${row.assessed.length} assessed)` : '';
-    // Only Node.js has an upstream security-release flag; elsewhere 'no' means no published advisory.
+    // 'no advisory' means that no published advisory covers the pinned version.
     const none = row.id === 'node' ? 'no' : 'no advisory';
     const security = `${row.security === null ? 'unknown' : row.security ? 'yes' : none}${assessed}`;
     lines.push(`| ${cell(row.name)} | ${cell(row.pinned)}${npm} | ${cell(row.latest)}${row.outdated ? ' (newer)' : ''} | ${security} | [release](${row.link}) |`);
   }
-  lines.push('', 'Security: for Node.js, whether a newer release on the pinned line is marked as a security release; for the others, whether a GitHub security advisory was published after the pinned release (at any time if the pinned tag has no GitHub release). Release notes are not read, so read them before setting priority: a release can fix security issues without an advisory.');
+  lines.push('', 'Security: for Node.js, whether a newer release on the pinned line is marked as a security release, or an official vulnerability post since the pinned release names a newer version on that line; for the others, whether a published GitHub security advisory covers the pinned version. An advisory whose version range cannot be read counts as covering it. Release notes are not read, so read them before setting priority: a release can fix security issues without an advisory.');
   for (const row of actionable) {
     lines.push('', `### ${row.name}`);
     if (row.outdated) lines.push(`- Update available: ${row.pinned} → ${row.latest}.`);
-    for (const advisory of row.advisories ?? []) lines.push(`- Advisory [${advisory.id}](${advisory.url}) (${advisory.severity}): ${cell(advisory.summary)}. Reported upstream; exposure in Dot Link is not established by this watch.`);
+    if (row.id === 'node') for (const post of row.advisories ?? []) lines.push(`- Node.js security post: [${plain(post.title)}](${post.url}). Read it for severity before setting priority; exposure in Dot Link is not established by this watch.`);
+    else for (const advisory of row.advisories ?? []) lines.push(`- Advisory [${advisory.id}](${advisory.url}) (${advisory.severity}): ${cell(advisory.summary)}. Reported upstream; exposure in Dot Link is not established by this watch.`);
     for (const advisory of row.assessed ?? []) lines.push(`- Assessed as not applicable: [${advisory.id}](${advisory.url}). See ${advisory.record}.`);
-    if (row.id === 'node' && row.security) lines.push('- A newer release on this line is marked as a security release.');
+    if (row.id === 'node' && row.flagged) lines.push('- A newer release on this line is marked as a security release.');
     for (const finding of row.findings) lines.push(`- ${finding}`);
     if (row.outdated) {
       lines.push(`- Why no automatic PR: ${row.integrity} must change together and be verified against upstream before review.`);
       lines.push('- Next action: prepare a PR that updates the version and integrity data, run the existing checks, and record the source/build identity for the maintainer decision.');
+    } else if (row.id === 'node' && row.security) {
+      lines.push('- Next action: the post names a version that the release list does not have yet. Read it and update as soon as that release is available.');
     } else if (row.security) {
       lines.push(`- Next action: no newer release exists. Check whether Dot Link uses the affected path. If it does not, record the assessment in \`${assessmentFile}\` with the reason and the issue that holds it. If it does, mitigate now and update once a fixed release is published.`);
     }
@@ -203,14 +264,23 @@ export function reviewTarget(decision, createdUrl = '', previous = null, state =
   return match ? Number(match[1]) : null;
 }
 
-export const pinnedLookupTransient = error => !/request failed: 404$/.test(String(error?.message ?? ''));
-
-async function json(url, token) {
+const advisoryPage = 100;
+async function request(url, token) {
   const headers = { Accept: 'application/vnd.github+json', 'User-Agent': 'dot-link-pinned-runtime-watch' };
   if (token && url.startsWith('https://api.github.com/')) headers.Authorization = `Bearer ${token}`;
   const response = await fetch(url, { headers, redirect: 'error', signal: AbortSignal.timeout(20_000) });
   if (!response.ok) throw new Error(`${new URL(url).host} request failed: ${response.status}`);
-  return response.json();
+  return response;
+}
+const json = async (url, token) => (await request(url, token)).json();
+const text = async url => (await request(url)).text();
+// The published page is rendered from this Markdown source, which has no site navigation.
+async function readNodePost(slug) {
+  const source = `https://raw.githubusercontent.com/nodejs/nodejs.org/main/apps/site/pages/en/blog/vulnerability/${slug}`;
+  try { return await text(`${source}.md`); } catch (error) {
+    if (!/request failed: 404$/.test(error.message)) throw error;
+    return text(`${source}.mdx`);
+  }
 }
 
 async function main() {
@@ -219,17 +289,20 @@ async function main() {
   const assessments = readAssessments();
   let schedule = null;
   try { schedule = await json('https://raw.githubusercontent.com/nodejs/Release/main/schedule.json'); } catch { /* Unknown, reported as a finding. */ }
-  const rows = [nodeStatus(await json('https://nodejs.org/dist/index.json'), pins.node, pins.nodeCi, schedule)];
+  const index = await json('https://nodejs.org/dist/index.json');
+  let posts = null;
+  try { posts = await nodeAdvisories(index, pins.node, () => text(nodeFeed), readNodePost); } catch { /* Unknown, reported as a finding. */ }
+  const rows = [nodeStatus(index, pins.node, pins.nodeCi, schedule, undefined, posts)];
   for (const source of sources) {
     const api = `https://api.github.com/repos/${source.repo}`;
     const latest = await json(`${api}/releases/latest`, token);
-    let pinnedRelease = null, windowUnknown = false;
-    // A tag without a release (404) compares advisories from all time; any other
-    // failure leaves the advisory window unknown for this week (#368 review).
-    try { pinnedRelease = await json(`${api}/releases/tags/${encodeURIComponent(pins[source.id])}`, token); } catch (error) { windowUnknown = pinnedLookupTransient(error); }
     let advisories = null;
-    if (!windowUnknown) try { advisories = await json(`${api}/security-advisories?state=published&per_page=50`, token); } catch { /* Unknown, reported as a finding; never treated as no advisories. */ }
-    rows.push(releaseStatus(source, pins[source.id], latest, advisories, pinnedRelease?.published_at, assessments));
+    try {
+      const page = await json(`${api}/security-advisories?state=published&per_page=${advisoryPage}`, token);
+      // A full page may hide older advisories that still cover the pin: unknown, not clean.
+      if (page.length < advisoryPage) advisories = page;
+    } catch { /* Unknown, reported as a finding; never treated as no advisories. */ }
+    rows.push(releaseStatus(source, pins[source.id], latest, advisories, assessments));
   }
   const rendered = renderIssue(rows, new Date().toISOString().slice(0, 10));
   if (!process.argv.includes('--issue')) { console.log(rendered.body); return; }
