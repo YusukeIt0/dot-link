@@ -106,7 +106,7 @@ is reported upstream; it does not establish exposure in Dot Link.
 An advisory with no newer release asks for an exposure assessment, not a version
 update. If the assessment shows that Dot Link doesn't use the affected path, record
 it in `config/runtime-advisories.json`. Each entry covers one advisory ID for one
-runtime, with `"decision": "not-applicable"`, the reason, the issue that holds the
+runtime (for Node.js, the URL slug of a post that names no version on the pinned line), with `"decision": "not-applicable"`, the reason, the issue that holds the
 assessment and the date (#443). The watch then shows the advisory as assessed and
 no longer keeps the tracking issue open because of it. Newer versions, other
 advisories and failed lookups are still reported. An invalid entry fails the watch.

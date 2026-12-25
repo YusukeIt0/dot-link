@@ -94,7 +94,7 @@ export const eolWarningDays = 180;
 // schedule is nodejs/Release schedule.json (null when unavailable): end-of-life of the
 // pinned major cannot be seen from releases alone, because none appear after it.
 // posts is the nodeAdvisories result; null means the lookup failed, so security is unknown.
-export function nodeStatus(index, pinned, ci, schedule = null, today = new Date().toISOString().slice(0, 10), posts = []) {
+export function nodeStatus(index, pinned, ci, schedule = null, today = new Date().toISOString().slice(0, 10), posts = [], assessments = []) {
   const major = parseVersion(pinned)?.[0];
   if (major === undefined) throw new Error('Unrecognized Node pin');
   const line = index.filter(row => parseVersion(row.version)?.[0] === major);
@@ -117,13 +117,16 @@ export function nodeStatus(index, pinned, ci, schedule = null, today = new Date(
     if (days <= eolWarningDays) findings.push(`Node.js ${major} reaches end-of-life on ${end} (${days < 0 ? `${-days} days ago` : `in ${days} days`}). Plan the bundled runtime and CI move to a supported LTS major${latestLts && parseVersion(latestLts.version)[0] > major ? ` (latest LTS: ${latestLts.version})` : ''}.`);
   }
   if (!posts) findings.push(`Node.js vulnerability posts unavailable, so security status is unknown. Rerun the watch or check https://nodejs.org/en/blog/vulnerability.`);
-  const unclear = (posts ?? []).filter(post => post.covers === null);
+  // Only a post that names no version on the line can be assessed; a named fix needs an update.
+  const assessment = post => assessments.find(entry => entry.runtime === 'node' && entry.id === post.slug);
+  const vague = (posts ?? []).filter(post => post.covers === null), unclear = vague.filter(post => !assessment(post));
   for (const post of unclear) findings.push(`[${plain(post.title)}](${post.link}) names no Node.js ${major} version, so security status is unknown. Read it to see whether ${pinned} is affected.`);
   const advisories = (posts ?? []).filter(post => post.covers).map(post => ({ id: post.slug, title: post.title, url: post.link }));
   const flagged = newer.some(row => row.security === true);
   return {
     id: 'node', name: `Node.js ${major} (CI and bundled Mac runtime)`, pinned, latest: latest?.version ?? pinned,
     outdated: newer.length > 0, flagged, advisories,
+    assessed: vague.filter(assessment).map(post => ({ id: post.slug, url: post.link, record: assessment(post).record })),
     security: flagged || advisories.length > 0 ? true : !posts || unclear.length ? null : false, eol,
     npm: { pinned: current?.npm ?? 'unknown', latest: latest?.npm ?? 'unknown' },
     link: latest ? `https://nodejs.org/en/blog/release/${latest.version}` : 'https://nodejs.org/en/about/previous-releases',
@@ -149,8 +152,9 @@ export function readAssessments(read = path => readFileSync(path, 'utf8')) {
     if (!entry || typeof entry !== 'object' || Object.keys(entry).sort().join() !== [...assessmentKeys].sort().join()) {
       throw new Error(`${where} must have exactly: ${assessmentKeys.join(', ')}`);
     }
-    if (!sources.some(source => source.id === entry.runtime)) throw new Error(`${where}: unknown runtime ${entry.runtime}`);
-    if (!/^GHSA(-[23456789cfghjmpqrvwx]{4}){3}$/.test(entry.id)) throw new Error(`${where}: invalid advisory ID ${entry.id}`);
+    if (entry.runtime !== 'node' && !sources.some(source => source.id === entry.runtime)) throw new Error(`${where}: unknown runtime ${entry.runtime}`);
+    // Node.js has no GitHub advisories: its entries name a vulnerability post by its URL slug.
+    if (!(entry.runtime === 'node' ? /^[a-z0-9][a-z0-9_.-]*$/ : /^GHSA(-[23456789cfghjmpqrvwx]{4}){3}$/).test(entry.id)) throw new Error(`${where}: invalid advisory ID ${entry.id}`);
     if (entry.decision !== 'not-applicable') throw new Error(`${where}: decision must be not-applicable`);
     if (typeof entry.reason !== 'string' || entry.reason.trim().length < 20) throw new Error(`${where}: reason must explain why it does not apply`);
     if (!/^https:\/\/github\.com\/YusukeIt0\/dot-link\/issues\/[1-9]\d*$/.test(entry.record)) throw new Error(`${where}: record must link the issue holding the assessment`);
@@ -292,7 +296,7 @@ async function main() {
   const index = await json('https://nodejs.org/dist/index.json');
   let posts = null;
   try { posts = await nodeAdvisories(index, pins.node, () => text(nodeFeed), readNodePost); } catch { /* Unknown, reported as a finding. */ }
-  const rows = [nodeStatus(index, pins.node, pins.nodeCi, schedule, undefined, posts)];
+  const rows = [nodeStatus(index, pins.node, pins.nodeCi, schedule, undefined, posts, assessments)];
   for (const source of sources) {
     const api = `https://api.github.com/repos/${source.repo}`;
     const latest = await json(`${api}/releases/latest`, token);

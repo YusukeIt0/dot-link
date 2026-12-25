@@ -138,6 +138,15 @@ test('unreadable Node.js vulnerability information is unknown, never "no" (#653)
   const unclear = node26Status(vague, nodeIndex.slice(1));
   assert.equal(unclear.security, null); assert.match(unclear.findings[0], /names no Node\.js 26 version/);
   assert.equal(materiallyActionable(reviewState([unclear])), true);
+  // Recording that post as not applicable clears it; a post that names a fix cannot be cleared.
+  const record = id => ({ runtime: 'node', id, decision: 'not-applicable', reason: 'Covers only release lines Dot Link does not use.', record: 'https://github.com/YusukeIt0/dot-link/issues/653', assessedAt: '2026-12-25' });
+  const entries = readAssessments(() => JSON.stringify({ version: 1, assessed: vague.map(post => record(post.slug)) }));
+  const status = (posts, assessed) => nodeStatus(nodeIndex.slice(1), 'v26.15.0', node26.ci, node26.schedule, node26.today, posts, assessed);
+  const cleared = status(vague, entries);
+  assert.equal(cleared.security, false); assert.deepEqual(cleared.findings, []);
+  assert.equal(renderIssue([cleared], '2026-12-25').actionable, 0); assert.match(renderIssue([cleared], '2026-12-25').body, /\| no \(2 assessed\) \|/);
+  assert.equal(status(vague, entries.slice(1)).security, null);
+  assert.equal(status(vague.map(post => ({ ...post, covers: true })), entries).security, true);
 });
 
 test('a failed advisory lookup is unknown, stays actionable and never closes the tracking issue', () => {
@@ -249,7 +258,9 @@ test('assessed advisories are recorded individually and invalid records fail lou
     [{ version: 1, assessed: [], extra: true }, /must be/],
     [{ version: 1, assessed: [{ ...entry, note: 'x' }] }, /exactly/],
     [{ version: 1, assessed: [{ ...entry, reason: undefined }] }, /exactly/],
-    [{ version: 1, assessed: [{ ...entry, runtime: 'node' }] }, /unknown runtime/],
+    [{ version: 1, assessed: [{ ...entry, runtime: 'npm' }] }, /unknown runtime/],
+    [{ version: 1, assessed: [{ ...entry, runtime: 'node' }] }, /invalid advisory ID/],
+    [{ version: 1, assessed: [{ ...entry, id: 'march-2026-hashdos' }] }, /invalid advisory ID/],
     [{ version: 1, assessed: [{ ...entry, id: 'CVE-2026-0001' }] }, /invalid advisory ID/],
     [{ version: 1, assessed: [{ ...entry, decision: 'accepted' }] }, /not-applicable/],
     [{ version: 1, assessed: [{ ...entry, reason: 'n/a' }] }, /reason/],
