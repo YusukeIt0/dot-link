@@ -7,7 +7,7 @@ Dot Link’s own source and documentation use Apache-2.0 from the [migration rev
 | Node.js | 26.15.1 | Upstream Node license and bundled dependency notices |
 | whisper.cpp | 1.9.6 | MIT |
 | OpenAI tunnel-client | 0.0.23 | Apache-2.0, upstream NOTICE and bundled dependency notices |
-| Sparkle | 2.11.0 | Upstream Sparkle license |
+| Sparkle | 2.11.1 | Upstream Sparkle license |
 | Even Hub SDK (`@evenrealities/even_hub_sdk`) | `package.json` (exact pin) | MIT |
 | @evenrealities/pretext | `package.json` (exact pin) | MIT declared in the published package, including embedded font metrics. The tarball supplies no separate copyright line or license file. |
 | h5wasm | `package.json` (exact pin) | NIST notice and attribution, HDF5 and compiled runtime notices in `distribution/licenses/h5wasm-NOTICE.txt` |

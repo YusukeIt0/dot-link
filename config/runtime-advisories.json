@@ -1,4 +1,13 @@
 {
   "version": 1,
-  "assessed": []
+  "assessed": [
+    {
+      "runtime": "sparkle",
+      "id": "GHSA-gp69-q8j4-86h7",
+      "decision": "not-applicable",
+      "reason": "Fixed in the pinned 2.11.1; the advisory was published 41 seconds after that release, so the watch still lists it. It affects only binary delta updates, and Dot Link ships full app ZIP updates without deltas.",
+      "record": "https://github.com/YusukeIt0/dot-link/issues/651",
+      "assessedAt": "2026-12-25"
+    }
+  ]
 }
