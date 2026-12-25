@@ -1,9 +1,8 @@
 <?xml version="1.0" encoding="utf-8" standalone="yes"?><!-- sparkle-sign-warning:
 IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
---><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Dot Link for Mac</title><item><title>Dot Link 0.6.10</title><sparkle:version>157</sparkle:version><sparkle:shortVersionString>0.6.10</sparkle:shortVersionString><sparkle:minimumSystemVersion>13.5</sparkle:minimumSystemVersion><description sparkle:format="plain-text">- Fixed a timing issue that could hide the last G2 response in Connection details when a check timed out.
-
-Thank you, @Stealinglight, for tracking down this issue and contributing the fix and a regression test. Your pull request was Dot Link’s first from the community, and it means a lot to us!
-</description><enclosure url="https://github.com/YusukeIt0/dot-link-app/releases/download/mac-v0.6.10-157/Dot-Link-0.6.10-157-arm64.zip" sparkle:installationType="application" sparkle:edSignature="V1i8vWatNz7sZx0wBI9UvrqwplttZ232KVZ8UxPBeVwtvELqJWOzLEnPQ2Bxs6lax15SWR+ne0fw4pZOIEObBQ==" length="70266214" type="application/octet-stream"></enclosure></item></channel></rss><!-- sparkle-signatures:
-edSignature: sXjEC8MSjZNlVZLfT7MRkA3A3f/48DwDzOv4ha13p235CfYtbUeB4+mQB/Xi++ywS/TQhtdL6W2GoJGDBfTHDg==
-length: 1331
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel><title>Dot Link for Mac</title><item><title>Dot Link 0.6.11</title><sparkle:version>158</sparkle:version><sparkle:shortVersionString>0.6.11</sparkle:shortVersionString><sparkle:minimumSystemVersion>13.5</sparkle:minimumSystemVersion><description sparkle:format="plain-text">- Fixed a critical security issue in the built-in runtime (CVE-2026-143945). Update as soon as you can. No setup changes are needed.
+- Includes the latest fixes for the component that installs Dot Link updates.
+</description><enclosure url="https://github.com/YusukeIt0/dot-link-app/releases/download/mac-v0.6.11-158/Dot-Link-0.6.11-158-arm64.zip" sparkle:installationType="application" sparkle:edSignature="2+RXteMX5RiXwDAbn7CDvLPRhk8/NtguxJBQTWkgychrC7BReaNLFNgWQ2G5JlUW7gr9JLR+7HHrHojd1jHwCg==" length="70396753" type="application/octet-stream"></enclosure></item></channel></rss><!-- sparkle-signatures:
+edSignature: 5S3AzeCucucJhvipxhz8gzSQQv2a46cBfdaSulTKRBStR6DcIEk0KkcUYll0Gw9H16f7fs6/0Ive7A1Rqle6Dw==
+length: 1244
 -->
