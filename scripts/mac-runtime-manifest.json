@@ -1,8 +1,8 @@
 {
   "node": {
-    "version": "v26.15.0",
-    "url": "https://nodejs.org/dist/v26.15.0/node-v26.15.0-darwin-arm64.tar.xz",
-    "sha256": "301ba5407ac685098145d542eebcba79937595064d4b65a57a94321821c2cf1f"
+    "version": "v26.15.1",
+    "url": "https://nodejs.org/dist/v26.15.1/node-v26.15.1-darwin-arm64.tar.xz",
+    "sha256": "6c0bb15defe2f5ce840456c1fbb47a9e53a5783ae6a6da0014b73bb81f0d2d20"
   },
   "tunnel": {
     "version": "v0.0.23",
